@@ -17,6 +17,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.ResultReceiver
+import android.provider.Settings
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -29,8 +30,14 @@ import org.kde.kdeconnect.Device
 import org.kde.kdeconnect.base.BaseActivity
 import org.kde.kdeconnect.extensions.viewBinding
 import org.kde.kdeconnect.plugins.remotedesktop.RemoteDesktopPlugin.Companion.EXTRA_DEVICE_ID
+import org.kde.kdeconnect.plugins.hotspot.HotspotNegotiation
+import org.kde.kdeconnect.plugins.hotspot.HotspotPlugin
 import org.kde.kdeconnect_tp.R
 import org.kde.kdeconnect_tp.databinding.ActivityRemoteDesktopBinding
+import com.google.android.material.snackbar.Snackbar
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 
 internal fun buildFreeRdpUri(connection: RemoteDesktopPlugin.ConnectionInfo): Uri {
     val rawHost = connection.host.hostAddress.orEmpty()
@@ -73,6 +80,12 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
     private var observedDevice: Device? = null
     private var observedPlugin: RemoteDesktopPlugin? = null
     private var started = false
+    /** The link the computer negotiated for this cast (row 1016): its address there, where the stream goes; the
+     * sentence the screen shows while the link is made */
+    private var linkHost: InetAddress? = null
+    private var linkNote: String? = null
+    @Volatile private var linkWait: Thread? = null
+    private var linkSnackbar: Snackbar? = null
     private val pluginsChangedListener = Device.PluginsChangedListener {
         runOnUiThread { if (started) observePlugin() }
     }
@@ -127,6 +140,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
                 plugin()?.markClientFinished(sessionId)
             }
         }
+        endLink()
         updateState()
         HeadsetFailure.offer(this, result.data)
     }
@@ -168,7 +182,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
         }
         binding.qualitySlider.value = DEFAULT_QUALITY.toFloat()
 
-        binding.buttonStart.setOnClickListener { requestSession() }
+        binding.buttonStart.setOnClickListener { startCast() }
         binding.buttonStop.setOnClickListener { plugin()?.stopSession() }
         binding.buttonCopyDiagnostics.setOnClickListener { copyDiagnostics() }
         binding.buttonClearDiagnostics.setOnClickListener { plugin()?.clearDiagnosticLog() }
@@ -211,6 +225,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
 
     override fun onStop() {
         started = false
+        linkWait = null
         observedDevice?.removePluginsChangedListener(pluginsChangedListener)
         observedDevice = null
         observedPlugin?.removeListener(this)
@@ -228,6 +243,95 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
             consumeConnection()
             updateState()
         }
+    }
+
+    private fun hotspotPlugin(): HotspotPlugin? =
+        KdeConnect.getInstance().getDevicePlugin(deviceId, HotspotPlugin::class.java)
+
+    /** A headset cast asks the computer for its link first (the network both are on, its hotspot or the cable); other
+     * modes, and a computer without the hotspot plugin, start at once on the link KDE Connect has */
+    private fun startCast() {
+        val hotspot = hotspotPlugin()
+        if (binding.modeSpinner.selectedItemPosition < 3 || hotspot == null) {
+            requestSession()
+            return
+        }
+        linkHost = null
+        showLink(getString(R.string.hotspot_asking))
+        hotspot.requestLink { action, text -> onLink(action, text) }
+    }
+
+    private fun onLink(action: HotspotNegotiation.Action, text: String) {
+        showLink(text)
+        when (action) {
+            HotspotNegotiation.Action.StayShared -> requestSession()
+            is HotspotNegotiation.Action.Save -> reachThenStream(action.address)
+            is HotspotNegotiation.Action.Suggest -> reachThenStream(action.address)
+            is HotspotNegotiation.Action.JoinNow -> reachThenStream(action.address)
+            is HotspotNegotiation.Action.AddLegacy -> reachThenStream(action.address)
+            is HotspotNegotiation.Action.Cable -> offerTetheringSettings(text)
+            is HotspotNegotiation.Action.CableUp -> reachThenStream(action.address)
+            else -> Unit
+        }
+    }
+
+    /** The stream starts once the computer answers at its address on the new link (the phone has joined it) */
+    private fun reachThenStream(address: String) {
+        if (address.isEmpty()) {
+            showLink(getString(R.string.hotspot_join_then_start))
+            return
+        }
+        val waiter = Thread {
+            val until = System.currentTimeMillis() + LINK_WAIT_MS
+            var host: InetAddress? = null
+            while (host == null && System.currentTimeMillis() < until && linkWait === Thread.currentThread()) {
+                host = try {
+                    Socket().use { it.connect(InetSocketAddress(address, KDE_CONNECT_PORT), 1000) }
+                    InetAddress.getByName(address)
+                } catch (_: Exception) {
+                    Thread.sleep(1000)
+                    null
+                }
+            }
+            if (linkWait !== Thread.currentThread()) return@Thread
+            runOnUiThread {
+                if (host != null) {
+                    linkHost = host
+                    linkSnackbar?.dismiss()
+                    requestSession()
+                } else {
+                    showLink(getString(R.string.hotspot_join_timeout))
+                }
+            }
+        }
+        linkWait = waiter
+        waiter.start()
+    }
+
+    /** No public setting opens USB tethering itself: the network settings, where it is, with the sentence saying so */
+    private fun offerTetheringSettings(text: String) {
+        val intent = Intent(Settings.ACTION_WIRELESS_SETTINGS)
+        linkSnackbar = Snackbar.make(binding.root, text, Snackbar.LENGTH_INDEFINITE).apply {
+            if (intent.resolveActivity(packageManager) != null) {
+                setAction(R.string.hotspot_network_settings) { startActivity(intent) }
+            }
+            show()
+        }
+    }
+
+    private fun showLink(text: String) {
+        linkNote = text
+        updateState()
+    }
+
+    /** The end of the casting: the computer is told (its hotspot stops), the negotiated link is forgotten */
+    private fun endLink() {
+        linkWait = null
+        linkSnackbar?.dismiss()
+        linkSnackbar = null
+        if (linkNote != null || linkHost != null) hotspotPlugin()?.stopLink()
+        linkHost = null
+        linkNote = null
     }
 
     private fun requestSession() {
@@ -266,7 +370,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
         launchedSessionId = connection.sessionId
         plugin.markClientStarted(connection.sessionId)
 
-        val uri = buildFreeRdpUri(connection)
+        val uri = buildFreeRdpUri(linkHost?.let { connection.copy(host = it) } ?: connection)
         val activity = if (connection.panel != null) HeadsetActivity::class.java else SessionActivity::class.java
         val intent = Intent(this, activity).apply {
             putExtra("headsetLinkFormat", connection.panel?.optString("linkFormat", "native") ?: "native")
@@ -325,6 +429,9 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
             }
         }
 
+        // while the link for a headset cast is made, its sentence is the status
+        if (plugin.currentSessionId == null && linkNote != null) binding.statusText.text = linkNote
+
         val busy = plugin.currentSessionId != null && plugin.status !in setOf(
             RemoteDesktopPlugin.STATUS_IDLE,
             RemoteDesktopPlugin.STATUS_STOPPED,
@@ -356,6 +463,8 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
 
     companion object {
         private const val DEFAULT_QUALITY = 70
+        private const val KDE_CONNECT_PORT = 1716
+        private const val LINK_WAIT_MS = 90_000L
         private const val STATE_LAUNCHED_SESSION_ID = "launchedSessionId"
     }
 }

@@ -7,7 +7,16 @@
     <string name="hotspot_suggested">The computer\'s hotspot (channel %1$d) was suggested to Android, which joins it when it chooses. If the phone stays on another network, choose the hotspot in the Wi-Fi settings.</string>
     <string name="hotspot_joining_now">Joining the computer\'s hotspot now (channel %1$d). The phone has no internet on it.</string>
     <string name="hotspot_shared">Staying on the Wi-Fi network both are on: its link is good enough for the stream.</string>
-    <string name="hotspot_no_compatible">No compatible Wi-Fi: connect the phone to the computer with its USB cable.</string>
     <string name="hotspot_failed">The computer could not start its hotspot: %1$s</string>
     <string name="hotspot_stopped">The computer\'s hotspot is off; the phone goes back to its own network.</string>
+    <string name="hotspot_asking">Asking the computer for the best link for the stream…</string>
+    <string name="hotspot_added">The computer\'s hotspot (channel %1$d) was added to the phone\'s Wi-Fi networks; the phone joins it now.</string>
+    <string name="hotspot_add_refused">Android did not add the computer\'s hotspot (channel %1$d): join it in the Wi-Fi settings, then press Start again.</string>
+    <string name="hotspot_cable">%1$s Turn on USB tethering in the phone\'s network settings (Hotspot and tethering); the stream starts once the cable carries the link.</string>
+    <string name="hotspot_network_settings">Network settings</string>
+    <string name="hotspot_cable_up">The USB cable carries the link: starting the stream.</string>
+    <string name="hotspot_cable_absent">The computer saw no USB network from the phone: %1$s</string>
+    <string name="hotspot_no_path">No way to link the phone and the computer: %1$s</string>
+    <string name="hotspot_join_then_start">Join the computer\'s hotspot in the Wi-Fi settings, then press Start again.</string>
+    <string name="hotspot_join_timeout">The phone did not reach the computer on the new link within 90 seconds. Check the Wi-Fi or the cable, then press Start again.</string>
 </resources>

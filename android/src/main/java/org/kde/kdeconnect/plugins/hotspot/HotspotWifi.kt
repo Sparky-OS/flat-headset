@@ -89,6 +89,20 @@ internal class HotspotWifiJoiner(private val context: Context) {
         (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).requestNetwork(req, callback)
     }
 
+    /** Android 7 to 9: the network added and enabled through WifiManager, the platform's own way on those levels (the
+     * suggestion and the specifier came with Android 10); the platform joins it */
+    @Suppress("DEPRECATION")
+    @SuppressLint("MissingPermission")
+    fun addLegacy(ssid: String, password: String?): Boolean {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+        val config = android.net.wifi.WifiConfiguration().apply {
+            SSID = "\"" + ssid + "\""
+            if (password != null) preSharedKey = "\"" + password + "\"" else allowedKeyManagement.set(android.net.wifi.WifiConfiguration.KeyMgmt.NONE)
+        }
+        val id = wifi.addNetwork(config)
+        return id != -1 && wifi.enableNetwork(id, true)
+    }
+
     /** The end of the casting: an immediate join is released; a saved or suggested network stays, and the phone goes
      * back to its own network by itself once the hotspot is off (Daniel, 2026-11-29: "achivable by simply disabling
      * the hotspot") */

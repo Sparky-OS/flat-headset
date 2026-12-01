@@ -6,7 +6,16 @@
     <string name="hotspot_suggested">El punto de acceso del ordenador (canal %1$d) se sugirió a Android, que se conecta cuando lo decide. Si el teléfono sigue en otra red, elija el punto de acceso en los ajustes de wifi.</string>
     <string name="hotspot_joining_now">Conectando ahora al punto de acceso del ordenador (canal %1$d). El teléfono no tiene internet en él.</string>
     <string name="hotspot_shared">El teléfono sigue en la red wifi en la que están los dos: su enlace basta para la transmisión.</string>
-    <string name="hotspot_no_compatible">Ningún wifi compatible: conecte el teléfono al ordenador con su cable USB.</string>
     <string name="hotspot_failed">El ordenador no pudo iniciar su punto de acceso: %1$s</string>
     <string name="hotspot_stopped">El punto de acceso del ordenador está apagado; el teléfono vuelve a su propia red.</string>
+    <string name="hotspot_asking">Preguntando al ordenador cuál es la mejor conexión para la transmisión…</string>
+    <string name="hotspot_added">El punto de acceso del ordenador (canal %1$d) se añadió a las redes wifi del teléfono; el teléfono se conecta a él ahora.</string>
+    <string name="hotspot_add_refused">Android no añadió el punto de acceso del ordenador (canal %1$d): conéctese a él en los ajustes de wifi y vuelva a pulsar Iniciar.</string>
+    <string name="hotspot_cable">%1$s Active el anclaje de red por USB en los ajustes de red del teléfono (Zona wifi y anclaje de red); la transmisión empieza cuando el cable lleve la conexión.</string>
+    <string name="hotspot_network_settings">Ajustes de red</string>
+    <string name="hotspot_cable_up">El cable USB lleva la conexión: iniciando la transmisión.</string>
+    <string name="hotspot_cable_absent">El ordenador no vio ninguna red USB del teléfono: %1$s</string>
+    <string name="hotspot_no_path">No hay forma de conectar el teléfono y el ordenador: %1$s</string>
+    <string name="hotspot_join_then_start">Conéctese al punto de acceso del ordenador en los ajustes de wifi y vuelva a pulsar Iniciar.</string>
+    <string name="hotspot_join_timeout">El teléfono no alcanzó el ordenador por la nueva conexión en 90 segundos. Compruebe el wifi o el cable y vuelva a pulsar Iniciar.</string>
 </resources>

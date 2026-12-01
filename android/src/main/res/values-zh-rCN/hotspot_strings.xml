@@ -6,7 +6,16 @@
     <string name="hotspot_suggested">已向 Android 建议电脑的热点（信道 %1$d），Android 会在它决定时连接。如果手机仍在其他网络上，请在 Wi-Fi 设置中选择该热点。</string>
     <string name="hotspot_joining_now">正在立即连接电脑的热点（信道 %1$d）。手机在其中无法使用互联网。</string>
     <string name="hotspot_shared">保持在双方所在的 Wi-Fi 网络上：它的连接足以串流。</string>
-    <string name="hotspot_no_compatible">没有兼容的 Wi-Fi：请用 USB 数据线将手机连接到电脑。</string>
     <string name="hotspot_failed">电脑无法启动热点：%1$s</string>
     <string name="hotspot_stopped">电脑的热点已关闭；手机回到自己的网络。</string>
+    <string name="hotspot_asking">正在向电脑询问串流的最佳连接…</string>
+    <string name="hotspot_added">电脑的热点（信道 %1$d）已添加到手机的 Wi-Fi 网络；手机现在连接它。</string>
+    <string name="hotspot_add_refused">Android 没有添加电脑的热点（信道 %1$d）：请在 Wi-Fi 设置中连接它，然后再次点按“开始”。</string>
+    <string name="hotspot_cable">%1$s 请在手机的网络设置（热点和网络共享）中打开 USB 网络共享；数据线承载连接后串流就会开始。</string>
+    <string name="hotspot_network_settings">网络设置</string>
+    <string name="hotspot_cable_up">USB 数据线正在承载连接：开始串流。</string>
+    <string name="hotspot_cable_absent">电脑没有看到手机的 USB 网络：%1$s</string>
+    <string name="hotspot_no_path">无法连接手机和电脑：%1$s</string>
+    <string name="hotspot_join_then_start">请在 Wi-Fi 设置中连接电脑的热点，然后再次点按“开始”。</string>
+    <string name="hotspot_join_timeout">手机在 90 秒内没有通过新连接访问到电脑。请检查 Wi-Fi 或数据线，然后再次点按“开始”。</string>
 </resources>

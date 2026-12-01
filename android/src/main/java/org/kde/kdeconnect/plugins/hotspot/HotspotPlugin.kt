@@ -35,6 +35,15 @@ class HotspotPlugin : Plugin() {
     /** The person's choice of path ("automatic", "shared", "hotspot", "usb") and, on Android 10, the immediate join */
     private val preferences get() = PreferenceManager.getDefaultSharedPreferences(context)
 
+    /** The screen that asked (the headset's start), told each answer with the sentence it shows; none: a toast */
+    fun interface LinkListener { fun onLink(action: HotspotNegotiation.Action, text: String) }
+    @Volatile private var listener: LinkListener? = null
+
+    fun requestLink(listener: LinkListener?) {
+        this.listener = listener
+        requestLink()
+    }
+
     fun requestLink() {
         val np = NetworkPacket(HotspotNegotiation.REQUEST)
         np["action"] = "start"
@@ -54,6 +63,7 @@ class HotspotPlugin : Plugin() {
 
     /** The end of the casting */
     fun stopLink() {
+        listener = null
         joiner.release()
         val np = NetworkPacket(HotspotNegotiation.REQUEST)
         np["action"] = "stop"
@@ -64,18 +74,27 @@ class HotspotPlugin : Plugin() {
         if (np.type != HotspotNegotiation.ANSWER) return false
         val answer = mutableMapOf<String, Any?>()
         for (key in listOf("state", "path", "ssid", "security", "password", "message")) np.getStringOrNull(key)?.let { answer[key] = it }
+        for (key in listOf("address", "interface")) np.getStringOrNull(key)?.let { answer[key] = it }
         np.getIntOrNull("channel")?.let { answer["channel"] = it }
         val action = HotspotNegotiation.onAnswer(answer, Build.VERSION.SDK_INT, preferences.getBoolean(JOIN_NOW_PREFERENCE, false))
         val text = when (action) {
             is HotspotNegotiation.Action.Save -> { joiner.save(action.ssid, action.password); context.getString(R.string.hotspot_saving, action.channel) }
             is HotspotNegotiation.Action.Suggest -> { joiner.suggest(action.ssid, action.password); context.getString(R.string.hotspot_suggested, action.channel) }
             is HotspotNegotiation.Action.JoinNow -> { joiner.joinNow(action.ssid, action.password, {}, {}); context.getString(R.string.hotspot_joining_now, action.channel) }
+            is HotspotNegotiation.Action.AddLegacy -> if (joiner.addLegacy(action.ssid, action.password)) context.getString(R.string.hotspot_added, action.channel)
+                else context.getString(R.string.hotspot_add_refused, action.channel)
             HotspotNegotiation.Action.StayShared -> context.getString(R.string.hotspot_shared)
-            is HotspotNegotiation.Action.Cable -> context.getString(R.string.hotspot_no_compatible)
+            is HotspotNegotiation.Action.Cable -> context.getString(R.string.hotspot_cable, action.computerSays)
+            is HotspotNegotiation.Action.CableUp -> context.getString(R.string.hotspot_cable_up)
+            is HotspotNegotiation.Action.CableAbsent -> context.getString(R.string.hotspot_cable_absent, action.computerSays)
+            is HotspotNegotiation.Action.NoPath -> context.getString(R.string.hotspot_no_path, action.computerSays)
             is HotspotNegotiation.Action.Failed -> context.getString(R.string.hotspot_failed, action.computerSays)
             HotspotNegotiation.Action.Stopped -> context.getString(R.string.hotspot_stopped)
         }
-        Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
+        val screen = listener
+        Handler(Looper.getMainLooper()).post {
+            if (screen != null) screen.onLink(action, text) else Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+        }
         return true
     }
 

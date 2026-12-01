@@ -66,5 +66,5 @@ python3 tools/project-native.py --root "$stage/android/freerdp-core/build/upstre
 # Keep the validated projection; preparing the dependency again would restore authored bytes.
 # OpenSSL, OpenH264 and uriparser project after extraction/patching, per ABI.
 "${gradle[@]}" -x :freerdp-core:prepareFreeRdp :testDebugUnitTest \
-    --tests 'org.kde.kdeconnect.plugins.remotedesktop.headset.*' :assembleDebug
+    --tests 'org.kde.kdeconnect.plugins.remotedesktop.headset.*' --tests 'org.kde.kdeconnect.plugins.hotspot.*' :assembleDebug
 printf 'APK: %s\nEvidence: %s\n' "$stage/android/build/outputs/apk/debug/kdeconnect-android-debug.apk" "$FLAT_HEADSET_LEAN_EVIDENCE"

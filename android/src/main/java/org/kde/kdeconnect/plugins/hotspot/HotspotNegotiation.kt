@@ -47,37 +47,52 @@ internal object HotspotNegotiation {
         return if (bands.isEmpty()) emptyMap() else mapOf("bands" to bands)
     }
 
-    /** What the phone does with the computer's answer */
+    /** What the phone does with the computer's answer; [address] is the computer's address on the link it chose, where
+     * the stream goes (empty when the computer did not say) */
     sealed class Action {
         /** Android 11 and later: Settings.ACTION_WIFI_ADD_NETWORKS, one approval, the network saved, the platform joins */
-        data class Save(val ssid: String, val password: String?, val channel: Int) : Action()
+        data class Save(val ssid: String, val password: String?, val channel: Int, val address: String) : Action()
         /** Android 10, the default: a suggestion (one approval); the network carries the phone's internet; Android joins */
-        data class Suggest(val ssid: String, val password: String?, val channel: Int) : Action()
+        data class Suggest(val ssid: String, val password: String?, val channel: Int, val address: String) : Action()
         /** Android 10, the person's option: joins at once (WifiNetworkSpecifier); no internet for the phone */
-        data class JoinNow(val ssid: String, val password: String?, val channel: Int) : Action()
+        data class JoinNow(val ssid: String, val password: String?, val channel: Int, val address: String) : Action()
+        /** Android 7 to 9: WifiManager.addNetwork and enableNetwork, the platform's own way there (no approval exists) */
+        data class AddLegacy(val ssid: String, val password: String?, val channel: Int, val address: String) : Action()
         /** the network both are on is kept */
         data object StayShared : Action()
-        /** no Wi-Fi both can use: the USB cable, with the computer's own sentence */
+        /** no Wi-Fi both can use, and the computer can take the link over the USB cable: the person connects it and turns
+         * on USB tethering; the computer then says when the cable carries the link */
         data class Cable(val computerSays: String) : Action()
+        /** the cable carries the link: the stream goes to the computer's address on it */
+        data class CableUp(val address: String, val computerSays: String) : Action()
+        /** the computer waited for the phone's USB network, and none came */
+        data class CableAbsent(val computerSays: String) : Action()
+        /** neither a Wi-Fi both can use nor the cable: the computer's sentences say why */
+        data class NoPath(val computerSays: String) : Action()
         data class Failed(val computerSays: String) : Action()
         data object Stopped : Action()
     }
 
     fun onAnswer(answer: Map<String, Any?>, sdk: Int, joinNowChosen: Boolean): Action {
         val says = answer["message"] as? String ?: ""
+        val address = answer["address"] as? String ?: ""
         return when (answer["state"]) {
             "up" -> {
                 val ssid = answer["ssid"] as? String ?: return Action.Failed(says)
                 val password = if (answer["security"] == "open") null else answer["password"] as? String ?: return Action.Failed(says)
                 val channel = (answer["channel"] as? Number)?.toInt() ?: 0
                 when {
-                    sdk >= 30 -> Action.Save(ssid, password, channel)
-                    joinNowChosen -> Action.JoinNow(ssid, password, channel)
-                    else -> Action.Suggest(ssid, password, channel)
+                    sdk >= 30 -> Action.Save(ssid, password, channel, address)
+                    sdk == 29 && joinNowChosen -> Action.JoinNow(ssid, password, channel, address)
+                    sdk == 29 -> Action.Suggest(ssid, password, channel, address)
+                    else -> Action.AddLegacy(ssid, password, channel, address)
                 }
             }
             "shared" -> Action.StayShared
-            "no-compatible", "usb" -> Action.Cable(says)
+            "usb" -> Action.Cable(says)
+            "cable-up" -> if (address.isNotEmpty()) Action.CableUp(address, says) else Action.Failed(says)
+            "cable-absent" -> Action.CableAbsent(says)
+            "no-path" -> Action.NoPath(says)
             "stopped" -> Action.Stopped
             else -> Action.Failed(says)
         }

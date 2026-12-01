@@ -6,7 +6,16 @@
     <string name="hotspot_suggested">Der Hotspot des Computers (Kanal %1$d) wurde Android vorgeschlagen; Android verbindet sich, wann es das entscheidet. Bleibt das Telefon in einem anderen Netz, wählen Sie den Hotspot in den WLAN-Einstellungen.</string>
     <string name="hotspot_joining_now">Verbindung mit dem Hotspot des Computers jetzt (Kanal %1$d). Das Telefon hat dort kein Internet.</string>
     <string name="hotspot_shared">Das Telefon bleibt im WLAN, in dem beide sind: Dessen Verbindung reicht für die Übertragung.</string>
-    <string name="hotspot_no_compatible">Kein kompatibles WLAN: Verbinden Sie das Telefon mit seinem USB-Kabel mit dem Computer.</string>
     <string name="hotspot_failed">Der Computer konnte seinen Hotspot nicht starten: %1$s</string>
     <string name="hotspot_stopped">Der Hotspot des Computers ist aus; das Telefon kehrt in sein eigenes Netz zurück.</string>
+    <string name="hotspot_asking">Der Computer wird nach der besten Verbindung für den Stream gefragt…</string>
+    <string name="hotspot_added">Der Hotspot des Computers (Kanal %1$d) wurde zu den WLAN-Netzen des Telefons hinzugefügt; das Telefon verbindet sich jetzt.</string>
+    <string name="hotspot_add_refused">Android hat den Hotspot des Computers (Kanal %1$d) nicht hinzugefügt: Verbinden Sie sich in den WLAN-Einstellungen damit und tippen Sie dann erneut auf Start.</string>
+    <string name="hotspot_cable">%1$s Schalten Sie in den Netzwerkeinstellungen des Telefons USB-Tethering ein (Hotspot und Tethering); der Stream startet, sobald das Kabel die Verbindung trägt.</string>
+    <string name="hotspot_network_settings">Netzwerkeinstellungen</string>
+    <string name="hotspot_cable_up">Das USB-Kabel trägt die Verbindung: Der Stream startet.</string>
+    <string name="hotspot_cable_absent">Der Computer hat kein USB-Netzwerk des Telefons gesehen: %1$s</string>
+    <string name="hotspot_no_path">Telefon und Computer lassen sich nicht verbinden: %1$s</string>
+    <string name="hotspot_join_then_start">Verbinden Sie sich in den WLAN-Einstellungen mit dem Hotspot des Computers und tippen Sie dann erneut auf Start.</string>
+    <string name="hotspot_join_timeout">Das Telefon hat den Computer über die neue Verbindung nicht innerhalb von 90 Sekunden erreicht. Prüfen Sie das WLAN oder das Kabel und tippen Sie dann erneut auf Start.</string>
 </resources>

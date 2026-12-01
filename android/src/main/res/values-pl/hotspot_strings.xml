@@ -6,7 +6,16 @@
     <string name="hotspot_suggested">Hotspot komputera (kanał %1$d) został zaproponowany Androidowi, który połączy się z nim, kiedy uzna za stosowne. Jeśli telefon zostanie w innej sieci, wybierz hotspot w ustawieniach Wi-Fi.</string>
     <string name="hotspot_joining_now">Łączenie z hotspotem komputera teraz (kanał %1$d). Telefon nie ma w nim internetu.</string>
     <string name="hotspot_shared">Telefon zostaje w sieci Wi-Fi, w której są oba urządzenia: jej łącze wystarcza do transmisji.</string>
-    <string name="hotspot_no_compatible">Brak zgodnego Wi-Fi: podłącz telefon do komputera kablem USB.</string>
     <string name="hotspot_failed">Komputer nie mógł uruchomić hotspotu: %1$s</string>
     <string name="hotspot_stopped">Hotspot komputera jest wyłączony; telefon wraca do swojej sieci.</string>
+    <string name="hotspot_asking">Pytanie komputera o najlepsze połączenie dla strumienia…</string>
+    <string name="hotspot_added">Hotspot komputera (kanał %1$d) został dodany do sieci Wi-Fi telefonu; telefon łączy się z nim teraz.</string>
+    <string name="hotspot_add_refused">Android nie dodał hotspotu komputera (kanał %1$d): połącz się z nim w ustawieniach Wi-Fi, a potem naciśnij ponownie Start.</string>
+    <string name="hotspot_cable">%1$s Włącz tethering USB w ustawieniach sieci telefonu (Hotspot i tethering); strumień ruszy, gdy połączenie pójdzie przez kabel.</string>
+    <string name="hotspot_network_settings">Ustawienia sieci</string>
+    <string name="hotspot_cable_up">Połączenie biegnie przez kabel USB: uruchamianie strumienia.</string>
+    <string name="hotspot_cable_absent">Komputer nie zobaczył sieci USB telefonu: %1$s</string>
+    <string name="hotspot_no_path">Nie ma sposobu, by połączyć telefon z komputerem: %1$s</string>
+    <string name="hotspot_join_then_start">Połącz się z hotspotem komputera w ustawieniach Wi-Fi, a potem naciśnij ponownie Start.</string>
+    <string name="hotspot_join_timeout">Telefon nie połączył się z komputerem przez nowe łącze w ciągu 90 sekund. Sprawdź Wi-Fi lub kabel i naciśnij ponownie Start.</string>
 </resources>

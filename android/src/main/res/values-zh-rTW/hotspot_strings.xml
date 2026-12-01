@@ -6,7 +6,16 @@
     <string name="hotspot_suggested">已向 Android 建議電腦的熱點（頻道 %1$d），Android 會在它決定時連線。如果手機仍在其他網路上，請在 Wi-Fi 設定中選擇該熱點。</string>
     <string name="hotspot_joining_now">正在立即連線到電腦的熱點（頻道 %1$d）。手機在其中無法使用網際網路。</string>
     <string name="hotspot_shared">保持在雙方所在的 Wi-Fi 網路上：它的連線足以串流。</string>
-    <string name="hotspot_no_compatible">沒有相容的 Wi-Fi：請用 USB 傳輸線將手機連接到電腦。</string>
     <string name="hotspot_failed">電腦無法啟動熱點：%1$s</string>
     <string name="hotspot_stopped">電腦的熱點已關閉；手機回到自己的網路。</string>
+    <string name="hotspot_asking">正在向電腦詢問串流的最佳連線…</string>
+    <string name="hotspot_added">電腦的熱點（頻道 %1$d）已加入手機的 Wi-Fi 網路；手機現在連線。</string>
+    <string name="hotspot_add_refused">Android 沒有加入電腦的熱點（頻道 %1$d）：請在 Wi-Fi 設定中連線，然後再次點按「開始」。</string>
+    <string name="hotspot_cable">%1$s 請在手機的網路設定（熱點與網路共用）中開啟 USB 網路共用；傳輸線承載連線後串流就會開始。</string>
+    <string name="hotspot_network_settings">網路設定</string>
+    <string name="hotspot_cable_up">USB 傳輸線正在承載連線：開始串流。</string>
+    <string name="hotspot_cable_absent">電腦沒有看到手機的 USB 網路：%1$s</string>
+    <string name="hotspot_no_path">無法連接手機和電腦：%1$s</string>
+    <string name="hotspot_join_then_start">請在 Wi-Fi 設定中連上電腦的熱點，然後再次點按「開始」。</string>
+    <string name="hotspot_join_timeout">手機在 90 秒內沒有透過新連線連到電腦。請檢查 Wi-Fi 或傳輸線，然後再次點按「開始」。</string>
 </resources>
