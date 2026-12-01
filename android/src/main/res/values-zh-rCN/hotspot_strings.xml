@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">热点</string>
+    <string name="hotspot_plugin_description">在串流前向电脑请求 Wi-Fi 连接：双方所在的网络，或电脑的热点</string>
+    <string name="hotspot_saving">Android 会询问一次是否保存电脑的热点（信道 %1$d），然后连接它。</string>
+    <string name="hotspot_suggested">已向 Android 建议电脑的热点（信道 %1$d），Android 会在它决定时连接。如果手机仍在其他网络上，请在 Wi-Fi 设置中选择该热点。</string>
+    <string name="hotspot_joining_now">正在立即连接电脑的热点（信道 %1$d）。手机在其中无法使用互联网。</string>
+    <string name="hotspot_shared">保持在双方所在的 Wi-Fi 网络上：它的连接足以串流。</string>
+    <string name="hotspot_no_compatible">没有兼容的 Wi-Fi：请用 USB 数据线将手机连接到电脑。</string>
+    <string name="hotspot_failed">电脑无法启动热点：%1$s</string>
+    <string name="hotspot_stopped">电脑的热点已关闭；手机回到自己的网络。</string>
+</resources>

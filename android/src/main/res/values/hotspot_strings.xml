@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="hotspot_plugin_name">Hotspot</string>
+    <string name="hotspot_plugin_description">Ask the computer for a Wi-Fi link before a stream: the network both are on, or its hotspot</string>
+    <string name="hotspot_saving">Android asks you once to save the computer\'s hotspot (channel %1$d), then joins it.</string>
+    <string name="hotspot_suggested">The computer\'s hotspot (channel %1$d) was suggested to Android, which joins it when it chooses. If the phone stays on another network, choose the hotspot in the Wi-Fi settings.</string>
+    <string name="hotspot_joining_now">Joining the computer\'s hotspot now (channel %1$d). The phone has no internet on it.</string>
+    <string name="hotspot_shared">Staying on the Wi-Fi network both are on: its link is good enough for the stream.</string>
+    <string name="hotspot_no_compatible">No compatible Wi-Fi: connect the phone to the computer with its USB cable.</string>
+    <string name="hotspot_failed">The computer could not start its hotspot: %1$s</string>
+    <string name="hotspot_stopped">The computer\'s hotspot is off; the phone goes back to its own network.</string>
+</resources>

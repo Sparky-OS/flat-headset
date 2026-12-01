@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">Hotspot</string>
+    <string name="hotspot_plugin_description">Den Computer vor einer Übertragung um eine WLAN-Verbindung bitten: das Netz, in dem beide sind, oder seinen Hotspot</string>
+    <string name="hotspot_saving">Android fragt einmal, ob der Hotspot des Computers (Kanal %1$d) gespeichert werden soll, und verbindet sich dann.</string>
+    <string name="hotspot_suggested">Der Hotspot des Computers (Kanal %1$d) wurde Android vorgeschlagen; Android verbindet sich, wann es das entscheidet. Bleibt das Telefon in einem anderen Netz, wählen Sie den Hotspot in den WLAN-Einstellungen.</string>
+    <string name="hotspot_joining_now">Verbindung mit dem Hotspot des Computers jetzt (Kanal %1$d). Das Telefon hat dort kein Internet.</string>
+    <string name="hotspot_shared">Das Telefon bleibt im WLAN, in dem beide sind: Dessen Verbindung reicht für die Übertragung.</string>
+    <string name="hotspot_no_compatible">Kein kompatibles WLAN: Verbinden Sie das Telefon mit seinem USB-Kabel mit dem Computer.</string>
+    <string name="hotspot_failed">Der Computer konnte seinen Hotspot nicht starten: %1$s</string>
+    <string name="hotspot_stopped">Der Hotspot des Computers ist aus; das Telefon kehrt in sein eigenes Netz zurück.</string>
+</resources>

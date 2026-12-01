@@ -1,0 +1,85 @@
+/* SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL */
+package org.kde.kdeconnect.plugins.hotspot
+
+/**
+ * The phone's half of the link negotiation with Sparky Stereo OS (row 1016), free of Android classes so it is tested
+ * on the JVM. Daniel, 2026-12-01: "the channel deppends on the phone as well, so, our programs negotiate, not the
+ * link"; "the pc also might have different harware"; "no compatible wifi, please connect usb cable".
+ *
+ * What the phone can say of its Wi-Fi depends on the Android version (WifiManager reference):
+ *  - API 34 and later: getAllowedChannels(band, OP_MODE_STA), the channels it may use as a station here;
+ *  - API 21 and later: is5GHzBandSupported(); API 31 and later: is24GHzBandSupported(); API 30: isWifiStandardSupported;
+ *  - before API 31 there is no 2.4 GHz flag: a 2.4 GHz network the phone heard in its last scan shows its radio
+ *    receives that band (getScanResults, with the location permission); without one, 2.4 GHz is not claimed.
+ * Nothing is guessed: what the phone cannot read is left out, and when it can name neither channels nor a band the
+ * request says so (the computer then starts nothing and offers the USB cable).
+ */
+internal data class PhoneWifiReport(
+    val sdk: Int,
+    val allowedFrequencies: List<Int>? = null,
+    val band5: Boolean? = null,
+    val band24: Boolean? = null,
+    val heardFrequencies: List<Int> = emptyList(),
+)
+
+internal object HotspotNegotiation {
+    const val REQUEST = "kdeconnect.hotspot.request"
+    const val ANSWER = "kdeconnect.hotspot"
+
+    /** 2.4 and 5 GHz channel numbers; 0 for anything else (6 and 60 GHz are not a hotspot of the computer here) */
+    fun channelOf(frequency: Int): Int = when (frequency) {
+        2484 -> 14
+        in 2412..2472 -> (frequency - 2407) / 5
+        in 5000..5925 -> (frequency - 5000) / 5
+        else -> 0
+    }
+
+    /** The channel part of the request: "channels", else "bands", else nothing (the phone could not say) */
+    fun capability(report: PhoneWifiReport): Map<String, Any> {
+        report.allowedFrequencies?.let { list ->
+            val channels = list.map(::channelOf).filter { it > 0 }.distinct().sorted()
+            if (channels.isNotEmpty()) return mapOf("channels" to channels)
+        }
+        val bands = mutableListOf<String>()
+        val heard24 = report.heardFrequencies.any { it in 2400..2500 }
+        if (report.band24 == true || (report.band24 == null && heard24)) bands += "2.4"
+        if (report.band5 == true) bands += "5"
+        return if (bands.isEmpty()) emptyMap() else mapOf("bands" to bands)
+    }
+
+    /** What the phone does with the computer's answer */
+    sealed class Action {
+        /** Android 11 and later: Settings.ACTION_WIFI_ADD_NETWORKS, one approval, the network saved, the platform joins */
+        data class Save(val ssid: String, val password: String?, val channel: Int) : Action()
+        /** Android 10, the default: a suggestion (one approval); the network carries the phone's internet; Android joins */
+        data class Suggest(val ssid: String, val password: String?, val channel: Int) : Action()
+        /** Android 10, the person's option: joins at once (WifiNetworkSpecifier); no internet for the phone */
+        data class JoinNow(val ssid: String, val password: String?, val channel: Int) : Action()
+        /** the network both are on is kept */
+        data object StayShared : Action()
+        /** no Wi-Fi both can use: the USB cable, with the computer's own sentence */
+        data class Cable(val computerSays: String) : Action()
+        data class Failed(val computerSays: String) : Action()
+        data object Stopped : Action()
+    }
+
+    fun onAnswer(answer: Map<String, Any?>, sdk: Int, joinNowChosen: Boolean): Action {
+        val says = answer["message"] as? String ?: ""
+        return when (answer["state"]) {
+            "up" -> {
+                val ssid = answer["ssid"] as? String ?: return Action.Failed(says)
+                val password = if (answer["security"] == "open") null else answer["password"] as? String ?: return Action.Failed(says)
+                val channel = (answer["channel"] as? Number)?.toInt() ?: 0
+                when {
+                    sdk >= 30 -> Action.Save(ssid, password, channel)
+                    joinNowChosen -> Action.JoinNow(ssid, password, channel)
+                    else -> Action.Suggest(ssid, password, channel)
+                }
+            }
+            "shared" -> Action.StayShared
+            "no-compatible", "usb" -> Action.Cable(says)
+            "stopped" -> Action.Stopped
+            else -> Action.Failed(says)
+        }
+    }
+}

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">Ponto de acesso</string>
+    <string name="hotspot_plugin_description">Pedir ao computador uma ligação Wi-Fi antes de uma transmissão: a rede em que os dois estão, ou o ponto de acesso dele</string>
+    <string name="hotspot_saving">O Android pede uma vez para salvar o ponto de acesso do computador (canal %1$d) e depois se conecta a ele.</string>
+    <string name="hotspot_suggested">O ponto de acesso do computador (canal %1$d) foi sugerido ao Android, que se conecta quando decidir. Se o celular continuar em outra rede, escolha o ponto de acesso nas configurações de Wi-Fi.</string>
+    <string name="hotspot_joining_now">Conectando agora ao ponto de acesso do computador (canal %1$d). O celular fica sem internet nele.</string>
+    <string name="hotspot_shared">Continuando na rede Wi-Fi em que os dois estão: a ligação dela basta para a transmissão.</string>
+    <string name="hotspot_no_compatible">Nenhum Wi-Fi compatível: conecte o celular ao computador pelo cabo USB.</string>
+    <string name="hotspot_failed">O computador não conseguiu iniciar o ponto de acesso: %1$s</string>
+    <string name="hotspot_stopped">O ponto de acesso do computador está desligado; o celular volta para a própria rede.</string>
+</resources>

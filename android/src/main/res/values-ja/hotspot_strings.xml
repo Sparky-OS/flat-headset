@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">ホットスポット</string>
+    <string name="hotspot_plugin_description">ストリームの前にコンピューターへ Wi-Fi 接続を求めます: 両方がつながっているネットワーク、またはコンピューターのホットスポット</string>
+    <string name="hotspot_saving">Android がコンピューターのホットスポット (チャンネル %1$d) の保存を一度だけ確認し、そのあと接続します。</string>
+    <string name="hotspot_suggested">コンピューターのホットスポット (チャンネル %1$d) を Android に提案しました。Android が判断したときに接続します。電話がほかのネットワークのままなら、Wi-Fi 設定でホットスポットを選んでください。</string>
+    <string name="hotspot_joining_now">今すぐコンピューターのホットスポット (チャンネル %1$d) に接続します。電話はそこではインターネットを使えません。</string>
+    <string name="hotspot_shared">両方がつながっている Wi-Fi ネットワークのままにします: そのリンクはストリームに十分です。</string>
+    <string name="hotspot_no_compatible">互換性のある Wi-Fi がありません: 電話を USB ケーブルでコンピューターに接続してください。</string>
+    <string name="hotspot_failed">コンピューターはホットスポットを開始できませんでした: %1$s</string>
+    <string name="hotspot_stopped">コンピューターのホットスポットはオフです。電話は自分のネットワークに戻ります。</string>
+</resources>

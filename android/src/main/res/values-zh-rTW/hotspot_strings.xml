@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">熱點</string>
+    <string name="hotspot_plugin_description">在串流前向電腦請求 Wi-Fi 連線：雙方所在的網路，或電腦的熱點</string>
+    <string name="hotspot_saving">Android 會詢問一次是否儲存電腦的熱點（頻道 %1$d），然後連線。</string>
+    <string name="hotspot_suggested">已向 Android 建議電腦的熱點（頻道 %1$d），Android 會在它決定時連線。如果手機仍在其他網路上，請在 Wi-Fi 設定中選擇該熱點。</string>
+    <string name="hotspot_joining_now">正在立即連線到電腦的熱點（頻道 %1$d）。手機在其中無法使用網際網路。</string>
+    <string name="hotspot_shared">保持在雙方所在的 Wi-Fi 網路上：它的連線足以串流。</string>
+    <string name="hotspot_no_compatible">沒有相容的 Wi-Fi：請用 USB 傳輸線將手機連接到電腦。</string>
+    <string name="hotspot_failed">電腦無法啟動熱點：%1$s</string>
+    <string name="hotspot_stopped">電腦的熱點已關閉；手機回到自己的網路。</string>
+</resources>

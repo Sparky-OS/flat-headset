@@ -1,0 +1,86 @@
+/* SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL */
+package org.kde.kdeconnect.plugins.hotspot
+
+import android.Manifest
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
+import android.preference.PreferenceManager
+import org.json.JSONArray
+import org.json.JSONObject
+import org.kde.kdeconnect.NetworkPacket
+import org.kde.kdeconnect.plugins.Plugin
+import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetWifi
+import org.kde.kdeconnect_tp.R
+import org.kde.kdeconnect.plugins.PluginFactory.LoadablePlugin
+
+/**
+ * Asks the paired computer for a link before a stream (row 1016): this phone's Wi-Fi capability and its current
+ * link go with the request; the computer keeps the network both are on, or starts its hotspot on a channel this
+ * phone named and answers with its name and password, or says that no Wi-Fi both can use exists (the USB cable).
+ * The answer comes only over the paired link; this plugin never pairs.
+ */
+@LoadablePlugin
+class HotspotPlugin : Plugin() {
+    override val displayName: String get() = context.getString(R.string.hotspot_plugin_name)
+    override val description: String get() = context.getString(R.string.hotspot_plugin_description)
+    override val supportedPacketTypes: Array<String> = arrayOf(HotspotNegotiation.ANSWER)
+    override val outgoingPacketTypes: Array<String> = arrayOf(HotspotNegotiation.REQUEST)
+    override val optionalPermissions: Array<String>
+        get() = if (Build.VERSION.SDK_INT >= 33) arrayOf(Manifest.permission.NEARBY_WIFI_DEVICES) else arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+
+    private val joiner by lazy { HotspotWifiJoiner(context) }
+
+    /** The person's choice of path ("automatic", "shared", "hotspot", "usb") and, on Android 10, the immediate join */
+    private val preferences get() = PreferenceManager.getDefaultSharedPreferences(context)
+
+    fun requestLink() {
+        val np = NetworkPacket(HotspotNegotiation.REQUEST)
+        np["action"] = "start"
+        np["path"] = preferences.getString(PATH_PREFERENCE, "automatic") ?: "automatic"
+        val capability = HotspotNegotiation.capability(HotspotWifiReader.read(context))
+        (capability["channels"] as? List<*>)?.let { np["channels"] = JSONArray(it) }
+        (capability["bands"] as? List<*>)?.let { np["bands"] = JSONArray(it) }
+        val link = JSONObject()
+        HeadsetWifi.read(context)?.let { sample ->
+            link.put("sharedNetwork", true)
+            link.put("wifi", JSONObject().put("standard", sample.standard).put("frequency", sample.frequency)
+                .put("rxMbps", sample.rxMbps).put("txMbps", sample.txMbps).put("rssi", sample.rssi))
+        } ?: link.put("sharedNetwork", false)
+        np["link"] = link
+        device.sendPacket(np)
+    }
+
+    /** The end of the casting */
+    fun stopLink() {
+        joiner.release()
+        val np = NetworkPacket(HotspotNegotiation.REQUEST)
+        np["action"] = "stop"
+        device.sendPacket(np)
+    }
+
+    override fun onPacketReceived(np: NetworkPacket): Boolean {
+        if (np.type != HotspotNegotiation.ANSWER) return false
+        val answer = mutableMapOf<String, Any?>()
+        for (key in listOf("state", "path", "ssid", "security", "password", "message")) np.getStringOrNull(key)?.let { answer[key] = it }
+        np.getIntOrNull("channel")?.let { answer["channel"] = it }
+        val action = HotspotNegotiation.onAnswer(answer, Build.VERSION.SDK_INT, preferences.getBoolean(JOIN_NOW_PREFERENCE, false))
+        val text = when (action) {
+            is HotspotNegotiation.Action.Save -> { joiner.save(action.ssid, action.password); context.getString(R.string.hotspot_saving, action.channel) }
+            is HotspotNegotiation.Action.Suggest -> { joiner.suggest(action.ssid, action.password); context.getString(R.string.hotspot_suggested, action.channel) }
+            is HotspotNegotiation.Action.JoinNow -> { joiner.joinNow(action.ssid, action.password, {}, {}); context.getString(R.string.hotspot_joining_now, action.channel) }
+            HotspotNegotiation.Action.StayShared -> context.getString(R.string.hotspot_shared)
+            is HotspotNegotiation.Action.Cable -> context.getString(R.string.hotspot_no_compatible)
+            is HotspotNegotiation.Action.Failed -> context.getString(R.string.hotspot_failed, action.computerSays)
+            HotspotNegotiation.Action.Stopped -> context.getString(R.string.hotspot_stopped)
+        }
+        Handler(Looper.getMainLooper()).post { Toast.makeText(context, text, Toast.LENGTH_LONG).show() }
+        return true
+    }
+
+    companion object {
+        const val PATH_PREFERENCE = "hotspot_path"
+        const val JOIN_NOW_PREFERENCE = "hotspot_join_now"
+    }
+}
