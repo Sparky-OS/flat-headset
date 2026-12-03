@@ -93,10 +93,10 @@ class HotspotPlugin : Plugin() {
         val text = when (action) {
             is HotspotNegotiation.Action.Save -> { joiner.save(action.ssid, action.password, screen?.get()); context.getString(R.string.hotspot_saving, action.channel) }
             is HotspotNegotiation.Action.Suggest -> if (HotspotNegotiation.suggestionTaken(joiner.suggest(action.ssid, action.password)))
-                context.getString(R.string.hotspot_suggested, action.channel) else context.getString(R.string.hotspot_suggest_refused, action.channel)
+                context.getString(R.string.hotspot_suggested, action.channel) else context.getString(R.string.hotspot_suggest_refused, action.channel, context.getString(R.string.remote_desktop_start))
             is HotspotNegotiation.Action.JoinNow -> { joiner.joinNow(action.ssid, action.password, {}, {}); context.getString(R.string.hotspot_joining_now, action.channel) }
             is HotspotNegotiation.Action.AddLegacy -> if (joiner.addLegacy(action.ssid, action.password)) context.getString(R.string.hotspot_added, action.channel)
-                else context.getString(R.string.hotspot_add_refused, action.channel)
+                else context.getString(R.string.hotspot_add_refused, action.channel, context.getString(R.string.remote_desktop_start))
             HotspotNegotiation.Action.StayShared -> context.getString(R.string.hotspot_shared)
             is HotspotNegotiation.Action.Cable -> context.getString(R.string.hotspot_cable, action.computerSays)
             is HotspotNegotiation.Action.CableUp -> context.getString(R.string.hotspot_cable_up)

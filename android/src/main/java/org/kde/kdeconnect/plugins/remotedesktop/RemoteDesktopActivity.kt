@@ -278,7 +278,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
     /** The stream starts once the computer answers at its address on the new link (the phone has joined it) */
     private fun reachThenStream(address: String) {
         if (address.isEmpty()) {
-            showLink(getString(R.string.hotspot_join_then_start))
+            showLink(getString(R.string.hotspot_join_then_start, getString(R.string.remote_desktop_start)))
             return
         }
         val waiter = Thread {
@@ -300,7 +300,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
                     linkSnackbar?.dismiss()
                     requestSession()
                 } else {
-                    showLink(getString(R.string.hotspot_join_timeout))
+                    showLink(getString(R.string.hotspot_join_timeout, getString(R.string.remote_desktop_start)))
                 }
             }
         }
