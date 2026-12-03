@@ -20,7 +20,12 @@ Future surfaces and codec resets retain consent only through the same session po
 The callback also exists in the Linux build: the analogue tests invoke both failure reasons through the real core API, test each decision and cancellation, and decode the supplied H.264 eye pair using the accepted software context.
 Those tests do not simulate Apple's API or establish an actual hardware decoder failure on an iPhone.
 
-`build_core.sh` applies the patch before building and accepts only a clean application or that patch already applied.
+`0002-codec-h264-allow-h264-frames-smaller-than-surface.patch` is FreeRDP's own commit f6380daa9183ca5850ca14955d5bdf963e757cd9 by Armin Novak, unchanged, released in FreeRDP 3.29.0.
+FreeRDP 3.28.0 compares each decoded H.264 frame with the surface, whose size it rounds up to a multiple of 16, so a 1920x1080 desktop (surface 1920x1088) had every frame dropped with only "avc420_decompress failure: -1, ignoring update" in the log: the session stayed connected and the receiver kept waiting for the picture.
+The check entered FreeRDP on 2026-06-11 (0cd45b70b) and upstream replaced it on 2026-07-07, the day after the pinned release.
+It applies after 0001 and goes when the pin moves to 3.29.0 or newer.
+
+`build_core.sh` applies the patches in their numbered order before building and accepts each only as a clean application or already applied.
 Use a freshly extracted pinned source tree when replacing an earlier revision of this patch.
 The core archive includes this directory beside sources.json, so its provenance includes the local change.
 FreeRDP's default branch and VideoToolbox commits/pull requests were checked on 2026-11-20; they do not supply this receiver's per-session user choice.
