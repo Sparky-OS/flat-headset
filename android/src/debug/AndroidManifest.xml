@@ -8,8 +8,10 @@ SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted
 
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- HotspotLinkInstrumentation's locale mode, in a disposable emulator only (granted there with pm grant) -->
+    <!-- HotspotLinkInstrumentation's locale mode, in a disposable emulator only (granted there with pm grant; the
+         system's language also wants "Modify system settings", which Android grants only to an app that declares it) -->
     <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
 
     <instrumentation android:name="org.kde.kdeconnect.CodecFailureInstrumentation"
         android:targetPackage="org.kde.kdeconnect_tp.debug" />
