@@ -44,10 +44,10 @@ class HotspotPlugin : Plugin() {
         PluginSettingsFragment.newInstance(pluginKey, R.xml.hotspotplugin_preferences)
 
     /** The screen that asked (the headset's start), told each answer with the sentence it shows; none: a toast */
-    fun interface LinkListener { fun onLink(action: HotspotNegotiation.Action, text: String) }
+    internal fun interface LinkListener { fun onLink(action: HotspotNegotiation.Action, text: String) }
     @Volatile private var listener: LinkListener? = null
 
-    fun requestLink(listener: LinkListener?) {
+    internal fun requestLink(listener: LinkListener?) {
         this.listener = listener
         requestLink()
     }
