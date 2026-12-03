@@ -16,6 +16,7 @@ import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetWifi
 import org.kde.kdeconnect_tp.R
 import org.kde.kdeconnect.plugins.PluginFactory.LoadablePlugin
 import org.kde.kdeconnect.ui.PluginSettingsFragment
+import java.lang.ref.WeakReference
 
 /**
  * Asks the paired computer for a link before a stream (row 1016): this phone's Wi-Fi capability and its current
@@ -46,13 +47,16 @@ class HotspotPlugin : Plugin() {
     /** The screen that asked (the headset's start), told each answer with the sentence it shows; none: a toast */
     internal fun interface LinkListener { fun onLink(action: HotspotNegotiation.Action, text: String) }
     @Volatile private var listener: LinkListener? = null
+    /** The screen that asked: it opens Android's save dialog for a result (HotspotWifiJoiner.save) */
+    @Volatile private var screen: WeakReference<Activity>? = null
 
-    internal fun requestLink(listener: LinkListener?) {
+    internal fun requestLink(listener: LinkListener?, screen: Activity) {
         this.listener = listener
+        this.screen = WeakReference(screen)
         requestLink()
     }
 
-    fun requestLink() {
+    private fun requestLink() {
         val np = NetworkPacket(HotspotNegotiation.REQUEST)
         np["action"] = "start"
         np["path"] = choices.getString(PATH_PREFERENCE, "automatic") ?: "automatic"
@@ -72,6 +76,7 @@ class HotspotPlugin : Plugin() {
     /** The end of the casting */
     fun stopLink() {
         listener = null
+        screen = null
         joiner.release()
         val np = NetworkPacket(HotspotNegotiation.REQUEST)
         np["action"] = "stop"
@@ -86,7 +91,7 @@ class HotspotPlugin : Plugin() {
         np.getIntOrNull("channel")?.let { answer["channel"] = it }
         val action = HotspotNegotiation.onAnswer(answer, Build.VERSION.SDK_INT, choices.getBoolean(JOIN_NOW_PREFERENCE, false))
         val text = when (action) {
-            is HotspotNegotiation.Action.Save -> { joiner.save(action.ssid, action.password); context.getString(R.string.hotspot_saving, action.channel) }
+            is HotspotNegotiation.Action.Save -> { joiner.save(action.ssid, action.password, screen?.get()); context.getString(R.string.hotspot_saving, action.channel) }
             is HotspotNegotiation.Action.Suggest -> if (HotspotNegotiation.suggestionTaken(joiner.suggest(action.ssid, action.password)))
                 context.getString(R.string.hotspot_suggested, action.channel) else context.getString(R.string.hotspot_suggest_refused, action.channel)
             is HotspotNegotiation.Action.JoinNow -> { joiner.joinNow(action.ssid, action.password, {}, {}); context.getString(R.string.hotspot_joining_now, action.channel) }

@@ -3,6 +3,7 @@ package org.kde.kdeconnect.plugins.hotspot
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,6 +16,8 @@ import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
 import android.net.wifi.WifiNetworkSuggestion
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 
@@ -53,17 +56,32 @@ internal object HotspotWifiReader {
 /** Saves, suggests or joins the computer's hotspot, as the answer says (Android's own ways, nothing typed by the person) */
 internal class HotspotWifiJoiner(private val context: Context) {
     private var request: ConnectivityManager.NetworkCallback? = null
+    private companion object {
+        const val TAG = "Hotspot"
+        const val ADD_NETWORKS_REQUEST = 1016
+    }
 
     private fun suggestion(ssid: String, password: String?): WifiNetworkSuggestion =
         WifiNetworkSuggestion.Builder().setSsid(ssid).apply { if (password != null) setWpa2Passphrase(password) }.build()
 
-    /** Android 11 and later: Settings.ACTION_WIFI_ADD_NETWORKS; the person approves once, the platform saves and joins */
-    fun save(ssid: String, password: String?) {
+    /** Android 11 and later: Settings.ACTION_WIFI_ADD_NETWORKS; the person approves once, the platform saves and joins.
+     * Android's reference: "The Intent should be sent via the Activity#startActivityForResult(Intent, int) API"; the
+     * screen that asked does so, and Android 11 to 13 name the app in their dialog only then (measured on Android 12:
+     * "null wants to save a network to your phone" when it was started from the application's context). A screen
+     * already closed has no result to take, so the dialog then comes from the application's context. */
+    fun save(ssid: String, password: String?, screen: Activity?) {
         if (Build.VERSION.SDK_INT < 30) return
         val intent = Intent(Settings.ACTION_WIFI_ADD_NETWORKS)
             .putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST, arrayListOf(suggestion(ssid, password)))
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        Handler(Looper.getMainLooper()).post {
+            if (screen != null && !screen.isFinishing && !screen.isDestroyed) {
+                @Suppress("DEPRECATION") // the platform's own call, as the reference names it; the result is not needed
+                screen.startActivityForResult(intent, ADD_NETWORKS_REQUEST)
+            } else {
+                Log.i(TAG, "the screen that asked is closed: Android's save dialog opened from the application")
+                context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
     }
 
     /** Android 10, the default: one suggestion (Android asks the person once); the platform decides when it joins */

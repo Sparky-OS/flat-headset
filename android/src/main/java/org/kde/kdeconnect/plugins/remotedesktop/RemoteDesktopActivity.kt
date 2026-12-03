@@ -258,7 +258,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
         }
         linkHost = null
         showLink(getString(R.string.hotspot_asking))
-        hotspot.requestLink { action, text -> onLink(action, text) }
+        hotspot.requestLink({ action, text -> onLink(action, text) }, this)
     }
 
     private fun onLink(action: HotspotNegotiation.Action, text: String) {
