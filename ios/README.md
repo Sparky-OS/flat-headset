@@ -22,6 +22,13 @@ cmake --build build/ios-pattern --parallel 4
 ctest --test-dir build/ios-pattern --output-on-failure
 ```
 
+The home-screen icon is the Android launcher drawing (`android/src/main/res/drawable/flat_headset_*.xml`), so both phones show one picture. After changing that drawing, draw the iPhone's picture again (needs `rsvg-convert` and Pillow); `--check` fails when the two differ:
+
+```sh
+python3 ios/Tools/make_app_icon.py
+python3 ios/Tools/make_app_icon.py --check
+```
+
 Xcode compiles `Pattern.metal` into the application’s default Metal library.
 The Objective-C++/Metal/UIKit portion requires Apple's SDK and is compiled only on the hosted Mac.
 A passing host test does not prove the Metal render or a native phone launch.

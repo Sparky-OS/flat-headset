@@ -33,12 +33,15 @@ with tempfile.TemporaryDirectory() as scratch:
         raise AssertionError('Missing Spanish key was accepted')
     print('PASS: removing one Spanish key fails the localization gate')
     info = {'CFBundleDisplayName': 'Flat Headset', 'CFBundleIdentifier': 'org.sparkyos.flatheadset',
-            'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0'}
+            'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0',
+            'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'CFBundleIconName': 'AppIcon'}}}
     ipa = root / 'FlatHeadset-unsigned.ipa'
-    def package(signed=False):
+    def package(signed=False, icon=True):
         with zipfile.ZipFile(ipa, 'w') as archive:
             archive.writestr('Payload/FlatHeadset.app/Info.plist', plistlib.dumps(info))
             archive.writestr('Payload/FlatHeadset.app/FlatHeadset', b'synthetic metadata fixture, not an executable')
+            if icon:
+                archive.writestr('Payload/FlatHeadset.app/AppIcon60x60@2x.png', b'synthetic icon fixture')
             if signed:
                 archive.writestr('Payload/FlatHeadset.app/embedded.mobileprovision', b'synthetic rejected fixture')
     def manifest():
@@ -52,6 +55,13 @@ with tempfile.TemporaryDirectory() as scratch:
     package(signed=True)
     assert manifest().returncode != 0
     print('PASS: provisioned input is rejected by unsigned-artifact gate')
+    package(icon=False)
+    assert 'no icon' in manifest().stderr
+    del info['CFBundleIcons']
+    package()
+    assert 'no icon' in manifest().stderr
+    info['CFBundleIcons'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60']}}
+    print('PASS: an app without an icon, named or present, is rejected')
     info['CFBundleIdentifier'] = 'unexpected.app'
     package()
     assert manifest().returncode != 0

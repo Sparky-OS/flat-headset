@@ -286,7 +286,7 @@ jobs:
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
       EXPECTED_HOST_ARCH: ${{ matrix.host_arch }}
-      CARDBOARD_COMMIT: d8ba9bce45c2325ff291dd894aa294eca4beb60a
+      CARDBOARD_COMMIT: 0d5e9c417c95f12ec7b66868e4ce061893d42510
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
       - name: Report hosted image and SDK
