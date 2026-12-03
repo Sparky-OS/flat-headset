@@ -32,14 +32,16 @@ set(WITH_FFMPEG ON CACHE BOOL "Video codecs" FORCE)
 set(WITH_VIDEO_FFMPEG ON CACHE BOOL "Video codecs" FORCE)
 set(WITH_SWSCALE ON CACHE BOOL "Codec colour conversion" FORCE)
 set(WITH_VIDEOTOOLBOX ${APPLE} CACHE BOOL "Apple hardware decode integration" FORCE)
-# Keep the channels needed for the receiver; device/audio forwarding is not part of this build.
+# Keep the channels needed for the receiver. No device or audio is forwarded: the device channel is built
+# because FreeRDP's client registers it for network auto-detect and the heartbeat, which the desktop requires,
+# and the sound channel because the client registers it beside the device channel, with its "fake" backend.
 file(GLOB channel_options "${FREERDP_SOURCE_DIR}/channels/*/ChannelOptions.cmake")
 foreach(options IN LISTS channel_options)
   get_filename_component(channel_dir "${options}" DIRECTORY)
   get_filename_component(channel "${channel_dir}" NAME)
   string(TOUPPER "${channel}" channel)
   set(enabled OFF)
-  if(channel MATCHES "^(DRDYNVC|RDPGFX|DISP|CLIPRDR)$")
+  if(channel MATCHES "^(DRDYNVC|RDPGFX|DISP|CLIPRDR|RDPDR|RDPSND)$")
     set(enabled ON)
   endif()
   set(CHANNEL_${channel} ${enabled} CACHE BOOL "Receiver channel set" FORCE)

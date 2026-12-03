@@ -49,11 +49,11 @@ int main(void)
     if (!context)
         return 2;
     int result = 3;
-    // Exercise only this build's declared channels; no network connection is made.
+    // Exercise this build's declared channels as the receiver sets them; no network connection is made.
+    // Network auto-detect and the heartbeat stay on (FreeRDP's defaults), so the loader turns device redirection on,
+    // loads the device channel (it fails when the channel is not built) and adds the sound channel beside it.
     const FreeRDP_Settings_Keys_Bool disabled[] = {
-        FreeRDP_NetworkAutoDetect, FreeRDP_SupportHeartbeatPdu,
-        FreeRDP_SupportMultitransport, FreeRDP_DeviceRedirection,
-        FreeRDP_AudioPlayback, FreeRDP_AudioCapture
+        FreeRDP_SupportMultitransport, FreeRDP_AudioPlayback, FreeRDP_AudioCapture
     };
     for (size_t i = 0; i < sizeof(disabled) / sizeof(disabled[0]); ++i)
         if (!freerdp_settings_set_bool(context->settings, disabled[i], FALSE))
@@ -61,7 +61,10 @@ int main(void)
     if (!freerdp_settings_set_bool(context->settings, FreeRDP_SupportGraphicsPipeline, TRUE) ||
         !freerdp_settings_set_bool(context->settings, FreeRDP_SupportDisplayControl, TRUE) ||
         !freerdp_settings_set_bool(context->settings, FreeRDP_RedirectClipboard, TRUE) ||
-        !freerdp_client_load_addins(context->channels, context->settings))
+        !freerdp_client_load_addins(context->channels, context->settings) ||
+        !freerdp_settings_get_bool(context->settings, FreeRDP_NetworkAutoDetect) ||
+        !freerdp_settings_get_bool(context->settings, FreeRDP_DeviceRedirection) ||
+        !freerdp_static_channel_collection_find(context->settings, "rdpsnd"))
         goto cleanup;
     H264_CONTEXT* decoder = h264_context_new(FALSE);
     if (!decoder)

@@ -32,5 +32,6 @@ The existing `FlatHeadset-unsigned-COMMIT` artifact remains the generated-pictur
 
 FreeRDP is Apache-2.0, OpenSSL is Apache-2.0, and this FFmpeg configuration disables GPL and nonfree components and uses LGPL-2.1-or-later terms.
 Retain the exact corresponding sources and license obligations when these static libraries become part of a distributed application.
-The probe explicitly disables RDP8 network-auto-detect/heartbeat/multitransport settings because upstream routes those through the excluded device-redirection channel.
-That test configuration does not settle the eventual receiver connection policy.
+The receiver and the probe keep RDP8 network auto-detect and the heartbeat on: KRdp measures the link on the message channel and sends those requests to every client, so a client without the channel is dropped right after activation.
+FreeRDP's client registers the device-redirection channel for these features, and the sound channel with its "fake" backend beside it, so both are built; no device and no audio is redirected.
+Multitransport is off and no second transport is announced.

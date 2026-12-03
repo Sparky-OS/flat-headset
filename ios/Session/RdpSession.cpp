@@ -83,21 +83,24 @@ RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),
     setString(FreeRDP_Username,grant_->username_);setString(FreeRDP_Password,grant_->password_);
     setNumber(FreeRDP_DesktopWidth,grant_->width_);setNumber(FreeRDP_DesktopHeight,grant_->height_);setNumber(FreeRDP_ColorDepth,32);
     setNumber(FreeRDP_TcpConnectTimeout,10000);setNumber(FreeRDP_AuthenticationLevel,2);
-    // A FreeRDP client always sends its multitransport block. Any transport named there makes the server
-    // ask for it on the message channel, which this receiver never opens (it needs device redirection).
+    // The desktop measures the link (round trip, bandwidth) on the message channel and paces its video by it,
+    // and sends those requests whether or not the client offered the channel: a client without it is dropped
+    // at the first one. So the receiver carries network auto-detect and the heartbeat, as the Android one does;
+    // FreeRDP's client then registers the device channel, with no device redirected.
+    for(auto key:{FreeRDP_NetworkAutoDetect,FreeRDP_SupportHeartbeatPdu})setBool(key,TRUE);
+    // A FreeRDP client always sends its multitransport block; this receiver has no second transport to name.
     setNumber(FreeRDP_MultitransportFlags,0);
     for(auto key:{FreeRDP_ExternalCertificateManagement,FreeRDP_NlaSecurity,FreeRDP_SupportGraphicsPipeline,
                  FreeRDP_GfxH264,FreeRDP_GfxAVC444,FreeRDP_SoftwareGdi})setBool(key,TRUE);
     for(auto key:{FreeRDP_IgnoreCertificate,FreeRDP_AutoAcceptCertificate,FreeRDP_AutoReconnectionEnabled,
                  FreeRDP_TlsSecurity,FreeRDP_RdpSecurity,FreeRDP_ExtSecurity,FreeRDP_GatewayEnabled,
-                 FreeRDP_NetworkAutoDetect,FreeRDP_SupportHeartbeatPdu,FreeRDP_SupportMultitransport,
-                 FreeRDP_DeviceRedirection,FreeRDP_AudioPlayback,FreeRDP_AudioCapture,FreeRDP_RedirectClipboard,
+                 FreeRDP_SupportMultitransport,FreeRDP_AudioPlayback,FreeRDP_AudioCapture,FreeRDP_RedirectClipboard,
                  FreeRDP_RedirectDrives,FreeRDP_RedirectPrinters,FreeRDP_RedirectSmartCards,FreeRDP_RemoteApplicationMode})setBool(key,FALSE);
 }
 RdpSession::~RdpSession(){stop();if(worker_.joinable())worker_.join();}
-bool RdpSession::opensNoMessageChannel() const {
+bool RdpSession::carriesLinkMeasurement() const {
     const auto* s=native_->context->settings;
-    return !freerdp_settings_get_bool(s,FreeRDP_NetworkAutoDetect) && !freerdp_settings_get_bool(s,FreeRDP_SupportHeartbeatPdu) &&
+    return freerdp_settings_get_bool(s,FreeRDP_NetworkAutoDetect) && freerdp_settings_get_bool(s,FreeRDP_SupportHeartbeatPdu) &&
         !freerdp_settings_get_bool(s,FreeRDP_SupportMultitransport) && freerdp_settings_get_uint32(s,FreeRDP_MultitransportFlags)==0;
 }
 void RdpSession::start() {

@@ -51,7 +51,7 @@ int main() {
     }
     for(int i=0;i<12;++i) {
         auto c=controller();auto q=begin(*c);c->receive(response(q),2);RdpSession session(c->takeGrant());
-        assert(session.opensNoMessageChannel());
+        assert(session.carriesLinkMeasurement());
         assert(session.verifyPeer(server.certificate,"192.0.2.1",3389,0));
         assert(!session.verifyPeer(other.certificate,"192.0.2.1",3389,0));
         assert(!session.verifyPeer(server.certificate,"198.51.100.2",3389,0));
@@ -63,5 +63,5 @@ int main() {
         auto frames=session.frames();assert(frames && frames->active());
         session.stop();assert(!frames->active() && !frames->take());session.start();assert(session.state()==RdpSession::State::Stopped);
     }
-    std::cout<<"PASS: paired grants, bounded panel/session replies, refusal/timeout/replay/revocation, exact RDP pins, no transport announced that needs the message channel, twelve native context lifecycles; no network connection attempted\n";
+    std::cout<<"PASS: paired grants, bounded panel/session replies, refusal/timeout/replay/revocation, exact RDP pins, link measurement offered and no second transport announced, twelve native context lifecycles; no network connection attempted\n";
 }
