@@ -3,6 +3,7 @@ package org.kde.kdeconnect
 
 import android.app.Activity
 import android.app.Instrumentation
+import android.content.Intent
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
@@ -13,6 +14,7 @@ import android.widget.Toast
 import org.kde.kdeconnect.plugins.hotspot.HotspotNegotiation
 import org.kde.kdeconnect.plugins.hotspot.HotspotPlugin
 import org.kde.kdeconnect.plugins.hotspot.HotspotWifiReader
+import org.kde.kdeconnect.ui.MainActivity
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -27,12 +29,14 @@ import java.util.concurrent.TimeUnit
 class HotspotLinkInstrumentation : Instrumentation() {
     private var mode = "start"
     private var waitSeconds = 120L
+    private var holdSeconds = 6L
     private var language = "en-US"
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
         mode = arguments?.getString("mode") ?: "start"
         waitSeconds = arguments?.getString("wait")?.toLongOrNull() ?: 120L
+        holdSeconds = arguments?.getString("hold")?.toLongOrNull() ?: 6L
         language = arguments?.getString("locale") ?: "en-US"
         start()
     }
@@ -45,6 +49,7 @@ class HotspotLinkInstrumentation : Instrumentation() {
                 finish(Activity.RESULT_OK, result)
                 return
             }
+            openApp()
             val plugin = waitForPlugin()
             val report = HotspotWifiReader.read(targetContext)
             val sent = HotspotNegotiation.capability(report)
@@ -58,10 +63,15 @@ class HotspotLinkInstrumentation : Instrumentation() {
             var line = ""
             plugin.requestLink { action, text ->
                 line = "answer=${action.javaClass.simpleName} sentence=$text"
-                Toast.makeText(targetContext, text, Toast.LENGTH_LONG).show()
+                Handler(Looper.getMainLooper()).post {
+                    Toast.makeText(targetContext, text, Toast.LENGTH_LONG).show()
+                    android.util.Log.i("HotspotLinkInstr", "ANSWERED")
+                }
                 answered.countDown()
             }
             check(answered.await(90, TimeUnit.SECONDS)) { "no answer from the computer in 90 s" }
+            // the sentence stays on screen while the test captures it: Android stops the app when this ends
+            Thread.sleep(holdSeconds * 1000)
             result.putString("stream", "PASS: API ${Build.VERSION.SDK_INT}; the phone said $sent " +
                 "(5 GHz flag ${report.band5}, 2.4 GHz flag ${report.band24}, allowed ${report.allowedFrequencies?.size ?: "none"}); $line\n")
             finish(Activity.RESULT_OK, result)
@@ -98,6 +108,20 @@ class HotspotLinkInstrumentation : Instrumentation() {
             Thread.sleep(250)
         }
         return now
+    }
+
+    /**
+     * `am instrument` starts the app's process afresh, and this thread runs while the main thread is still creating the
+     * application (Instrumentation.onCreate comes first), which starts no link by itself: so wait for the application,
+     * then open the app's main screen as a person does, which starts the link service.
+     */
+    private fun openApp() {
+        val until = System.currentTimeMillis() + 30_000
+        while (runCatching { KdeConnect.getInstance() }.isFailure) {
+            check(System.currentTimeMillis() < until) { "the application was not created in 30 s" }
+            Thread.sleep(200)
+        }
+        startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun waitForPlugin(): HotspotPlugin {
