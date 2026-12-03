@@ -121,7 +121,10 @@ class HotspotLinkInstrumentation : Instrumentation() {
             check(System.currentTimeMillis() < until) { "the application was not created in 30 s" }
             Thread.sleep(200)
         }
-        startActivitySync(Intent(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        // as the launcher opens it (MAIN, LAUNCHER): a task started with a bare component has the same intent as the
+        // pairing notification's ACCEPT, which Android then only brings forward, dropping the person's answer
+        startActivitySync(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setClass(targetContext, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
     private fun waitForPlugin(): HotspotPlugin {
