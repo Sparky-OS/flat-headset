@@ -3,7 +3,6 @@
     <string name="hotspot_plugin_name">Punto de acceso</string>
     <string name="hotspot_plugin_description">Pedir al ordenador un enlace wifi antes de una transmisión: la red en la que están los dos, o su punto de acceso</string>
     <string name="hotspot_saving">Android le pide una vez guardar el punto de acceso del ordenador (canal %1$d) y después se conecta a él.</string>
-    <string name="hotspot_suggested">El punto de acceso del ordenador (canal %1$d) se sugirió a Android, que se conecta cuando lo decide. Si el teléfono sigue en otra red, elija el punto de acceso en los ajustes de wifi.</string>
     <string name="hotspot_joining_now">Conectando ahora al punto de acceso del ordenador (canal %1$d). El teléfono no tiene internet en él.</string>
     <string name="hotspot_shared">El teléfono sigue en la red wifi en la que están los dos: su enlace basta para la transmisión.</string>
     <string name="hotspot_failed">El ordenador no pudo iniciar su punto de acceso: %1$s</string>
@@ -18,4 +17,13 @@
     <string name="hotspot_no_path">No hay forma de conectar el teléfono y el ordenador: %1$s</string>
     <string name="hotspot_join_then_start">Conéctese al punto de acceso del ordenador en los ajustes de wifi y vuelva a pulsar Iniciar.</string>
     <string name="hotspot_join_timeout">El teléfono no alcanzó el ordenador por la nueva conexión en 90 segundos. Compruebe el wifi o el cable y vuelva a pulsar Iniciar.</string>
+    <string name="hotspot_suggested">Android pregunta una vez, en una notificación, si permite las redes que sugiere esta aplicación: permítalas. El teléfono se conecta entonces al punto de acceso del ordenador (canal %1$d) cuando Android lo decida; si sigue en otra red, elija el punto de acceso en los ajustes de wifi.</string>
+    <string name="hotspot_suggest_refused">Android no aceptó el punto de acceso del ordenador (canal %1$d). Permita que esta aplicación controle el wifi (Ajustes, Aplicaciones, Acceso especial de aplicaciones, Control de wifi) o conéctese al punto de acceso en los ajustes de wifi y vuelva a pulsar Iniciar.</string>
+    <string name="hotspot_settings_path_title">Conexión para la transmisión</string>
+    <string name="hotspot_path_automatic">Automática: la mejor conexión que ambos pueden usar</string>
+    <string name="hotspot_path_shared">La red wifi en la que están ambos</string>
+    <string name="hotspot_path_hotspot">El punto de acceso del ordenador</string>
+    <string name="hotspot_path_usb">El cable USB</string>
+    <string name="hotspot_settings_join_now_title">Conectarse ya al punto de acceso del ordenador</string>
+    <string name="hotspot_settings_join_now_summary">Android 10: el teléfono se conecta al punto de acceso en cuanto el ordenador responde, sin internet mientras está en él. Desactivado: Android se conecta cuando lo decide y el teléfono conserva internet.</string>
 </resources>

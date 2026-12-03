@@ -3,7 +3,6 @@
     <string name="hotspot_plugin_name">Point d\'accès</string>
     <string name="hotspot_plugin_description">Demander à l\'ordinateur une liaison Wi-Fi avant une diffusion : le réseau où sont les deux, ou son point d\'accès</string>
     <string name="hotspot_saving">Android vous demande une fois d\'enregistrer le point d\'accès de l\'ordinateur (canal %1$d), puis s\'y connecte.</string>
-    <string name="hotspot_suggested">Le point d\'accès de l\'ordinateur (canal %1$d) a été suggéré à Android, qui s\'y connecte quand il le décide. Si le téléphone reste sur un autre réseau, choisissez le point d\'accès dans les paramètres Wi-Fi.</string>
     <string name="hotspot_joining_now">Connexion immédiate au point d\'accès de l\'ordinateur (canal %1$d). Le téléphone n\'y a pas Internet.</string>
     <string name="hotspot_shared">Le téléphone reste sur le réseau Wi-Fi où sont les deux : sa liaison suffit pour la diffusion.</string>
     <string name="hotspot_failed">L\'ordinateur n\'a pas pu démarrer son point d\'accès : %1$s</string>
@@ -18,4 +17,13 @@
     <string name="hotspot_no_path">Aucun moyen de relier le téléphone et l\'ordinateur : %1$s</string>
     <string name="hotspot_join_then_start">Connectez-vous au point d\'accès de l\'ordinateur dans les paramètres Wi-Fi, puis appuyez de nouveau sur Démarrer.</string>
     <string name="hotspot_join_timeout">Le téléphone n\'a pas joint l\'ordinateur par la nouvelle liaison en 90 secondes. Vérifiez le Wi-Fi ou le câble, puis appuyez de nouveau sur Démarrer.</string>
+    <string name="hotspot_suggested">Android demande une fois, dans une notification, s\'il faut autoriser les réseaux suggérés par cette application : autorisez-les. Le téléphone rejoint ensuite le point d\'accès de l\'ordinateur (canal %1$d) quand Android le décide ; s\'il reste sur un autre réseau, choisissez le point d\'accès dans les paramètres Wi-Fi.</string>
+    <string name="hotspot_suggest_refused">Android n\'a pas accepté le point d\'accès de l\'ordinateur (canal %1$d). Autorisez cette application à contrôler le Wi-Fi (Paramètres, Applications, Accès spéciaux des applications, Contrôle du Wi-Fi) ou connectez-vous au point d\'accès dans les paramètres Wi-Fi, puis appuyez de nouveau sur Démarrer.</string>
+    <string name="hotspot_settings_path_title">Liaison pour le flux</string>
+    <string name="hotspot_path_automatic">Automatique : la meilleure liaison utilisable par les deux</string>
+    <string name="hotspot_path_shared">Le réseau Wi-Fi commun aux deux</string>
+    <string name="hotspot_path_hotspot">Le point d\'accès de l\'ordinateur</string>
+    <string name="hotspot_path_usb">Le câble USB</string>
+    <string name="hotspot_settings_join_now_title">Rejoindre tout de suite le point d\'accès de l\'ordinateur</string>
+    <string name="hotspot_settings_join_now_summary">Android 10 : le téléphone rejoint le point d\'accès dès que l\'ordinateur répond, sans Internet tant qu\'il y est. Désactivé : Android le rejoint quand il le décide et le téléphone garde Internet.</string>
 </resources>

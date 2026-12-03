@@ -73,6 +73,13 @@ internal object HotspotNegotiation {
         data object Stopped : Action()
     }
 
+    /** Android 10's answer to addNetworkSuggestions (WifiManager.STATUS_NETWORK_SUGGESTIONS_*): taken when it succeeded
+     * (0) or the same suggestion was already there (3, ERROR_ADD_DUPLICATE); anything else is said, never hidden. 2
+     * (ERROR_APP_DISALLOWED) is what Android answers after the person declined its notification once: "A user declining
+     * the network suggestion notification removes the CHANGE_WIFI_STATE permission from the app" (Android's guide,
+     * "Wi-Fi suggestion API for internet connectivity") */
+    fun suggestionTaken(status: Int): Boolean = status == 0 || status == 3
+
     fun onAnswer(answer: Map<String, Any?>, sdk: Int, joinNowChosen: Boolean): Action {
         val says = answer["message"] as? String ?: ""
         val address = answer["address"] as? String ?: ""

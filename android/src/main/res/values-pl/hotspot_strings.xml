@@ -3,7 +3,6 @@
     <string name="hotspot_plugin_name">Hotspot</string>
     <string name="hotspot_plugin_description">Poproś komputer o połączenie Wi-Fi przed transmisją: sieć, w której są oba urządzenia, albo jego hotspot</string>
     <string name="hotspot_saving">Android raz poprosi o zapisanie hotspotu komputera (kanał %1$d), a potem się z nim połączy.</string>
-    <string name="hotspot_suggested">Hotspot komputera (kanał %1$d) został zaproponowany Androidowi, który połączy się z nim, kiedy uzna za stosowne. Jeśli telefon zostanie w innej sieci, wybierz hotspot w ustawieniach Wi-Fi.</string>
     <string name="hotspot_joining_now">Łączenie z hotspotem komputera teraz (kanał %1$d). Telefon nie ma w nim internetu.</string>
     <string name="hotspot_shared">Telefon zostaje w sieci Wi-Fi, w której są oba urządzenia: jej łącze wystarcza do transmisji.</string>
     <string name="hotspot_failed">Komputer nie mógł uruchomić hotspotu: %1$s</string>
@@ -18,4 +17,13 @@
     <string name="hotspot_no_path">Nie ma sposobu, by połączyć telefon z komputerem: %1$s</string>
     <string name="hotspot_join_then_start">Połącz się z hotspotem komputera w ustawieniach Wi-Fi, a potem naciśnij ponownie Start.</string>
     <string name="hotspot_join_timeout">Telefon nie połączył się z komputerem przez nowe łącze w ciągu 90 sekund. Sprawdź Wi-Fi lub kabel i naciśnij ponownie Start.</string>
+    <string name="hotspot_suggested">Android raz zapyta w powiadomieniu, czy zezwolić na sieci sugerowane przez tę aplikację: zezwól. Telefon połączy się wtedy z hotspotem komputera (kanał %1$d), kiedy Android zdecyduje; jeśli zostanie w innej sieci, wybierz hotspot w ustawieniach Wi-Fi.</string>
+    <string name="hotspot_suggest_refused">Android nie przyjął hotspotu komputera (kanał %1$d). Zezwól tej aplikacji na sterowanie Wi-Fi (Ustawienia, Aplikacje, Specjalny dostęp aplikacji, Sterowanie Wi-Fi) albo połącz się z hotspotem w ustawieniach Wi-Fi, a potem naciśnij ponownie Start.</string>
+    <string name="hotspot_settings_path_title">Połączenie dla strumienia</string>
+    <string name="hotspot_path_automatic">Automatycznie: najlepsze połączenie dostępne dla obu</string>
+    <string name="hotspot_path_shared">Sieć Wi-Fi, w której są oba urządzenia</string>
+    <string name="hotspot_path_hotspot">Hotspot komputera</string>
+    <string name="hotspot_path_usb">Kabel USB</string>
+    <string name="hotspot_settings_join_now_title">Od razu łącz z hotspotem komputera</string>
+    <string name="hotspot_settings_join_now_summary">Android 10: telefon łączy się z hotspotem, gdy tylko komputer odpowie, i nie ma w nim internetu. Wyłączone: Android łączy się z nim, kiedy zdecyduje, a telefon zachowuje internet.</string>
 </resources>

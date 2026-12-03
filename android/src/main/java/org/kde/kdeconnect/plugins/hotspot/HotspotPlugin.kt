@@ -2,6 +2,7 @@
 package org.kde.kdeconnect.plugins.hotspot
 
 import android.Manifest
+import android.app.Activity
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +15,7 @@ import org.kde.kdeconnect.plugins.Plugin
 import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetWifi
 import org.kde.kdeconnect_tp.R
 import org.kde.kdeconnect.plugins.PluginFactory.LoadablePlugin
+import org.kde.kdeconnect.ui.PluginSettingsFragment
 
 /**
  * Asks the paired computer for a link before a stream (row 1016): this phone's Wi-Fi capability and its current
@@ -32,8 +34,14 @@ class HotspotPlugin : Plugin() {
 
     private val joiner by lazy { HotspotWifiJoiner(context) }
 
-    /** The person's choice of path ("automatic", "shared", "hotspot", "usb") and, on Android 10, the immediate join */
-    private val preferences get() = PreferenceManager.getDefaultSharedPreferences(context)
+    /** The person's choice of path ("automatic", "shared", "hotspot", "usb") and, on Android 10, the immediate join, set
+     * on this plugin's settings page (the app's own preferences, the same for every computer) */
+    private val choices get() = PreferenceManager.getDefaultSharedPreferences(context)
+
+    override fun hasSettings(): Boolean = true
+
+    override fun getSettingsFragment(activity: Activity): PluginSettingsFragment =
+        PluginSettingsFragment.newInstance(pluginKey, R.xml.hotspotplugin_preferences)
 
     /** The screen that asked (the headset's start), told each answer with the sentence it shows; none: a toast */
     fun interface LinkListener { fun onLink(action: HotspotNegotiation.Action, text: String) }
@@ -47,7 +55,7 @@ class HotspotPlugin : Plugin() {
     fun requestLink() {
         val np = NetworkPacket(HotspotNegotiation.REQUEST)
         np["action"] = "start"
-        np["path"] = preferences.getString(PATH_PREFERENCE, "automatic") ?: "automatic"
+        np["path"] = choices.getString(PATH_PREFERENCE, "automatic") ?: "automatic"
         val capability = HotspotNegotiation.capability(HotspotWifiReader.read(context))
         (capability["channels"] as? List<*>)?.let { np["channels"] = JSONArray(it) }
         (capability["bands"] as? List<*>)?.let { np["bands"] = JSONArray(it) }
@@ -76,10 +84,11 @@ class HotspotPlugin : Plugin() {
         for (key in listOf("state", "path", "ssid", "security", "password", "message")) np.getStringOrNull(key)?.let { answer[key] = it }
         for (key in listOf("address", "interface")) np.getStringOrNull(key)?.let { answer[key] = it }
         np.getIntOrNull("channel")?.let { answer["channel"] = it }
-        val action = HotspotNegotiation.onAnswer(answer, Build.VERSION.SDK_INT, preferences.getBoolean(JOIN_NOW_PREFERENCE, false))
+        val action = HotspotNegotiation.onAnswer(answer, Build.VERSION.SDK_INT, choices.getBoolean(JOIN_NOW_PREFERENCE, false))
         val text = when (action) {
             is HotspotNegotiation.Action.Save -> { joiner.save(action.ssid, action.password); context.getString(R.string.hotspot_saving, action.channel) }
-            is HotspotNegotiation.Action.Suggest -> { joiner.suggest(action.ssid, action.password); context.getString(R.string.hotspot_suggested, action.channel) }
+            is HotspotNegotiation.Action.Suggest -> if (HotspotNegotiation.suggestionTaken(joiner.suggest(action.ssid, action.password)))
+                context.getString(R.string.hotspot_suggested, action.channel) else context.getString(R.string.hotspot_suggest_refused, action.channel)
             is HotspotNegotiation.Action.JoinNow -> { joiner.joinNow(action.ssid, action.password, {}, {}); context.getString(R.string.hotspot_joining_now, action.channel) }
             is HotspotNegotiation.Action.AddLegacy -> if (joiner.addLegacy(action.ssid, action.password)) context.getString(R.string.hotspot_added, action.channel)
                 else context.getString(R.string.hotspot_add_refused, action.channel)

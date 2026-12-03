@@ -3,7 +3,6 @@
     <string name="hotspot_plugin_name">热点</string>
     <string name="hotspot_plugin_description">在串流前向电脑请求 Wi-Fi 连接：双方所在的网络，或电脑的热点</string>
     <string name="hotspot_saving">Android 会询问一次是否保存电脑的热点（信道 %1$d），然后连接它。</string>
-    <string name="hotspot_suggested">已向 Android 建议电脑的热点（信道 %1$d），Android 会在它决定时连接。如果手机仍在其他网络上，请在 Wi-Fi 设置中选择该热点。</string>
     <string name="hotspot_joining_now">正在立即连接电脑的热点（信道 %1$d）。手机在其中无法使用互联网。</string>
     <string name="hotspot_shared">保持在双方所在的 Wi-Fi 网络上：它的连接足以串流。</string>
     <string name="hotspot_failed">电脑无法启动热点：%1$s</string>
@@ -18,4 +17,13 @@
     <string name="hotspot_no_path">无法连接手机和电脑：%1$s</string>
     <string name="hotspot_join_then_start">请在 Wi-Fi 设置中连接电脑的热点，然后再次点按“开始”。</string>
     <string name="hotspot_join_timeout">手机在 90 秒内没有通过新连接访问到电脑。请检查 Wi-Fi 或数据线，然后再次点按“开始”。</string>
+    <string name="hotspot_suggested">Android 会在通知中询问一次是否允许此应用建议的网络：请允许。之后手机会在 Android 决定时连接电脑的热点（信道 %1$d）；如果手机仍在其他网络上，请在 Wi-Fi 设置中选择该热点。</string>
+    <string name="hotspot_suggest_refused">Android 没有接受电脑的热点（信道 %1$d）。请允许此应用控制 Wi-Fi（设置、应用、特殊应用权限、Wi-Fi 控制），或在 Wi-Fi 设置中连接该热点，然后再次点按“开始”。</string>
+    <string name="hotspot_settings_path_title">串流使用的连接</string>
+    <string name="hotspot_path_automatic">自动：两者都能使用的最佳连接</string>
+    <string name="hotspot_path_shared">两者所在的 Wi-Fi 网络</string>
+    <string name="hotspot_path_hotspot">电脑的热点</string>
+    <string name="hotspot_path_usb">USB 数据线</string>
+    <string name="hotspot_settings_join_now_title">立即连接电脑的热点</string>
+    <string name="hotspot_settings_join_now_summary">Android 10：电脑一回应，手机就连接热点，连接期间无法使用互联网。关闭：Android 自行决定何时连接，手机保留互联网。</string>
 </resources>

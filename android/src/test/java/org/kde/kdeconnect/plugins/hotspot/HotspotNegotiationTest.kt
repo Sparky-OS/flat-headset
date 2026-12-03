@@ -49,6 +49,14 @@ class HotspotNegotiationTest {
         assertEquals(HotspotNegotiation.Action.JoinNow("test-hotspot", "test-pass-1016", 165, "10.42.0.1"), HotspotNegotiation.onAnswer(up, 29, true))
     }
 
+    @Test fun android10SaysWhenItsSuggestionIsNotTaken() {
+        // WifiManager.STATUS_NETWORK_SUGGESTIONS_*: success and an existing suggestion are taken; the person having
+        // declined once (app disallowed), an internal error or too many suggestions are said
+        assertTrue(HotspotNegotiation.suggestionTaken(0))
+        assertTrue(HotspotNegotiation.suggestionTaken(3))
+        for (status in listOf(1, 2, 4, 5, 6, 7, 8)) assertTrue("status $status", !HotspotNegotiation.suggestionTaken(status))
+    }
+
     @Test fun android7To9AddTheNetworkTheirOwnWay() {
         // no suggestion or specifier there (API 29): WifiManager.addNetwork, the platform's way on those levels
         for (sdk in 24..28) {

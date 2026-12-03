@@ -4,7 +4,6 @@
     <string name="hotspot_plugin_name">Hotspot</string>
     <string name="hotspot_plugin_description">Ask the computer for a Wi-Fi link before a stream: the network both are on, or its hotspot</string>
     <string name="hotspot_saving">Android asks you once to save the computer\'s hotspot (channel %1$d), then joins it.</string>
-    <string name="hotspot_suggested">The computer\'s hotspot (channel %1$d) was suggested to Android, which joins it when it chooses. If the phone stays on another network, choose the hotspot in the Wi-Fi settings.</string>
     <string name="hotspot_joining_now">Joining the computer\'s hotspot now (channel %1$d). The phone has no internet on it.</string>
     <string name="hotspot_shared">Staying on the Wi-Fi network both are on: its link is good enough for the stream.</string>
     <string name="hotspot_failed">The computer could not start its hotspot: %1$s</string>
@@ -19,4 +18,25 @@
     <string name="hotspot_no_path">No way to link the phone and the computer: %1$s</string>
     <string name="hotspot_join_then_start">Join the computer\'s hotspot in the Wi-Fi settings, then press Start again.</string>
     <string name="hotspot_join_timeout">The phone did not reach the computer on the new link within 90 seconds. Check the Wi-Fi or the cable, then press Start again.</string>
+    <string name="hotspot_suggested">Android asks once, in a notification, whether to allow the networks this app suggests: allow them. The phone then joins the computer\'s hotspot (channel %1$d) when Android chooses; if it stays on another network, choose the hotspot in the Wi-Fi settings.</string>
+    <string name="hotspot_suggest_refused">Android did not take the computer\'s hotspot (channel %1$d). Allow this app to control Wi-Fi (Settings, Apps, Special app access, Wi-Fi control), or join the hotspot in the Wi-Fi settings, then press Start again.</string>
+    <string name="hotspot_settings_path_title">Link for the stream</string>
+    <string name="hotspot_path_automatic">Automatic: the best link both can use</string>
+    <string name="hotspot_path_shared">The Wi-Fi network both are on</string>
+    <string name="hotspot_path_hotspot">The computer\'s hotspot</string>
+    <string name="hotspot_path_usb">The USB cable</string>
+    <string name="hotspot_settings_join_now_title">Join the computer\'s hotspot at once</string>
+    <string name="hotspot_settings_join_now_summary">Android 10: the phone joins the hotspot as soon as the computer answers, without internet while on it. Off: Android joins it when it chooses and the phone keeps its internet.</string>
+    <string-array name="hotspot_path_entries">
+        <item>@string/hotspot_path_automatic</item>
+        <item>@string/hotspot_path_shared</item>
+        <item>@string/hotspot_path_hotspot</item>
+        <item>@string/hotspot_path_usb</item>
+    </string-array>
+    <string-array name="hotspot_path_values" translatable="false">
+        <item>automatic</item>
+        <item>shared</item>
+        <item>hotspot</item>
+        <item>usb</item>
+    </string-array>
 </resources>

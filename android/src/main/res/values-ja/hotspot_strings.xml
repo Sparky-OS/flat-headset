@@ -3,7 +3,6 @@
     <string name="hotspot_plugin_name">ホットスポット</string>
     <string name="hotspot_plugin_description">ストリームの前にコンピューターへ Wi-Fi 接続を求めます: 両方がつながっているネットワーク、またはコンピューターのホットスポット</string>
     <string name="hotspot_saving">Android がコンピューターのホットスポット (チャンネル %1$d) の保存を一度だけ確認し、そのあと接続します。</string>
-    <string name="hotspot_suggested">コンピューターのホットスポット (チャンネル %1$d) を Android に提案しました。Android が判断したときに接続します。電話がほかのネットワークのままなら、Wi-Fi 設定でホットスポットを選んでください。</string>
     <string name="hotspot_joining_now">今すぐコンピューターのホットスポット (チャンネル %1$d) に接続します。電話はそこではインターネットを使えません。</string>
     <string name="hotspot_shared">両方がつながっている Wi-Fi ネットワークのままにします: そのリンクはストリームに十分です。</string>
     <string name="hotspot_failed">コンピューターはホットスポットを開始できませんでした: %1$s</string>
@@ -18,4 +17,13 @@
     <string name="hotspot_no_path">電話とコンピューターを接続する方法がありません: %1$s</string>
     <string name="hotspot_join_then_start">Wi-Fi 設定でコンピューターのホットスポットに接続してから、もう一度「開始」を押してください。</string>
     <string name="hotspot_join_timeout">90 秒以内に新しい接続で電話がコンピューターに到達できませんでした。Wi-Fi またはケーブルを確認してから、もう一度「開始」を押してください。</string>
+    <string name="hotspot_suggested">Android がこのアプリの提案するネットワークを許可するか、通知で一度だけ尋ねます。許可してください。電話は Android が判断したときにコンピューターのホットスポット (チャンネル %1$d) に接続します。ほかのネットワークのままなら、Wi-Fi 設定でホットスポットを選んでください。</string>
+    <string name="hotspot_suggest_refused">Android がコンピューターのホットスポット (チャンネル %1$d) を受け付けませんでした。このアプリに Wi-Fi の管理を許可する (設定、アプリ、特別なアプリアクセス、Wi-Fi の管理) か、Wi-Fi 設定でホットスポットに接続してから、もう一度「開始」を押してください。</string>
+    <string name="hotspot_settings_path_title">ストリームの接続</string>
+    <string name="hotspot_path_automatic">自動: 両方が使える最良の接続</string>
+    <string name="hotspot_path_shared">両方がつながっている Wi-Fi ネットワーク</string>
+    <string name="hotspot_path_hotspot">コンピューターのホットスポット</string>
+    <string name="hotspot_path_usb">USB ケーブル</string>
+    <string name="hotspot_settings_join_now_title">コンピューターのホットスポットにすぐ接続する</string>
+    <string name="hotspot_settings_join_now_summary">Android 10: コンピューターが応答するとすぐにホットスポットに接続し、その間はインターネットを使えません。オフ: Android が判断したときに接続し、電話はインターネットを保ちます。</string>
 </resources>
