@@ -19,6 +19,8 @@ public:
     State state() const {return status_.load();}
     // The FreeRDP callback and offline certificate tests use the same entry point.
     bool verifyPeer(const std::string& pem,const std::string& host,unsigned port,unsigned flags);
+    // True when nothing this session announces makes a server use the message channel (tests read it).
+    bool opensNoMessageChannel() const;
 private:
     struct Native;
     std::unique_ptr<Native> native_;

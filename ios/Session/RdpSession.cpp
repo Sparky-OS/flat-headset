@@ -83,6 +83,9 @@ RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),
     setString(FreeRDP_Username,grant_->username_);setString(FreeRDP_Password,grant_->password_);
     setNumber(FreeRDP_DesktopWidth,grant_->width_);setNumber(FreeRDP_DesktopHeight,grant_->height_);setNumber(FreeRDP_ColorDepth,32);
     setNumber(FreeRDP_TcpConnectTimeout,10000);setNumber(FreeRDP_AuthenticationLevel,2);
+    // A FreeRDP client always sends its multitransport block. Any transport named there makes the server
+    // ask for it on the message channel, which this receiver never opens (it needs device redirection).
+    setNumber(FreeRDP_MultitransportFlags,0);
     for(auto key:{FreeRDP_ExternalCertificateManagement,FreeRDP_NlaSecurity,FreeRDP_SupportGraphicsPipeline,
                  FreeRDP_GfxH264,FreeRDP_GfxAVC444,FreeRDP_SoftwareGdi})setBool(key,TRUE);
     for(auto key:{FreeRDP_IgnoreCertificate,FreeRDP_AutoAcceptCertificate,FreeRDP_AutoReconnectionEnabled,
@@ -92,6 +95,11 @@ RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),
                  FreeRDP_RedirectDrives,FreeRDP_RedirectPrinters,FreeRDP_RedirectSmartCards,FreeRDP_RemoteApplicationMode})setBool(key,FALSE);
 }
 RdpSession::~RdpSession(){stop();if(worker_.joinable())worker_.join();}
+bool RdpSession::opensNoMessageChannel() const {
+    const auto* s=native_->context->settings;
+    return !freerdp_settings_get_bool(s,FreeRDP_NetworkAutoDetect) && !freerdp_settings_get_bool(s,FreeRDP_SupportHeartbeatPdu) &&
+        !freerdp_settings_get_bool(s,FreeRDP_SupportMultitransport) && freerdp_settings_get_uint32(s,FreeRDP_MultitransportFlags)==0;
+}
 void RdpSession::start() {
     std::lock_guard<std::mutex> lock(mutex_);
     if(worker_.joinable())throw std::runtime_error("RDP session already started");
