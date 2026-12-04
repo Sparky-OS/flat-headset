@@ -1,0 +1,41 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Runs one rig row in its own container with no network, then removes the container by its name.
+# A shell stays the container's first process (a second statement keeps bash from exec'ing its only command):
+# timeout as process 1 exits 125 (skill stereo-proof-rig).
+# Usage: run.sh ROW LINK CODEC SECONDS
+# Environment:
+#   DOCKER_HOST         the container socket to use
+#   FH_RIG_BIN          host folder holding rig-session and rig-picture
+#   FH_RIG_RECORD_MESSAGES  record this many headset video messages to headset-video.rec (0: none)
+#   FH_RIG_READY_AT_OFFER   1: the receiver answers the HEVC offer at once, before the graphics pipeline confirms
+#                           its capabilities (the red of KRdp's ordering trap); default 0
+#   FH_RIG_DUMP_FRAME       write the Nth received picture to frame-N.ppm (0: none)
+#   FH_RIG_OUT          host folder that receives the row folder ROW
+#   FH_RIG_NAME         container name prefix (the lane's prefix)
+#   FH_RIG_IDS          file that receives each container's full ID before it is removed
+#   FH_RIG_IMAGE        the image with KWin, PipeWire and KRdp (default sd762-protocol-build:28)
+#   FH_RIG_KWIN         a kwin_wayland without file capabilities (default: the image's copy in /opt/sd762/fixtures/kwin-bin)
+#   FH_RIG_RENDER_NODE  optional render node for KWin and the encoders, for example /dev/dri/renderD128
+set -euo pipefail
+row=${1:?}; link=${2:?}; codec=${3:?}; seconds=${4:?}
+rig=$(cd "$(dirname "$0")" && pwd)
+: "${FH_RIG_BIN:?}" "${FH_RIG_OUT:?}" "${FH_RIG_NAME:?}" "${FH_RIG_IDS:?}"
+image=${FH_RIG_IMAGE:-sd762-protocol-build:28}
+name="${FH_RIG_NAME}row-$row"
+mkdir -p "$FH_RIG_OUT/$row"
+device=()
+if [ -n "${FH_RIG_RENDER_NODE:-}" ]; then
+  device=(--device "$FH_RIG_RENDER_NODE" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")
+fi
+docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" \
+  --mount "type=bind,src=$rig,dst=/rig,readonly" --mount "type=bind,src=$FH_RIG_BIN,dst=/rig-bin,readonly" \
+  --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
+  -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
+  "$image" bash -c 'nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?' row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
+id=$(docker inspect -f '{{.Id}}' "$name")
+status=$(docker wait "$name")
+docker logs "$name" > "$FH_RIG_OUT/$row/container.log" 2>&1 || true
+printf '%s %s\n' "$id" "$name" >> "$FH_RIG_IDS"
+docker rm "$name" > /dev/null
+printf '%s %s %s: container exit %s\n' "$row" "$link" "$codec" "$status"

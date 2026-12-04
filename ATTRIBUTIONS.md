@@ -45,6 +45,10 @@ KPipeWire uses FFmpeg's libavcodec for software and VA-API encoding. The phone w
 
 Sparky Stereo OS's credits are in its [ATTRIBUTIONS.md](https://github.com/Sparky-OS/sparky-stereo-os/blob/main/ATTRIBUTIONS.md).
 
+## iPhone headset video
+
+The iPhone receiver takes KRdp's headset video channel with FreeRDP's generic dynamic channel plugin (David Fort) and its graphics pipeline client (Marc-André Moreau, Martin Haimberger, Armin Novak, Thincast Technologies), and decodes HEVC with FFmpeg's HEVC decoder (Guillaume Martres, Mickael Raulet, Gildas Cocherel, Wassim Hamidouche), its VideoToolbox hwaccel (Sebastien Zwickert) and swscale (Michael Niedermayer), with the FFmpeg developers. It mirrors the Android arm's channel behaviour and takes its four strings in ten languages unchanged. The full credits are in Sparky Stereo OS's ATTRIBUTIONS.md, section "iPhone headset video channel (row 1057)".
+
 ## Launcher icon
 
 The Flat Headset icon is original vector artwork by Sparky Stereo, by Daniel Ramos and partners.

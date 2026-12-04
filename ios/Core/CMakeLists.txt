@@ -84,14 +84,26 @@ if(NOT APPLE)
 endif()
 
 if(NOT APPLE)
-  add_executable(session-test ../Session/Frames.cpp ../Session/SessionControl.cpp ../Session/SessionLog.cpp ../Session/RdpSession.cpp ../Pairing/Pairing.cpp ../Tests/SessionTest.cpp)
+  add_executable(session-test ../Session/Frames.cpp ../Session/SessionControl.cpp ../Session/SessionLog.cpp ../Session/RdpSession.cpp
+    ../Session/HeadsetVideo.cpp ../Session/HevcDecoder.cpp ../Pairing/Pairing.cpp ../Tests/SessionTest.cpp)
   target_compile_features(session-test PRIVATE cxx_std_17)
   target_compile_options(session-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
   target_include_directories(session-test SYSTEM PRIVATE
     "${FREERDP_SOURCE_DIR}/include" "${FREERDP_SOURCE_DIR}/winpr/include"
-    "${CMAKE_CURRENT_BINARY_DIR}/freerdp/include" "${CMAKE_CURRENT_BINARY_DIR}/freerdp/winpr/include" "${OPENSSL_INCLUDE_DIR}")
-  target_link_libraries(session-test PRIVATE freerdp-client freerdp winpr OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
+    "${CMAKE_CURRENT_BINARY_DIR}/freerdp/include" "${CMAKE_CURRENT_BINARY_DIR}/freerdp/winpr/include" "${OPENSSL_INCLUDE_DIR}" ${FFMPEG_INCLUDE_DIRS})
+  target_link_libraries(session-test PRIVATE freerdp-client freerdp winpr ${FFMPEG_LIBRARIES} OpenSSL::SSL OpenSSL::Crypto Threads::Threads)
   add_test(NAME paired-session COMMAND session-test)
+  # The headset video channel's receiver side, driven by messages and by a channel recorded from KRdp in the rig.
+  # Linux has no VideoToolbox: the test decodes with FFmpeg's software HEVC decoder, which the app never builds.
+  add_executable(headset-video-test ../Session/Frames.cpp ../Session/SessionLog.cpp ../Session/HeadsetVideo.cpp ../Session/HevcDecoder.cpp
+    ../Tests/HeadsetVideoTest.cpp)
+  target_compile_features(headset-video-test PRIVATE cxx_std_17)
+  target_compile_options(headset-video-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+  target_compile_definitions(headset-video-test PRIVATE FH_HEVC_SOFTWARE_FOR_TESTS)
+  target_include_directories(headset-video-test SYSTEM PRIVATE ${FFMPEG_INCLUDE_DIRS})
+  # Static archives in dependency order (FFMPEG_LIBRARIES lists libswscale after libavutil).
+  target_link_libraries(headset-video-test PRIVATE "${AVCODEC_LIBRARIES}" "${SWSCALE_LIBRARIES}" "${AVUTIL_LIBRARIES}" Threads::Threads m)
+  add_test(NAME headset-video COMMAND headset-video-test "${CMAKE_CURRENT_SOURCE_DIR}/../Tests/headset-video.rec")
   add_executable(gdi-frames-test ../Session/Frames.cpp ../Tests/GdiFramesTest.cpp)
   target_compile_features(gdi-frames-test PRIVATE cxx_std_17)
   target_compile_options(gdi-frames-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

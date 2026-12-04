@@ -113,7 +113,7 @@ NSString* failureText(RdpSession::Failure failure) {
         case RdpSession::Failure::Timeout:return NSLocalizedString(@"session_failed_timeout",nil);
         case RdpSession::Failure::Size:return NSLocalizedString(@"session_failed_size",nil);
         case RdpSession::Failure::Closed:return NSLocalizedString(@"session_failed_closed",nil);
-        case RdpSession::Failure::None: case RdpSession::Failure::Other:break;
+        case RdpSession::Failure::None: case RdpSession::Failure::Codec: case RdpSession::Failure::Other:break;
     }
     return NSLocalizedString(@"session_failed",nil);
 }
@@ -139,6 +139,8 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     NSUInteger _generation;
     BOOL _ready;
     UIBarButtonItem* _viewerButton;
+    UIBarButtonItem* _codecButton;
+    NSString* _codecNotice;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.title=NSLocalizedString(@"computers",nil);
@@ -147,7 +149,8 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     _status=[[UILabel alloc] initWithFrame:CGRectMake(0,0,500,90)];_status.numberOfLines=0;_status.textAlignment=NSTextAlignmentCenter;
     _status.text=NSLocalizedString(@"finding_computers",nil);self.tableView.tableHeaderView=_status;
     _viewerButton=[[UIBarButtonItem alloc] initWithTitle:[FHViewerSettings name] style:UIBarButtonItemStylePlain target:self action:@selector(chooseViewer)];
-    self.navigationItem.rightBarButtonItems=@[_viewerButton,
+    _codecButton=[[UIBarButtonItem alloc] initWithTitle:[FHViewerSettings codecName] style:UIBarButtonItemStylePlain target:self action:@selector(chooseCodec)];
+    self.navigationItem.rightBarButtonItems=@[_viewerButton,_codecButton,
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"disconnect",nil) style:UIBarButtonItemStylePlain target:self action:@selector(disconnect)],
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"catch_desktop",nil) style:UIBarButtonItemStylePlain target:self action:@selector(catchDesktop)],
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"stop_session",nil) style:UIBarButtonItemStylePlain target:self action:@selector(stopSession)]];
@@ -168,6 +171,22 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     __weak FHComputersController* weak=self;
     [FHViewerSettings chooseFrom:self changed:^{FHComputersController* strong=weak;if(strong)strong->_viewerButton.title=[FHViewerSettings name];}];
 }
+- (void)chooseCodec {
+    __weak FHComputersController* weak=self;
+    [FHViewerSettings chooseCodecFrom:self changed:^{FHComputersController* strong=weak;if(strong)strong->_codecButton.title=[FHViewerSettings codecName];}];
+}
+// After going back from an HEVC failure or a missing offer, as the Android arm does: the reason, with "Use H.264".
+- (void)offerCodecNotice {
+    if(!_codecNotice || self.presentedViewController || self.navigationController.topViewController!=self)return;
+    NSString* notice=_codecNotice;_codecNotice=nil;
+    UIAlertController* alert=[UIAlertController alertControllerWithTitle:nil message:notice preferredStyle:UIAlertControllerStyleAlert];
+    __weak FHComputersController* weak=self;
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"headset_use_h264",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
+        [FHViewerSettings useH264];FHComputersController* strong=weak;if(strong)strong->_codecButton.title=[FHViewerSettings codecName];
+    }]];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 - (void)closeComputers {[self disconnect];[self dismissViewControllerAnimated:YES completion:nil];}
 - (void)becameActive {if(self.view.window && self.navigationController.topViewController==self)[self discover];}
 - (void)discover {
@@ -175,7 +194,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     [_browser stop];_browser=[NSNetServiceBrowser new];_browser.delegate=self;
     [_browser searchForServicesOfType:@"_kdeconnect._udp." inDomain:@"local."];
 }
-- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];if(_ready)[self discover];}
+- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];if(_ready)[self discover];[self offerCodecNotice];}
 - (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];if(self.isBeingDismissed || self.isMovingFromParentViewController || self.navigationController.isBeingDismissed)[self disconnect];}
 - (void)dealloc {[[NSNotificationCenter defaultCenter] removeObserver:self];[_browser stop];if(_run)_run->stop();}
 - (void)disconnect {
@@ -255,23 +274,30 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             const auto verifiedPin=certificatePin(channel.certificate());
             SessionControl control(peerId,verifiedPin,certificatePin(identity.certificate),host,panel);
             bool authorized=false;SessionStatus shown=SessionStatus::Untrusted;
-            RdpSession::Failure failure=RdpSession::Failure::None;std::string failureName;
+            RdpSession::Failure failure=RdpSession::Failure::None;std::string failureName,codecReason;
             auto publish=[&](SessionStatus status){
                 __weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;
-                std::shared_ptr<Frames> frames;std::shared_ptr<DecoderChoice> choice;
+                std::shared_ptr<Frames> frames;std::shared_ptr<DecoderChoice> choice;std::shared_ptr<HeadsetVideo> headset;
                 SessionLog::shared().write(std::string("status: ")+statusName(status));
-                NSString* failed=status==SessionStatus::Failed?failureMessage(failureText(failure),failureName):nil;
-                {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();}}
+                // HEVC that could not be used ends the session with its reason, and "Use H.264" is offered after going back.
+                NSString* codecFailed=status==SessionStatus::Failed && failure==RdpSession::Failure::Codec?
+                    [NSString stringWithFormat:NSLocalizedString(@"headset_hevc_failed",nil),text(codecReason)]:nil;
+                NSString* failed=status==SessionStatus::Failed?failureMessage(codecFailed?:failureText(failure),failureName):nil;
+                {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();headset=run->rdp->headsetVideo();}}
                 dispatch_async(dispatch_get_main_queue(), ^{
                     FHComputersController* strong=recipient;if(!strong || strong->_generation!=epoch || task->canceled)return;
                     NSString* message=failed?:sessionText(status);strong->_status.text=message;
+                    if(codecFailed)strong->_codecNotice=codecFailed;
                     const BOOL running=status==SessionStatus::Connecting || status==SessionStatus::Connected;
                     if(running && frames && frames->active() && !strong->_desktop && strong.navigationController.topViewController==strong) {
-                        FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer];
+                        FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer headset:headset];
                         desktop.onStop=^{task->stopRdp();task->action=5;};strong->_desktop=desktop;
+                        __weak FHComputersController* owner=strong;
+                        desktop.onCodecNotice=^(NSString* notice){FHComputersController* o=owner;if(o)o->_codecNotice=notice;};
                         [strong.navigationController pushViewController:desktop animated:NO];
                     }
                     [strong->_desktop showSessionStatus:message terminal:!running];
+                    [strong offerCodecNotice];
                 });
             };
             auto send=[&](const Json& value){if(!value.is_null())channel.send(value);};
@@ -296,7 +322,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     if(rdpState==RdpSession::State::Connected)send(control.connected());
                     else if(rdpState==RdpSession::State::CertificateRejected)finish(SessionStatus::Certificate);
                     else if(rdpState==RdpSession::State::Refused)finish(SessionStatus::Refused);
-                    else if(rdpState==RdpSession::State::Failed){failure=run->rdp->failure();failureName=run->rdp->failureName();finish(SessionStatus::Failed);}
+                    else if(rdpState==RdpSession::State::Failed){failure=run->rdp->failure();failureName=run->rdp->failureName();codecReason=run->rdp->codecFailure();finish(SessionStatus::Failed);}
                     else if(rdpState==RdpSession::State::Stopped)finish(SessionStatus::Stopped);
                 }
                 if(authorized && shown!=control.status()){shown=control.status();publish(shown);}
@@ -307,7 +333,8 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     control.receive(value,mono());
                     if(auto grant=control.takeGrant()) {
                         checkTrust();
-                        auto session=std::make_shared<RdpSession>(std::move(grant));
+                        // The codec is read at each grant, so a change applies from the next desktop caught.
+                        auto session=std::make_shared<RdpSession>(std::move(grant),[FHViewerSettings hevcChosen]);
                         {std::lock_guard<std::mutex> lock(run->mutex);
                             // Forget/background may race the reply. Publish and start under
                             // the same lock that stopRdp uses to obtain the active adapter.

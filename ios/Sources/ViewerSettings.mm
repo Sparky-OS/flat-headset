@@ -71,4 +71,18 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:menu animated:YES completion:nil];
 }
++ (BOOL)hevcChosen {return [NSUserDefaults.standardUserDefaults boolForKey:@"hevc"];}
+// Codec names, the same in every language.
++ (NSString*)codecName {return [self hevcChosen]?@"HEVC":@"H.264";}
++ (void)useH264 {[NSUserDefaults.standardUserDefaults setBool:NO forKey:@"hevc"];}
++ (void)chooseCodecFrom:(UIViewController*)parent changed:(void (^)(void))changed {
+    // The choice applies from the next desktop the phone catches.
+    UIAlertController* menu=[UIAlertController alertControllerWithTitle:[self codecName] message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"headset_use_h264",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[self useH264];if(changed)changed();}]];
+    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"headset_hevc",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"hevc"];if(changed)changed();
+    }]];
+    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
+    [parent presentViewController:menu animated:YES completion:nil];
+}
 @end

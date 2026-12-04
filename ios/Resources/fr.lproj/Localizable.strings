@@ -49,3 +49,7 @@
 "viewer_disconnect" = "Déconnectez-vous avant de changer de visionneuse.";
 "viewer_scanned_confirm" = "Utiliser ce profil de casque scanné pour la prochaine connexion ?";
 "pair_in_kdeconnect" = "Ouvrez KDE Connect et associez-y d’abord cet ordinateur. Flat Headset doit accéder à cette même association ; il ne peut pas en créer une autre.";
+"headset_hevc" = "Utiliser HEVC (H.264 par défaut)";
+"headset_hevc_failed" = "Impossible d’utiliser HEVC :\n%@";
+"headset_use_h264" = "Utiliser H.264";
+"headset_hevc_no_offer" = "L’ordinateur n’a pas proposé HEVC. L’image H.264 reste affichée pendant votre choix. Revenez en arrière pour choisir Utiliser H.264, ou mettez à jour l’ordinateur et reconnectez-vous pour réessayer HEVC.";

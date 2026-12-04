@@ -3,14 +3,19 @@
 #include "GdiFrames.hpp"
 #include "SessionLog.hpp"
 #include <freerdp/client.h>
+#include <freerdp/client/channels.h>
 #include <freerdp/client/cmdline.h>
+#include <freerdp/client/rdpgfx.h>
+#include <freerdp/dvc.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/error.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/graphics.h>
+#include <winpr/stream.h>
 #include <winpr/synch.h>
 #include <winpr/wlog.h>
 #include <openssl/crypto.h>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <stdexcept>
@@ -47,13 +52,72 @@ const char* name(RdpSession::Failure failure) {
         case RdpSession::Failure::None:return "none";case RdpSession::Failure::Unreachable:return "the desktop service was not reached";
         case RdpSession::Failure::Security:return "the secure connection was not set up";case RdpSession::Failure::Timeout:return "the desktop did not start in time";
         case RdpSession::Failure::Size:return "the desktop offered has another size than the panel";case RdpSession::Failure::Closed:return "the computer closed the connection";
-        case RdpSession::Failure::Other:return "another reason";
+        case RdpSession::Failure::Codec:return "HEVC could not be used";case RdpSession::Failure::Other:return "another reason";
     }
     return "unknown";
 }
+std::int64_t milliseconds(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 }
 struct RdpSession::Native {
     struct Context {rdpClientContext client;RdpSession* owner;};
+    IWTSVirtualChannel* headsetChannel=nullptr; // Used only on FreeRDP's dynamic channel thread.
+    static void headsetWrite(RdpSession* o,const std::vector<std::uint8_t>& reply) {
+        auto* channel=o->native_->headsetChannel;
+        if(reply.empty() || !channel)return;
+        if(channel->Write(channel,static_cast<ULONG>(reply.size()),const_cast<BYTE*>(reply.data()),nullptr)!=CHANNEL_RC_OK)
+            SessionLog::shared().write("headset video: the reply could not be sent");
+    }
+    // KRdp chooses the graphics pipeline's encoder when it confirms the capabilities, so the headset's ready reply
+    // follows this confirmation (HeadsetVideo::graphicsConfirmed).
+    static UINT graphicsCapsConfirmed(RdpgfxClientContext* gfx,const RDPGFX_CAPS_CONFIRM_PDU*) {
+        auto* gdi=static_cast<rdpGdi*>(gfx->custom);
+        if(!gdi || !gdi->context)return CHANNEL_RC_OK;
+        auto* o=reinterpret_cast<Context*>(gdi->context)->owner;
+        std::vector<std::uint8_t> reply;o->headset_->graphicsConfirmed(reply);headsetWrite(o,reply);
+        return CHANNEL_RC_OK;
+    }
+    static void channelConnected(void*,const ChannelConnectedEventArgs* e) {
+        if(e && e->name && std::string(e->name)==RDPGFX_DVC_CHANNEL_NAME && e->pInterface)
+            static_cast<RdpgfxClientContext*>(e->pInterface)->CapsConfirm=graphicsCapsConfirmed;
+    }
+    // KRdp's headset video channel, as the Android receiver registers it: a FreeRDP generic dynamic channel
+    // the client always offers, so the computer's HEVC offer is answered at once (declined while H.264 is chosen).
+    struct HeadsetPlugin {GENERIC_DYNVC_PLUGIN base;rdpContext* context;};
+    struct HeadsetCallback {GENERIC_CHANNEL_CALLBACK base;};
+    static UINT headsetReceived(IWTSVirtualChannelCallback* iface,wStream* stream) {
+        auto* callback=reinterpret_cast<HeadsetCallback*>(iface);
+        auto* plugin=reinterpret_cast<HeadsetPlugin*>(callback->base.plugin);
+        auto* o=reinterpret_cast<Context*>(plugin->context)->owner;
+        o->native_->headsetChannel=callback->base.channel;
+        if(o->headset_->state()==HeadsetVideo::State::Failed)return CHANNEL_RC_OK; // Already stopped and told.
+        const auto* data=static_cast<const BYTE*>(Stream_ConstPointer(stream));const size_t size=Stream_GetRemainingLength(stream);
+        std::vector<std::uint8_t> reply;
+        const bool kept=o->headset_->receive(data,size,reply);
+        if(!kept && size>=HeadsetVideo::HeaderSize) {
+            // The computer is told to stop the HEVC stream, then the session ends and the person is told why.
+            reply.assign(data,data+HeadsetVideo::HeaderSize);
+            for(int i=0;i<4;++i){reply[4+i]=static_cast<std::uint8_t>(i==0?5:0);reply[24+i]=0;reply[28+i]=0;}
+        }
+        headsetWrite(o,reply);
+        if(!kept)o->headsetFailed();
+        return CHANNEL_RC_OK; // This channel never aborts ordinary RDP by itself; a failure ends the session through the owner.
+    }
+    static UINT headsetClosed(IWTSVirtualChannelCallback* iface) {
+        auto* callback=reinterpret_cast<HeadsetCallback*>(iface);
+        auto* plugin=reinterpret_cast<HeadsetPlugin*>(callback->base.plugin);
+        if(plugin && plugin->context){auto* o=reinterpret_cast<Context*>(plugin->context)->owner;if(o->native_->headsetChannel==callback->base.channel)o->native_->headsetChannel=nullptr;}
+        free(iface);return CHANNEL_RC_OK;
+    }
+    static UINT headsetInitialize(GENERIC_DYNVC_PLUGIN* base,rdpContext* context,rdpSettings*){reinterpret_cast<HeadsetPlugin*>(base)->context=context;return CHANNEL_RC_OK;}
+    static UINT headsetEntry(IDRDYNVC_ENTRY_POINTS* entry) {
+        static IWTSVirtualChannelCallback callbacks=[]{IWTSVirtualChannelCallback c{};c.OnDataReceived=headsetReceived;c.OnClose=headsetClosed;return c;}();
+        return freerdp_generic_DVCPluginEntry(entry,"com.freerdp.channels.headsetvideo","org.sparky.Headset.Video1",
+            sizeof(HeadsetPlugin),sizeof(HeadsetCallback),&callbacks,headsetInitialize,nullptr);
+    }
+    static PVIRTUALCHANNELENTRY headsetProvider(LPCSTR name,LPCSTR subsystem,LPCSTR type,DWORD flags) {
+        if(name && std::string(name)=="headsetvideo")return reinterpret_cast<PVIRTUALCHANNELENTRY>(headsetEntry);
+        return freerdp_channels_load_static_addin_entry(name,subsystem,type,flags);
+    }
     rdpContext* context=nullptr;
     static RdpSession* owner(freerdp* f){return reinterpret_cast<Context*>(f->context)->owner;}
     static int certificate(freerdp* f,const BYTE* pem,size_t length,const char* host,UINT16 port,DWORD flags) {
@@ -66,7 +130,10 @@ struct RdpSession::Native {
     static BOOL preConnect(freerdp* f) {
         auto* o=owner(f);if(o->stopped_ || !o->grant_->valid())return FALSE;
         if(PubSub_SubscribeChannelConnected(f->context->pubSub,freerdp_client_OnChannelConnectedEventHandler)<0 ||
-           PubSub_SubscribeChannelDisconnected(f->context->pubSub,freerdp_client_OnChannelDisconnectedEventHandler)<0)return FALSE;
+           PubSub_SubscribeChannelDisconnected(f->context->pubSub,freerdp_client_OnChannelDisconnectedEventHandler)<0 ||
+           PubSub_SubscribeChannelConnected(f->context->pubSub,channelConnected)<0)return FALSE;
+        const char* headset[]={"headsetvideo"};
+        if(freerdp_register_addin_provider(headsetProvider,0)!=CHANNEL_RC_OK || !freerdp_client_add_dynamic_channel(f->context->settings,1,headset))return FALSE;
         return freerdp_client_load_addins(f->context->channels,f->context->settings);
     }
     static BOOL resize(rdpContext* c) {
@@ -99,20 +166,25 @@ struct RdpSession::Native {
         f->context->gdi->h264SoftwarePermissionUser=o;
         f->context->update->DesktopResize=resize;
         f->context->update->BeginPaint=beginPaint;f->context->update->EndPaint=endPaint;
+        o->headset_->connected(milliseconds());
         return TRUE;
     }
     static void postDisconnect(freerdp* f) {
         PubSub_UnsubscribeChannelConnected(f->context->pubSub,freerdp_client_OnChannelConnectedEventHandler);
         PubSub_UnsubscribeChannelDisconnected(f->context->pubSub,freerdp_client_OnChannelDisconnectedEventHandler);
+        PubSub_UnsubscribeChannelConnected(f->context->pubSub,channelConnected);
         gdi_free(f);
     }
     ~Native(){if(context)freerdp_client_context_free(context);}
 };
-RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),grant_(std::move(grant)) {
+RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant,bool hevcChosen,HeadsetVideo::DecoderFactory decoders):native_(new Native),grant_(std::move(grant)) {
     if(!grant_ || !grant_->valid())throw std::runtime_error("No paired session grant");
     static const bool captured=captureCoreLog();(void)captured;
     frames_=std::make_shared<Frames>(grant_->width_,grant_->height_);
     decoderChoice_=std::make_shared<DecoderChoice>(frames_);
+    if(!decoders)decoders=makeVideoToolboxHevcDecoder;
+    headset_=std::make_shared<HeadsetVideo>(hevcChosen,frames_,grant_->width_,grant_->height_,std::move(decoders));
+    SessionLog::shared().write(std::string("headset video: ")+(hevcChosen?"HEVC chosen":"H.264 chosen (the default)"));
     RDP_CLIENT_ENTRY_POINTS entry{};entry.Size=sizeof(entry);entry.Version=RDP_CLIENT_INTERFACE_VERSION;
     entry.ContextSize=sizeof(Native::Context);
     native_->context=freerdp_client_context_new(&entry);
@@ -143,6 +215,12 @@ RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),
                  FreeRDP_RedirectDrives,FreeRDP_RedirectPrinters,FreeRDP_RedirectSmartCards,FreeRDP_RemoteApplicationMode})setBool(key,FALSE);
 }
 RdpSession::~RdpSession(){stop();if(worker_.joinable())worker_.join();}
+std::string RdpSession::codecFailure() const {return failure_==Failure::Codec?headset_->failure():std::string();}
+void RdpSession::headsetFailed() {
+    if(codecFailed_.exchange(true))return;
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(native_->context)freerdp_abort_connect_context(native_->context);
+}
 std::string RdpSession::failureName() const {const auto error=error_.load();const char* text=error?freerdp_get_last_error_name(error):nullptr;return text?text:"";}
 RdpSession::Failure RdpSession::classify(std::uint32_t error,bool sizeRefused,bool wasConnected) {
     if(sizeRefused)return Failure::Size;
@@ -198,7 +276,9 @@ void RdpSession::run() {
     decoderChoice_->cancel();
     const auto error=freerdp_get_last_error(c);
     const bool disconnected=freerdp_disconnect(f);
+    headset_->close();
     if(stopped_ || !grant_->valid())status_=State::Stopped;
+    else if(codecFailed_){failure_=Failure::Codec;status_=State::Failed;}
     else if(status_!=State::CertificateRejected) {
         if(error==FREERDP_ERROR_AUTHENTICATION_FAILED)status_=State::Refused;
         else if(eventFailed || !disconnected || error!=FREERDP_ERROR_SUCCESS || status_!=State::Connected) {

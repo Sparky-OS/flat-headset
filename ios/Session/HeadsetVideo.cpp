@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "HeadsetVideo.hpp"
+#include "SessionLog.hpp"
+#include <algorithm>
+namespace flatheadset {
+namespace {
+std::uint32_t word(const std::uint8_t* p,int index) {
+    p+=index*4;return p[0] | (static_cast<std::uint32_t>(p[1])<<8) | (static_cast<std::uint32_t>(p[2])<<16) | (static_cast<std::uint32_t>(p[3])<<24);
+}
+void put(std::vector<std::uint8_t>& message,int index,std::uint32_t value) {
+    for(int i=0;i<4;++i)message[index*4+i]=static_cast<std::uint8_t>(value>>(8*i));
+}
+// A reply carries the message's own header with its kind, flags and an empty payload (as KRdp checks it).
+void answer(const std::uint8_t* data,std::uint32_t kind,std::uint32_t flags,std::vector<std::uint8_t>& reply) {
+    reply.assign(data,data+HeadsetVideo::HeaderSize);put(reply,1,kind);put(reply,6,flags);put(reply,7,0);
+}
+}
+HeadsetVideo::HeadsetVideo(bool hevcChosen,std::shared_ptr<Frames> frames,std::uint32_t width,std::uint32_t height,DecoderFactory decoders)
+    :hevcChosen_(hevcChosen),frames_(std::move(frames)),width_(width),height_(height),decoders_(std::move(decoders)),
+     state_(hevcChosen?State::WaitingForOffer:State::H264Chosen) {}
+bool HeadsetVideo::fail(const std::string& reason) {
+    state_=State::Failed;failure_=reason;decoder_.reset();
+    SessionLog::shared().write("headset video: HEVC failed: "+reason);
+    return false;
+}
+void HeadsetVideo::record(std::function<void(const std::uint8_t*,std::size_t)> recorder){std::lock_guard<std::mutex> lock(mutex_);recorder_=std::move(recorder);}
+HeadsetVideo::State HeadsetVideo::state() const {std::lock_guard<std::mutex> lock(mutex_);return state_;}
+std::string HeadsetVideo::failure() const {std::lock_guard<std::mutex> lock(mutex_);return failure_;}
+HeadsetVideo::Timing HeadsetVideo::timing() const {std::lock_guard<std::mutex> lock(mutex_);return timing_;}
+std::string HeadsetVideo::decoderName() const {std::lock_guard<std::mutex> lock(mutex_);return decoder_?decoder_->name():std::string();}
+void HeadsetVideo::close() {std::lock_guard<std::mutex> lock(mutex_);if(state_!=State::Failed)state_=State::Closed;decoder_.reset();}
+void HeadsetVideo::graphicsConfirmed(std::vector<std::uint8_t>& reply) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    reply.clear();graphicsConfirmed_=true;
+    if(state_==State::Streaming && !pendingReady_.empty()){reply.swap(pendingReady_);SessionLog::shared().write("headset video: ready sent after the graphics pipeline's confirmation");}
+    pendingReady_.clear();
+}
+void HeadsetVideo::connected(std::int64_t now) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(state_==State::WaitingForOffer && deadline_<0)deadline_=now+OfferDeadlineMs;
+}
+bool HeadsetVideo::offerMissing(std::int64_t now) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(state_!=State::WaitingForOffer || offered_ || deadline_<0 || now<deadline_)return false;
+    state_=State::NoOffer;
+    SessionLog::shared().write("headset video: HEVC was chosen and the computer offered none in "+std::to_string(OfferDeadlineMs/1000)+" s; H.264 is shown and the person is told");
+    return true;
+}
+bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector<std::uint8_t>& reply) {
+    reply.clear();
+    std::unique_lock<std::mutex> lock(mutex_);
+    if(recorder_ && data)recorder_(data,size);
+    if(state_==State::Failed)return false;
+    if(state_==State::Closed)return true;
+    if(!data || size<HeaderSize || size>HeaderSize+MaxPayload || word(data,0)!=1 || word(data,7)!=size-HeaderSize || word(data,8)!=2)
+        return fail("the computer sent a malformed headset video message");
+    const auto kind=word(data,1),width=word(data,2),height=word(data,3),rate=word(data,4),sequence=word(data,5),flags=word(data,6);
+    // H.264 chosen, or the offer came after the person was told it was missing: declined, and the computer
+    // keeps the graphics pipeline's H.264. Its stop after that decline needs nothing more.
+    if(state_==State::H264Chosen || state_==State::NoOffer) {
+        if(kind==5)return true;
+        if(kind==1)SessionLog::shared().write(std::string("headset video: HEVC offer declined: ")+(state_==State::H264Chosen?"H.264 is the person's choice":"it came after the person was told it was missing"));
+        answer(data,5,0,reply);return true;
+    }
+    if(kind==5)return fail("the computer stopped the selected HEVC stream");
+    if(state_==State::WaitingForOffer) {
+        if(kind!=1)return fail("an HEVC frame came before the computer's offer");
+        offered_=true;
+        if(sequence!=0 || size!=HeaderSize)return fail("the computer's HEVC offer is malformed");
+        if(width!=width_ || height!=height_ || rate<1000 || rate>240000)
+            return fail("the computer offered HEVC at "+std::to_string(width)+"x"+std::to_string(height)+" and "+std::to_string(rate)+" mHz for a panel of "+
+                        std::to_string(width_)+"x"+std::to_string(height_));
+        std::string reason;
+        auto decoder=decoders_?decoders_():nullptr;
+        if(!decoder)return fail("no HEVC decoder");
+        if(!decoder->open(width,height,rate,reason))return fail(reason);
+        decoder_=std::move(decoder);rate_=rate;sequence_=0;state_=State::Streaming;
+        SessionLog::shared().write("headset video: HEVC Main "+std::to_string(width)+"x"+std::to_string(height)+" at "+std::to_string(rate)+" mHz, decoded by "+decoder_->name()+
+            (graphicsConfirmed_?"":"; ready once the desktop's graphics pipeline is confirmed"));
+        if(graphicsConfirmed_)answer(data,2,1,reply);else answer(data,2,1,pendingReady_);
+        return true;
+    }
+    // Streaming.
+    if(kind!=3)return fail(kind==1?"a second HEVC offer came during the stream":"an unknown headset video message ("+std::to_string(kind)+")");
+    if(width!=width_ || height!=height_ || rate!=rate_ || sequence!=sequence_+1 || size==HeaderSize)
+        return fail("an HEVC frame changed its size, rate or order");
+    if(sequence_==0 && !(flags&1))return fail("the first HEVC frame is not a key frame");
+    const auto started=std::chrono::steady_clock::now();
+    std::string reason;
+    auto* decoder=decoder_.get();
+    lock.unlock(); // The session may read the state while the frame decodes; only this channel's thread writes it.
+    if(!decoder->decode(data+HeaderSize,size-HeaderSize,flags&1,picture_,reason)){lock.lock();return fail(reason);}
+    std::uint64_t published=0;
+    const bool handed=frames_->publish(picture_.data(),picture_.size(),static_cast<std::size_t>(width_)*4,width_,height_,&published);
+    // Acknowledged only once the presentation took the picture (decoded and handed to the renderer, not
+    // scanned out). A paused presentation shows nothing and the frame is acknowledged as decoded.
+    const bool taken=handed && (!published || frames_->waitTaken(published,presentationWait(sequence_==0)));
+    lock.lock();
+    if(!frames_->active()){state_=state_==State::Failed?state_:State::Closed;return true;} // The desktop closed: the session is ending.
+    if(!handed)return fail("the decoded HEVC picture could not be handed to the presentation");
+    if(!taken)return fail("the decoded HEVC picture was not presented in time");
+    if(state_!=State::Streaming)return state_!=State::Failed;
+    sequence_=sequence;
+    const double spent=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
+    ++timing_.frames;timing_.sumMilliseconds+=spent;timing_.maxMilliseconds=std::max(timing_.maxMilliseconds,spent);
+    if(sequence<=3 || sequence%300==0)SessionLog::shared().write("headset video: HEVC frame "+std::to_string(sequence)+" decoded and presented in "+std::to_string(static_cast<int>(spent))+" ms");
+    answer(data,4,0,reply);return true;
+}
+}
