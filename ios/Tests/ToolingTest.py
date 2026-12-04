@@ -33,7 +33,7 @@ with tempfile.TemporaryDirectory() as scratch:
         raise AssertionError('Missing Spanish key was accepted')
     print('PASS: removing one Spanish key fails the localization gate')
     info = {'CFBundleDisplayName': 'Flat Headset', 'CFBundleIdentifier': 'org.sparkyos.flatheadset',
-            'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0',
+            'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0', 'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
             'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'CFBundleIconName': 'AppIcon'}}}
     ipa = root / 'FlatHeadset-unsigned.ipa'
     def package(signed=False, icon=True):
@@ -62,6 +62,17 @@ with tempfile.TemporaryDirectory() as scratch:
     assert 'no icon' in manifest().stderr
     info['CFBundleIcons'] = {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60']}}
     print('PASS: an app without an icon, named or present, is rejected')
+    for key in ('UIFileSharingEnabled', 'LSSupportsOpeningDocumentsInPlace'):
+        info[key] = False
+        package()
+        assert 'Files app' in manifest().stderr
+        del info[key]
+        package()
+        assert 'Files app' in manifest().stderr
+        info[key] = True
+    package()
+    assert manifest().returncode == 0
+    print('PASS: an app whose log folder is not shown in the Files app is rejected')
     info['CFBundleIdentifier'] = 'unexpected.app'
     package()
     assert manifest().returncode != 0

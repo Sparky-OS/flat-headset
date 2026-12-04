@@ -22,6 +22,12 @@
 "session_invalid" = "Komputer wysłał nieprawidłową sesję pulpitu.";
 "session_certificate" = "Certyfikat pulpitu nie pasuje do sparowanej sesji.";
 "session_failed" = "Połączenie z pulpitem nie powiodło się.";
+"session_failed_unreachable" = "Połączenie z pulpitem nie powiodło się: telefon nie mógł otworzyć połączenia z usługą pulpitu komputera. Sprawdź zaporę sieciową komputera oraz to, czy oba urządzenia są w tej samej sieci.";
+"session_failed_security" = "Połączenie z pulpitem nie powiodło się: nie udało się zestawić bezpiecznego połączenia.";
+"session_failed_timeout" = "Połączenie z pulpitem nie powiodło się: komputer nie uruchomił pulpitu na czas. Dotknij ponownie Catch.";
+"session_failed_size" = "Połączenie z pulpitem nie powiodło się: komputer zaoferował pulpit o innym rozmiarze niż ekran tego telefonu.";
+"session_failed_closed" = "Połączenie z pulpitem nie powiodło się: komputer je zamknął.";
+"session_log_note" = "Dziennik znajduje się w aplikacji Pliki, w folderze Flat Headset.";
 "session_timeout" = "Upłynął czas żądania pulpitu. Dotknij ponownie Catch.";
 "session_stopped" = "Sesja pulpitu zatrzymana.";
 "waiting_picture" = "Oczekiwanie na obraz pulpitu…";

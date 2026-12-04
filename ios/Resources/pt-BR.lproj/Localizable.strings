@@ -22,6 +22,12 @@
 "session_invalid" = "O computador enviou uma sessão de área de trabalho inválida.";
 "session_certificate" = "O certificado da área de trabalho não corresponde à sessão pareada.";
 "session_failed" = "A conexão com a área de trabalho falhou.";
+"session_failed_unreachable" = "A conexão com a área de trabalho falhou: o telefone não conseguiu abrir a conexão com o serviço de área de trabalho do computador. Verifique o firewall do computador e se os dois estão na mesma rede.";
+"session_failed_security" = "A conexão com a área de trabalho falhou: não foi possível estabelecer a conexão segura.";
+"session_failed_timeout" = "A conexão com a área de trabalho falhou: o computador não iniciou a área de trabalho a tempo. Toque em Catch novamente.";
+"session_failed_size" = "A conexão com a área de trabalho falhou: o computador ofereceu uma área de trabalho de tamanho diferente do da tela deste telefone.";
+"session_failed_closed" = "A conexão com a área de trabalho falhou: o computador a encerrou.";
+"session_log_note" = "O registro está no app Arquivos, na pasta Flat Headset.";
 "session_timeout" = "A solicitação expirou. Toque em Catch novamente.";
 "session_stopped" = "Sessão da área de trabalho encerrada.";
 "waiting_picture" = "Aguardando a imagem da área de trabalho…";

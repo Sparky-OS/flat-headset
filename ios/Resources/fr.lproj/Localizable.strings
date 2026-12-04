@@ -22,6 +22,12 @@
 "session_invalid" = "L’ordinateur a envoyé une session de bureau invalide.";
 "session_certificate" = "Le certificat du bureau ne correspond pas à la session associée.";
 "session_failed" = "La connexion au bureau a échoué.";
+"session_failed_unreachable" = "La connexion au bureau a échoué : le téléphone n’a pas pu ouvrir la connexion au service de bureau de l’ordinateur. Vérifiez le pare-feu de l’ordinateur et que les deux sont sur le même réseau.";
+"session_failed_security" = "La connexion au bureau a échoué : la connexion sécurisée n’a pas pu être établie.";
+"session_failed_timeout" = "La connexion au bureau a échoué : l’ordinateur n’a pas démarré le bureau à temps. Touchez à nouveau Catch.";
+"session_failed_size" = "La connexion au bureau a échoué : l’ordinateur a proposé un bureau d’une taille différente de celle de l’écran de ce téléphone.";
+"session_failed_closed" = "La connexion au bureau a échoué : l’ordinateur l’a fermée.";
+"session_log_note" = "Le journal se trouve dans l’app Fichiers, dans le dossier Flat Headset.";
 "session_timeout" = "La demande du bureau a expiré. Touchez à nouveau Catch.";
 "session_stopped" = "Session de bureau arrêtée.";
 "waiting_picture" = "En attente de l’image du bureau…";

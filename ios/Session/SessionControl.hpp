@@ -7,6 +7,8 @@ namespace flatheadset {
 struct PanelSize { int width, height, refreshMilliHz; std::string lensProfile="none"; };
 enum class SessionStatus { Untrusted, Unavailable, Idle, Waiting, Permission, Starting,
     Connecting, Connected, Refused, Invalid, Certificate, Failed, Timeout, Stopped };
+// The status in plain English, for the receiver's log.
+const char* statusName(SessionStatus status);
 class RdpSession;
 class SessionControl;
 // Only a matching reply on the paired control connection can create a grant.

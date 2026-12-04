@@ -1,10 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../Session/RdpSession.hpp"
+#include "../Session/SessionLog.hpp"
 #include <freerdp/freerdp.h>
+#include <freerdp/error.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <cassert>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <thread>
 using namespace flatheadset;
 template<class F> void rejects(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}assert(failed);}
+std::string slurp(const std::string& path){std::ifstream in(path,std::ios::binary);std::ostringstream out;out<<in.rdbuf();return out.str();}
+// A loopback listener on a port the system chose; the port is returned through PORT.
+int listener(int& port) {
+    const int fd=socket(AF_INET,SOCK_STREAM,0);assert(fd>=0);sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    assert(bind(fd,reinterpret_cast<sockaddr*>(&a),sizeof(a))==0 && listen(fd,1)==0);socklen_t n=sizeof(a);
+    assert(getsockname(fd,reinterpret_cast<sockaddr*>(&a),&n)==0);port=ntohs(a.sin_port);return fd;
+}
+RdpSession::State ended(RdpSession& session) {
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    while(std::chrono::steady_clock::now()<until) {
+        const auto state=session.state();
+        if(state!=RdpSession::State::Idle && state!=RdpSession::State::Connecting && state!=RdpSession::State::Connected)return state;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return session.state();
+}
 int main() {
     const auto peer=makeIdentity(),local=makeIdentity(),server=makeIdentity(),other=makeIdentity();
     const auto peerPin=certificatePin(peer.certificate),localPin=certificatePin(local.certificate),rdpPin=certificatePin(server.certificate);
@@ -63,5 +91,68 @@ int main() {
         auto frames=session.frames();assert(frames && frames->active());
         session.stop();assert(!frames->active() && !frames->take());session.start();assert(session.state()==RdpSession::State::Stopped);
     }
-    std::cout<<"PASS: paired grants, bounded panel/session replies, refusal/timeout/replay/revocation, exact RDP pins, link measurement offered and no second transport announced, twelve native context lifecycles; no network connection attempted\n";
+    std::cout<<"PASS: paired grants, bounded panel/session replies, refusal/timeout/replay/revocation, exact RDP pins, link measurement offered and no second transport announced, twelve native context lifecycles; no connection attempted in these\n";
+    {
+        using F=RdpSession::Failure;
+        assert(RdpSession::classify(FREERDP_ERROR_CONNECT_FAILED,false,false)==F::Unreachable);
+        assert(RdpSession::classify(FREERDP_ERROR_DNS_ERROR,false,false)==F::Unreachable && RdpSession::classify(FREERDP_ERROR_DNS_NAME_NOT_FOUND,false,false)==F::Unreachable);
+        assert(RdpSession::classify(FREERDP_ERROR_TLS_CONNECT_FAILED,false,false)==F::Security && RdpSession::classify(FREERDP_ERROR_SECURITY_NEGO_CONNECT_FAILED,false,false)==F::Security);
+        assert(RdpSession::classify(FREERDP_ERROR_CONNECT_ACTIVATION_TIMEOUT,false,false)==F::Timeout);
+        assert(RdpSession::classify(FREERDP_ERROR_CONNECT_TRANSPORT_FAILED,false,false)==F::Closed && RdpSession::classify(FREERDP_ERROR_CONNECT_TRANSPORT_FAILED,false,true)==F::Closed);
+        assert(RdpSession::classify(FREERDP_ERROR_RPC_INITIATED_DISCONNECT,false,true)==F::Closed && RdpSession::classify(FREERDP_ERROR_SUCCESS,false,true)==F::Closed);
+        assert(RdpSession::classify(FREERDP_ERROR_POST_CONNECT_FAILED,true,false)==F::Size && RdpSession::classify(FREERDP_ERROR_CONNECT_FAILED,true,false)==F::Size);
+        assert(RdpSession::classify(FREERDP_ERROR_POST_CONNECT_FAILED,false,false)==F::Other && RdpSession::classify(FREERDP_ERROR_SUCCESS,false,false)==F::Other);
+        for(auto status:{SessionStatus::Untrusted,SessionStatus::Unavailable,SessionStatus::Idle,SessionStatus::Waiting,SessionStatus::Permission,SessionStatus::Starting,SessionStatus::Connecting,
+                         SessionStatus::Connected,SessionStatus::Refused,SessionStatus::Invalid,SessionStatus::Certificate,SessionStatus::Failed,SessionStatus::Timeout,SessionStatus::Stopped})
+            assert(std::string(statusName(status))!="unknown");
+    }
+    char folder[]="/tmp/fh-session-log-XXXXXX";assert(mkdtemp(folder));
+    const std::string path=std::string(folder)+"/flat-headset.log",older=SessionLog::previous(path);
+    {
+        auto& log=SessionLog::shared();
+        assert(older==std::string(folder)+"/flat-headset.previous.log" && SessionLog::previous("/a.b/log")=="/a.b/log.previous");
+        assert(!log.kept() && !log.write("no file yet"));
+        log.open(path,200);assert(log.write("first\nline") && log.kept());
+        const auto first=slurp(path);assert(first.size()==32 && first.compare(20,12," first line\n")==0 && first[10]=='T' && first[19]=='Z');
+        for(int i=0;i<40;++i)assert(log.write("line "+std::to_string(i)));
+        // Bounded: the current file and the one previous file each stop one line after the limit; the newest line is in the current one.
+        const auto now=slurp(path),before=slurp(older);
+        assert(!before.empty() && now.size()<240 && before.size()<240 && now.size()>=28 && now.compare(now.size()-9,9," line 39\n")==0);
+        log.open(std::string(folder)+"/no-such-folder/flat-headset.log");assert(!log.write("nowhere") && !log.kept());
+        assert(unlink(path.c_str())==0 && unlink(older.c_str())==0);
+        log.open(path);
+    }
+    auto failing=[&](int port,const char* secret) {
+        auto c=std::make_unique<SessionControl>(peer.id,peerPin,localPin,"127.0.0.1",PanelSize{1920,1080,60000});
+        auto q=begin(*c);auto r=response(q);r["body"]["port"]=port;r["body"]["password"]=secret;c->receive(r,2);
+        auto grant=c->takeGrant();assert(grant && grant->valid());
+        auto session=std::make_unique<RdpSession>(std::move(grant));
+        assert(session->failure()==RdpSession::Failure::None && session->failureName().empty());
+        session->start();const auto state=ended(*session);
+        std::cout<<"port "<<port<<": state "<<static_cast<int>(state)<<", failure "<<static_cast<int>(session->failure())<<", "<<session->failureName()<<std::endl;
+        assert(state==RdpSession::State::Failed);
+        return session;
+    };
+    {
+        // Nothing listens on the port: the desktop service was not reached.
+        int port=0;const int fd=listener(port);close(fd);
+        const auto session=failing(port,"secret-one-never-logged");
+        assert(session->failure()==RdpSession::Failure::Unreachable && session->failureName()=="ERRCONNECT_CONNECT_FAILED");
+    }
+    {
+        // A service that takes the connection and closes it: the computer's end.
+        int port=0;const int fd=listener(port);
+        // FreeRDP comes back once for each security protocol it may still try, so every connection is closed until the test ends.
+        std::thread server([fd]{for(;;){const int peer=accept(fd,nullptr,nullptr);if(peer<0)break;close(peer);}});
+        const auto session=failing(port,"secret-two-never-logged");shutdown(fd,SHUT_RDWR);server.join();close(fd);
+        assert(session->failure()==RdpSession::Failure::Closed && session->failureName()=="ERRCONNECT_CONNECT_TRANSPORT_FAILED");
+    }
+    const auto text=slurp(path);std::cout<<text;
+    assert(text.find("desktop connection starting for a panel of 1920x1080")!=std::string::npos);
+    assert(text.find("desktop connection ended: failed, the desktop service was not reached, FreeRDP ERRCONNECT_CONNECT_FAILED")!=std::string::npos);
+    assert(text.find("desktop connection ended: failed, the computer closed the connection, FreeRDP ERRCONNECT_CONNECT_TRANSPORT_FAILED")!=std::string::npos);
+    assert(text.find("FreeRDP error [")!=std::string::npos || text.find("FreeRDP warning [")!=std::string::npos);
+    assert(text.find("never-logged")==std::string::npos && text.find("test-only")==std::string::npos);
+    assert(unlink(path.c_str())==0);unlink(older.c_str());assert(rmdir(folder)==0);
+    std::cout<<"PASS: each FreeRDP connection error has its reason; a port nothing listens on and a service that closes at once, on loopback, each fail with their reason and FreeRDP's name; the log keeps them with FreeRDP's own messages, bounded to two files, without the password\n";
 }

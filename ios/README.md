@@ -111,6 +111,20 @@ The decoded-frame view and first strict VideoToolbox patch passed hosted run 447
 The explicit software-choice callback and UI passed hosted run 44783586937; viewer correction is the next hosted compile.
 No device runtime result is claimed here.
 
+### When a connection fails
+
+A failed desktop connection is told with its reason, never as a bare "failed".
+`RdpSession::classify` turns FreeRDP's last error into one of five reasons, each with its own sentence in the ten catalogues: the desktop service was not reached, the secure connection was not set up, the desktop did not start in time, the desktop offered has another size than the panel, the computer closed the connection.
+The message ends with FreeRDP's own name of the error in square brackets (for example `[ERRCONNECT_CONNECT_FAILED]`), which is what to quote in a report, and with where the log is.
+An error in the KDE Connect link shows its own text in the brackets.
+
+The log is `flat-headset.log` in the app's Documents folder, shown in the Files app under On My iPhone, Flat Headset (`UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` in `Info.plist`; the packaging check refuses a build without them).
+It holds the app's start line with its version and build, each status of a session, why a desktop connection ended, and FreeRDP's own warnings and errors.
+It is kept out of backups and bounded: at 256 KiB the file becomes `flat-headset.previous.log` and a new one starts, so two files at most.
+The app writes no password and no pairing key to it (the test reads the file back for the session password); FreeRDP's own lines can name the computer's local address and port.
+A debugging run started with `WLOG_LEVEL` set puts every FreeRDP line of that level in the log.
+`Tests/SessionTest.cpp` makes two real failures on loopback (a port nothing listens on, a service that closes at once) and reads the reasons and the log.
+
 ## Decoded frames to Metal
 
 FreeRDP's H.264/AVC444 decoder uses FFmpeg and VideoToolbox on iPhone.

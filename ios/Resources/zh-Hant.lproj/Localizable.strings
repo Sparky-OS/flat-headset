@@ -22,6 +22,12 @@
 "session_invalid" = "電腦傳送了無效的桌面工作階段。";
 "session_certificate" = "桌面憑證與已配對的工作階段不相符。";
 "session_failed" = "桌面連線失敗。";
+"session_failed_unreachable" = "桌面連線失敗：手機無法連線到電腦的桌面服務。請檢查電腦的防火牆，並確認兩者位於同一網路。";
+"session_failed_security" = "桌面連線失敗：無法建立安全連線。";
+"session_failed_timeout" = "桌面連線失敗：電腦未能及時啟動桌面。請再次點選「Catch」。";
+"session_failed_size" = "桌面連線失敗：電腦提供的桌面大小與此手機的螢幕不同。";
+"session_failed_closed" = "桌面連線失敗：電腦關閉了連線。";
+"session_log_note" = "記錄位於「檔案」App 的「Flat Headset」檔案夾中。";
 "session_timeout" = "桌面請求逾時。請再次點選「Catch」。";
 "session_stopped" = "桌面工作階段已停止。";
 "waiting_picture" = "正在等待桌面畫面…";

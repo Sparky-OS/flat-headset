@@ -22,6 +22,12 @@
 "session_invalid" = "计算机发送了无效的桌面会话。";
 "session_certificate" = "桌面证书与已配对的会话不匹配。";
 "session_failed" = "桌面连接失败。";
+"session_failed_unreachable" = "桌面连接失败：手机无法连接到计算机的桌面服务。请检查计算机的防火墙，并确认两者在同一网络中。";
+"session_failed_security" = "桌面连接失败：无法建立安全连接。";
+"session_failed_timeout" = "桌面连接失败：计算机未能及时启动桌面。请再次点击“Catch”。";
+"session_failed_size" = "桌面连接失败：计算机提供的桌面大小与此手机的屏幕不同。";
+"session_failed_closed" = "桌面连接失败：计算机关闭了连接。";
+"session_log_note" = "日志位于“文件”App 的“Flat Headset”文件夹中。";
 "session_timeout" = "桌面请求超时。请再次点击“Catch”。";
 "session_stopped" = "桌面会话已停止。";
 "waiting_picture" = "正在等待桌面画面…";

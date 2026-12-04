@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RdpSession.hpp"
 #include "GdiFrames.hpp"
+#include "SessionLog.hpp"
 #include <freerdp/client.h>
 #include <freerdp/client/cmdline.h>
 #include <freerdp/freerdp.h>
@@ -8,9 +9,49 @@
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/graphics.h>
 #include <winpr/synch.h>
+#include <winpr/wlog.h>
 #include <openssl/crypto.h>
+#include <cstdio>
+#include <cstdlib>
 #include <stdexcept>
 namespace flatheadset {
+namespace {
+// FreeRDP's own warnings and errors go to the receiver's log, where the reason of a failed session is read afterwards;
+// with WLOG_LEVEL set (a debugging run) every line it prints goes there. Without an open log they go to stderr.
+BOOL coreLine(const wLogMessage* message) {
+    static const bool all=std::getenv("WLOG_LEVEL")!=nullptr;
+    if(!message || !message->TextString || (!all && message->Level<WLOG_WARN))return TRUE;
+    const std::string line=std::string("FreeRDP ")+(message->Level>=WLOG_ERROR?"error":message->Level==WLOG_WARN?"warning":"note")+
+        " ["+(message->FunctionName?message->FunctionName:"")+"] "+message->TextString;
+    if(!SessionLog::shared().write(line))std::fprintf(stderr,"%s\n",line.c_str());
+    return TRUE;
+}
+BOOL coreOther(const wLogMessage*){return TRUE;}
+bool captureCoreLog() {
+    wLogCallbacks callbacks{};callbacks.data=coreOther;callbacks.image=coreOther;callbacks.message=coreLine;callbacks.package=coreOther;
+    auto* root=WLog_GetRoot();
+    const bool captured=root && WLog_SetLogAppenderType(root,WLOG_APPENDER_CALLBACK) && WLog_ConfigureAppender(WLog_GetLogAppender(root),"callbacks",&callbacks);
+    if(!captured)SessionLog::shared().write("FreeRDP's own messages are not captured in this log");
+    return captured;
+}
+const char* name(RdpSession::State state) {
+    switch(state) {
+        case RdpSession::State::Idle:return "idle";case RdpSession::State::Connecting:return "connecting";case RdpSession::State::Connected:return "connected";
+        case RdpSession::State::CertificateRejected:return "certificate rejected";case RdpSession::State::Refused:return "refused";
+        case RdpSession::State::Failed:return "failed";case RdpSession::State::Stopped:return "stopped";
+    }
+    return "unknown";
+}
+const char* name(RdpSession::Failure failure) {
+    switch(failure) {
+        case RdpSession::Failure::None:return "none";case RdpSession::Failure::Unreachable:return "the desktop service was not reached";
+        case RdpSession::Failure::Security:return "the secure connection was not set up";case RdpSession::Failure::Timeout:return "the desktop did not start in time";
+        case RdpSession::Failure::Size:return "the desktop offered has another size than the panel";case RdpSession::Failure::Closed:return "the computer closed the connection";
+        case RdpSession::Failure::Other:return "another reason";
+    }
+    return "unknown";
+}
+}
 struct RdpSession::Native {
     struct Context {rdpClientContext client;RdpSession* owner;};
     rdpContext* context=nullptr;
@@ -31,8 +72,11 @@ struct RdpSession::Native {
     static BOOL resize(rdpContext* c) {
         auto* o=reinterpret_cast<Context*>(c)->owner;
         // Native-panel v1 is an exact full-panel pair, never a resized eye.
-        return freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopWidth)==static_cast<UINT32>(o->grant_->width_) &&
-               freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopHeight)==static_cast<UINT32>(o->grant_->height_);
+        const UINT32 width=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopWidth),height=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopHeight);
+        if(width==static_cast<UINT32>(o->grant_->width_) && height==static_cast<UINT32>(o->grant_->height_))return TRUE;
+        o->sizeRefused_=true;
+        SessionLog::shared().write("desktop of "+std::to_string(width)+"x"+std::to_string(height)+" refused: the panel is "+std::to_string(o->grant_->width_)+"x"+std::to_string(o->grant_->height_));
+        return FALSE;
     }
     static BOOL beginPaint(rdpContext* c) {return beginGdiPaint(c->gdi);}
     static BOOL endPaint(rdpContext* c) {
@@ -66,6 +110,7 @@ struct RdpSession::Native {
 };
 RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),grant_(std::move(grant)) {
     if(!grant_ || !grant_->valid())throw std::runtime_error("No paired session grant");
+    static const bool captured=captureCoreLog();(void)captured;
     frames_=std::make_shared<Frames>(grant_->width_,grant_->height_);
     decoderChoice_=std::make_shared<DecoderChoice>(frames_);
     RDP_CLIENT_ENTRY_POINTS entry{};entry.Size=sizeof(entry);entry.Version=RDP_CLIENT_INTERFACE_VERSION;
@@ -98,6 +143,20 @@ RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant):native_(new Native),
                  FreeRDP_RedirectDrives,FreeRDP_RedirectPrinters,FreeRDP_RedirectSmartCards,FreeRDP_RemoteApplicationMode})setBool(key,FALSE);
 }
 RdpSession::~RdpSession(){stop();if(worker_.joinable())worker_.join();}
+std::string RdpSession::failureName() const {const auto error=error_.load();const char* text=error?freerdp_get_last_error_name(error):nullptr;return text?text:"";}
+RdpSession::Failure RdpSession::classify(std::uint32_t error,bool sizeRefused,bool wasConnected) {
+    if(sizeRefused)return Failure::Size;
+    switch(error) {
+        case FREERDP_ERROR_CONNECT_FAILED: case FREERDP_ERROR_DNS_ERROR: case FREERDP_ERROR_DNS_NAME_NOT_FOUND:return Failure::Unreachable;
+        case FREERDP_ERROR_TLS_CONNECT_FAILED: case FREERDP_ERROR_SECURITY_NEGO_CONNECT_FAILED:return Failure::Security;
+        case FREERDP_ERROR_CONNECT_ACTIVATION_TIMEOUT:return Failure::Timeout;
+        case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED:return Failure::Closed;
+        default:break;
+    }
+    // A reason the server sent with its disconnect, or a connected session that ended without one, is the computer's end.
+    if(GET_FREERDP_ERROR_CLASS(error)==FREERDP_ERROR_ERRINFO_CLASS || (wasConnected && error==FREERDP_ERROR_SUCCESS))return Failure::Closed;
+    return Failure::Other;
+}
 bool RdpSession::carriesLinkMeasurement() const {
     const auto* s=native_->context->settings;
     return freerdp_settings_get_bool(s,FreeRDP_NetworkAutoDetect) && freerdp_settings_get_bool(s,FreeRDP_SupportHeartbeatPdu) &&
@@ -127,8 +186,10 @@ bool RdpSession::verifyPeer(const std::string& pem,const std::string& host,unsig
 }
 void RdpSession::run() {
     auto* c=native_->context;auto* f=c->instance;bool eventFailed=false;
+    SessionLog::shared().write("desktop connection starting for a panel of "+std::to_string(grant_->width_)+"x"+std::to_string(grant_->height_));
     if(!stopped_ && grant_->valid() && freerdp_connect(f)) {
         status_=State::Connected;
+        SessionLog::shared().write("desktop connection established");
         while(!stopped_ && grant_->valid() && !freerdp_shall_disconnect_context(c)) {
             HANDLE handles[64];const DWORD count=freerdp_get_event_handles(c,handles,64);
             if(!count || WaitForMultipleObjects(count,handles,FALSE,200)==WAIT_FAILED || !freerdp_check_event_handles(c)){eventFailed=true;break;}
@@ -140,9 +201,14 @@ void RdpSession::run() {
     if(stopped_ || !grant_->valid())status_=State::Stopped;
     else if(status_!=State::CertificateRejected) {
         if(error==FREERDP_ERROR_AUTHENTICATION_FAILED)status_=State::Refused;
-        else if(eventFailed || !disconnected || error!=FREERDP_ERROR_SUCCESS || status_!=State::Connected)status_=State::Failed;
+        else if(eventFailed || !disconnected || error!=FREERDP_ERROR_SUCCESS || status_!=State::Connected) {
+            error_=error;failure_=classify(error,sizeRefused_,status_==State::Connected);status_=State::Failed;
+        }
         else status_=State::Stopped;
     }
     if(!grant_->password_.empty())OPENSSL_cleanse(grant_->password_.data(),grant_->password_.size());
+    const char* errorName=freerdp_get_last_error_name(error);
+    SessionLog::shared().write(std::string("desktop connection ended: ")+name(status_.load())+(status_==State::Failed?std::string(", ")+name(failure_.load()):std::string())+
+        ", FreeRDP "+(errorName?errorName:"reported no name")+(eventFailed?", its events failed":"")+(disconnected?"":", its disconnect failed"));
 }
 }

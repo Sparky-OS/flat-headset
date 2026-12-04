@@ -22,6 +22,12 @@
 "session_invalid" = "The computer sent an invalid desktop session.";
 "session_certificate" = "The desktop certificate does not match the paired session.";
 "session_failed" = "The desktop connection failed.";
+"session_failed_unreachable" = "The desktop connection failed: the phone could not open the connection to the computer’s desktop service. Check the computer’s firewall and that both are on the same network.";
+"session_failed_security" = "The desktop connection failed: the secure connection could not be set up.";
+"session_failed_timeout" = "The desktop connection failed: the computer did not start the desktop in time. Try Catch again.";
+"session_failed_size" = "The desktop connection failed: the computer offered a desktop of a different size than this phone’s screen.";
+"session_failed_closed" = "The desktop connection failed: the computer closed it.";
+"session_log_note" = "The log is in the Files app, in the Flat Headset folder.";
 "session_timeout" = "The desktop request timed out. Try Catch again.";
 "session_stopped" = "Desktop session stopped.";
 "waiting_picture" = "Waiting for the desktop picture…";

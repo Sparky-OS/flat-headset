@@ -5,6 +5,7 @@
 #import <Security/Security.h>
 #include "../Pairing/Pairing.hpp"
 #include "../Session/RdpSession.hpp"
+#include "../Session/SessionLog.hpp"
 #include <netdb.h>
 #include <algorithm>
 #include <atomic>
@@ -105,10 +106,27 @@ NSString* sessionText(SessionStatus status) {
     }
     return NSLocalizedString(@"session_failed",nil);
 }
+NSString* failureText(RdpSession::Failure failure) {
+    switch(failure) {
+        case RdpSession::Failure::Unreachable:return NSLocalizedString(@"session_failed_unreachable",nil);
+        case RdpSession::Failure::Security:return NSLocalizedString(@"session_failed_security",nil);
+        case RdpSession::Failure::Timeout:return NSLocalizedString(@"session_failed_timeout",nil);
+        case RdpSession::Failure::Size:return NSLocalizedString(@"session_failed_size",nil);
+        case RdpSession::Failure::Closed:return NSLocalizedString(@"session_failed_closed",nil);
+        case RdpSession::Failure::None: case RdpSession::Failure::Other:break;
+    }
+    return NSLocalizedString(@"session_failed",nil);
+}
+// A failure is told with its reason, the technical name the log carries, and where the log is while it is being kept.
+NSString* failureMessage(NSString* sentence,const std::string& code) {
+    NSString* message=code.empty()?sentence:[NSString stringWithFormat:@"%@ [%@]",sentence,text(code)];
+    return SessionLog::shared().kept()?[NSString stringWithFormat:@"%@\n\n%@",message,NSLocalizedString(@"session_log_note",nil)]:message;
+}
 int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 }
 
 @interface FHComputersController () <NSNetServiceBrowserDelegate,NSNetServiceDelegate>
+- (void)failureBecause:(const std::string&)reason;
 @end
 @implementation FHComputersController {
     NSNetServiceBrowser* _browser;
@@ -170,7 +188,8 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
 - (void)catchDesktop {if(_run && _run->approved && !_run->canceled)_run->action=4;else _status.text=sessionText(SessionStatus::Untrusted);}
 - (void)stopSession {if(_run){_run->stopRdp();_run->action=5;}}
 - (void)pairingRequired {_status.text=NSLocalizedString(@"pair_in_kdeconnect",nil);}
-- (void)failure {_status.text=NSLocalizedString(@"pairing_failed",nil);}
+- (void)failure {[self failureBecause:std::string()];}
+- (void)failureBecause:(const std::string&)reason {_status.text=failureMessage(NSLocalizedString(@"pairing_failed",nil),reason);}
 - (void)netServiceBrowser:(NSNetServiceBrowser*)browser didNotSearch:(NSDictionary<NSString*,NSNumber*>*)error {[self failure];}
 - (void)netServiceBrowser:(NSNetServiceBrowser*)browser didFindService:(NSNetService*)service moreComing:(BOOL)more {
     if(_services.count>=64)return;[_services addObject:service];service.delegate=self;[service resolveWithTimeout:5];
@@ -227,7 +246,8 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                 if(result==0 && !run->canceled){if(fcntl(fd,F_SETFL,flags)<0)throw std::runtime_error("Socket setup failed");break;}
                 run->closeSocket();
             }
-            if(run->canceled || run->fd<0)throw std::runtime_error("Connection canceled");
+            if(run->canceled)throw std::runtime_error("Connection canceled");
+            if(run->fd<0)throw std::runtime_error("No address of the computer answered");
             PairingChannel channel(run->fd,identity);channel.handshake(peerId,pin);
             sockaddr_storage endpoint{};socklen_t length=sizeof(endpoint);char host[NI_MAXHOST];
             if(getpeername(run->fd,reinterpret_cast<sockaddr*>(&endpoint),&length)!=0 ||
@@ -235,13 +255,16 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             const auto verifiedPin=certificatePin(channel.certificate());
             SessionControl control(peerId,verifiedPin,certificatePin(identity.certificate),host,panel);
             bool authorized=false;SessionStatus shown=SessionStatus::Untrusted;
+            RdpSession::Failure failure=RdpSession::Failure::None;std::string failureName;
             auto publish=[&](SessionStatus status){
                 __weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;
                 std::shared_ptr<Frames> frames;std::shared_ptr<DecoderChoice> choice;
+                SessionLog::shared().write(std::string("status: ")+statusName(status));
+                NSString* failed=status==SessionStatus::Failed?failureMessage(failureText(failure),failureName):nil;
                 {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();}}
                 dispatch_async(dispatch_get_main_queue(), ^{
                     FHComputersController* strong=recipient;if(!strong || strong->_generation!=epoch || task->canceled)return;
-                    NSString* message=sessionText(status);strong->_status.text=message;
+                    NSString* message=failed?:sessionText(status);strong->_status.text=message;
                     const BOOL running=status==SessionStatus::Connecting || status==SessionStatus::Connected;
                     if(running && frames && frames->active() && !strong->_desktop && strong.navigationController.topViewController==strong) {
                         FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer];
@@ -273,7 +296,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     if(rdpState==RdpSession::State::Connected)send(control.connected());
                     else if(rdpState==RdpSession::State::CertificateRejected)finish(SessionStatus::Certificate);
                     else if(rdpState==RdpSession::State::Refused)finish(SessionStatus::Refused);
-                    else if(rdpState==RdpSession::State::Failed)finish(SessionStatus::Failed);
+                    else if(rdpState==RdpSession::State::Failed){failure=run->rdp->failure();failureName=run->rdp->failureName();finish(SessionStatus::Failed);}
                     else if(rdpState==RdpSession::State::Stopped)finish(SessionStatus::Stopped);
                 }
                 if(authorized && shown!=control.status()){shown=control.status();publish(shown);}
@@ -305,7 +328,9 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             __weak FHComputersController* recipient=weak;const auto epoch=generation;
             dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];strong->_status.text=NSLocalizedString(@"disconnected",nil);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}});
         }catch(...) {run->approved=false;run->stopRdp();run->closeSocket();__weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;const bool failedSession=sessionPhase;const bool missingTrust=trustFailure;
-            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch && !task->canceled){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];if(missingTrust){[strong pairingRequired];[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}else if(failedSession){strong->_status.text=sessionText(SessionStatus::Failed);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}else [strong failure];}});}
+            std::string reason;try{throw;}catch(const std::exception& error){reason=error.what();}catch(...){reason="unknown error";}
+            if(!task->canceled)SessionLog::shared().write(std::string(missingTrust?"pairing is missing: ":failedSession?"the session ended by an error: ":"the link to the computer failed: ")+reason);
+            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch && !task->canceled){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];if(missingTrust){[strong pairingRequired];[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}else if(failedSession){strong->_status.text=failureMessage(sessionText(SessionStatus::Failed),reason);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}else [strong failureBecause:reason];}});}
     }}).detach();
 }
 @end

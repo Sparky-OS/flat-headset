@@ -22,6 +22,12 @@
 "session_invalid" = "El equipo envió una sesión de escritorio no válida.";
 "session_certificate" = "El certificado del escritorio no coincide con la sesión vinculada.";
 "session_failed" = "Falló la conexión con el escritorio.";
+"session_failed_unreachable" = "Falló la conexión con el escritorio: el teléfono no pudo abrir la conexión con el servicio de escritorio del equipo. Comprueba el cortafuegos del equipo y que ambos estén en la misma red.";
+"session_failed_security" = "Falló la conexión con el escritorio: no se pudo establecer la conexión segura.";
+"session_failed_timeout" = "Falló la conexión con el escritorio: el equipo no inició el escritorio a tiempo. Pulsa Catch de nuevo.";
+"session_failed_size" = "Falló la conexión con el escritorio: el equipo ofreció un escritorio de un tamaño distinto al de la pantalla de este teléfono.";
+"session_failed_closed" = "Falló la conexión con el escritorio: el equipo la cerró.";
+"session_log_note" = "El registro está en la app Archivos, en la carpeta Flat Headset.";
 "session_timeout" = "La solicitud caducó. Pulsa Catch de nuevo.";
 "session_stopped" = "Sesión de escritorio detenida.";
 "waiting_picture" = "Esperando la imagen del escritorio…";

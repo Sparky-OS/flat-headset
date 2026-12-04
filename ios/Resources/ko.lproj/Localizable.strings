@@ -22,6 +22,12 @@
 "session_invalid" = "컴퓨터가 유효하지 않은 데스크톱 세션을 보냈습니다.";
 "session_certificate" = "데스크톱 인증서가 페어링된 세션과 일치하지 않습니다.";
 "session_failed" = "데스크톱 연결에 실패했습니다.";
+"session_failed_unreachable" = "데스크톱 연결에 실패했습니다: 휴대전화가 컴퓨터의 데스크톱 서비스에 연결할 수 없었습니다. 컴퓨터의 방화벽과 두 기기가 같은 네트워크에 있는지 확인하세요.";
+"session_failed_security" = "데스크톱 연결에 실패했습니다: 보안 연결을 설정할 수 없었습니다.";
+"session_failed_timeout" = "데스크톱 연결에 실패했습니다: 컴퓨터가 제시간에 데스크톱을 시작하지 않았습니다. Catch를 다시 누르세요.";
+"session_failed_size" = "데스크톱 연결에 실패했습니다: 컴퓨터가 이 휴대전화의 화면과 다른 크기의 데스크톱을 제공했습니다.";
+"session_failed_closed" = "데스크톱 연결에 실패했습니다: 컴퓨터가 연결을 닫았습니다.";
+"session_log_note" = "로그는 파일 앱의 Flat Headset 폴더에 있습니다.";
 "session_timeout" = "요청 시간이 초과되었습니다. Catch를 다시 누르세요.";
 "session_stopped" = "데스크톱 세션이 중지되었습니다.";
 "waiting_picture" = "데스크톱 화면을 기다리는 중…";

@@ -4,6 +4,9 @@
 #include "Pattern.hpp"
 #include "Launch.hpp"
 #include "../Viewer/ProfileLink.hpp"
+#include "../Session/SessionLog.hpp"
+#include <string>
+#include <sys/utsname.h>
 #import "ViewerSettings.h"
 #import "Computers.h"
 #include <vector>
@@ -152,7 +155,20 @@
 @property(nonatomic, strong) UIWindow *window;
 @end
 @implementation FHAppDelegate
+// The log lives in the app's Documents folder, which Info.plist shows in the Files app; it is kept out of backups.
+- (void)openLog {
+    NSString* folder=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    if(!folder.length){NSLog(@"Flat Headset keeps no log: no Documents folder");return;}
+    const std::string path=std::string(folder.UTF8String)+"/flat-headset.log";
+    auto& log=flatheadset::SessionLog::shared();log.open(path);
+    struct utsname machine{};uname(&machine);NSDictionary* info=NSBundle.mainBundle.infoDictionary;
+    NSString* line=[NSString stringWithFormat:@"Flat Headset %@ (build %@) started on iOS %@, %s",info[@"CFBundleShortVersionString"],info[@"CFBundleVersion"],UIDevice.currentDevice.systemVersion,machine.machine];
+    if(!log.write(line.UTF8String ?: "Flat Headset started")){NSLog(@"Flat Headset keeps no log: %s cannot be written",path.c_str());return;}
+    for(const std::string& file:{path,flatheadset::SessionLog::previous(path)})
+        [[NSURL fileURLWithPath:[NSString stringWithUTF8String:file.c_str()]] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+}
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    [self openLog];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [[FHViewController alloc] init];
     [self.window makeKeyAndVisible];

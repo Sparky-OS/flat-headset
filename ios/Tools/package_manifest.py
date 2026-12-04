@@ -28,6 +28,8 @@ with zipfile.ZipFile(args.ipa) as archive:
     # The home screen shows a blank tile for an app without an icon; Xcode names the icon's files here when the catalogue has one.
     icons = info.get('CFBundleIcons', {}).get('CFBundlePrimaryIcon', {}).get('CFBundleIconFiles', [])
     require(icons and all(any(n.startswith('Payload/FlatHeadset.app/' + icon) and n.endswith('.png') for n in archive.namelist()) for icon in icons), 'The app has no icon')
+    # A failure's message points the person to the log in the Files app; without these two keys the folder is not shown there.
+    require(info.get('UIFileSharingEnabled') is True and info.get('LSSupportsOpeningDocumentsInPlace') is True, 'The log is not shown in the Files app')
 with args.ipa.open('rb') as stream:
     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
 entry = {'role': 'flat-headset', 'path': args.ipa.name, 'sha256': digest, 'bundle_id': info['CFBundleIdentifier']}

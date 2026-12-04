@@ -130,4 +130,16 @@ void SessionControl::waitingForDecoderChoice(int64_t now) {
 bool SessionControl::expire(int64_t now) {
     if(deadline_ && now>=deadline_){fail(SessionStatus::Timeout);return true;}return false;
 }
+const char* statusName(SessionStatus status) {
+    switch(status) {
+        case SessionStatus::Untrusted:return "not paired";case SessionStatus::Unavailable:return "the computer offers no headset desktop";
+        case SessionStatus::Idle:return "paired, idle";case SessionStatus::Waiting:return "requesting the desktop";
+        case SessionStatus::Permission:return "waiting for the request to be allowed on the computer";case SessionStatus::Starting:return "the computer is starting the desktop";
+        case SessionStatus::Connecting:return "connecting to the desktop";case SessionStatus::Connected:return "desktop connected";
+        case SessionStatus::Refused:return "the computer refused the session";case SessionStatus::Invalid:return "the computer sent an invalid session";
+        case SessionStatus::Certificate:return "the desktop certificate does not match the paired session";case SessionStatus::Failed:return "the desktop connection failed";
+        case SessionStatus::Timeout:return "the desktop request timed out";case SessionStatus::Stopped:return "session stopped";
+    }
+    return "unknown";
+}
 }

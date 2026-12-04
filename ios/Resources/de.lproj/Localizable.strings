@@ -22,6 +22,12 @@
 "session_invalid" = "Der Computer hat eine ungültige Desktop-Sitzung gesendet.";
 "session_certificate" = "Das Desktop-Zertifikat stimmt nicht mit der gekoppelten Sitzung überein.";
 "session_failed" = "Die Desktop-Verbindung ist fehlgeschlagen.";
+"session_failed_unreachable" = "Die Desktop-Verbindung ist fehlgeschlagen: Das Telefon konnte keine Verbindung zum Desktop-Dienst des Computers öffnen. Prüfen Sie die Firewall des Computers und ob beide im selben Netzwerk sind.";
+"session_failed_security" = "Die Desktop-Verbindung ist fehlgeschlagen: Die sichere Verbindung konnte nicht aufgebaut werden.";
+"session_failed_timeout" = "Die Desktop-Verbindung ist fehlgeschlagen: Der Computer hat den Desktop nicht rechtzeitig gestartet. Tippen Sie erneut auf Catch.";
+"session_failed_size" = "Die Desktop-Verbindung ist fehlgeschlagen: Der Computer hat einen Desktop in einer anderen Größe als der Bildschirm dieses Telefons angeboten.";
+"session_failed_closed" = "Die Desktop-Verbindung ist fehlgeschlagen: Der Computer hat sie geschlossen.";
+"session_log_note" = "Das Protokoll liegt in der App „Dateien“ im Ordner „Flat Headset“.";
 "session_timeout" = "Die Desktop-Anfrage ist abgelaufen. Tippen Sie erneut auf Catch.";
 "session_stopped" = "Desktop-Sitzung gestoppt.";
 "waiting_picture" = "Warten auf das Desktop-Bild…";

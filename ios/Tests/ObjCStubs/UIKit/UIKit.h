@@ -251,6 +251,19 @@ void dispatch_async(dispatch_queue_t, void (^)(void));
 @interface UIResponder : NSObject @end
 @interface NSURL : NSObject
 @property(readonly) NSString* absoluteString;
++ (instancetype)fileURLWithPath:(NSString*)path;
+- (BOOL)setResourceValue:(id)value forKey:(NSString*)key error:(NSError**)error;
+@end
+extern NSString* const NSURLIsExcludedFromBackupKey;
+enum { NSDocumentDirectory = 9, NSUserDomainMask = 1 };
+NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger, NSUInteger, BOOL);
+@interface NSBundle : NSObject
+@property(class,readonly) NSBundle* mainBundle;
+@property(readonly) NSDictionary<NSString*,id>* infoDictionary;
+@end
+@interface UIDevice : NSObject
+@property(class,readonly) UIDevice* currentDevice;
+@property(readonly) NSString* systemVersion;
 @end
 @interface UIView (FHMainSyntax)
 - (void)removeFromSuperview;
