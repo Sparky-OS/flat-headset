@@ -49,3 +49,7 @@
 "viewer_disconnect" = "뷰어를 변경하기 전에 연결을 끊으세요.";
 "viewer_scanned_confirm" = "스캔한 뷰어 프로필을 다음 연결에 사용할까요?";
 "pair_in_kdeconnect" = "먼저 KDE Connect를 열고 이 컴퓨터와 페어링하세요. Flat Headset은 같은 페어링에 접근해야 하며 별도로 페어링할 수 없습니다.";
+"headset_hevc" = "HEVC 사용 (기본값은 H.264)";
+"headset_hevc_failed" = "HEVC를 사용할 수 없습니다:\n%@";
+"headset_use_h264" = "H.264 사용";
+"headset_hevc_no_offer" = "컴퓨터가 HEVC를 제안하지 않았습니다. 선택하는 동안 H.264 화면을 표시합니다. 뒤로 가서 H.264 사용을 선택하거나, 컴퓨터를 업데이트하고 다시 연결하여 HEVC를 다시 시도하세요.";

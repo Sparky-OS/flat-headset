@@ -49,3 +49,7 @@
 "viewer_disconnect" = "Desconecte antes de cambiar el visor.";
 "viewer_scanned_confirm" = "¿Usar este perfil de visor escaneado en la próxima conexión?";
 "pair_in_kdeconnect" = "Abra KDE Connect y empareje allí este ordenador primero. Flat Headset necesita acceder a ese mismo emparejamiento; no puede emparejarse por separado.";
+"headset_hevc" = "Usar HEVC (H.264 es la opción predeterminada)";
+"headset_hevc_failed" = "No se ha podido usar HEVC:\n%@";
+"headset_use_h264" = "Usar H.264";
+"headset_hevc_no_offer" = "El ordenador no ha ofrecido HEVC. Se muestra H.264 mientras elige. Vuelva atrás para elegir Usar H.264, o actualice el ordenador y vuelva a conectarse para probar HEVC de nuevo.";

@@ -49,3 +49,7 @@
 "viewer_disconnect" = "Disconnect before changing the viewer.";
 "viewer_scanned_confirm" = "Use this scanned viewer profile for the next connection?";
 "pair_in_kdeconnect" = "Open KDE Connect and pair this computer there first. Flat Headset needs access to that same pairing; it cannot pair separately.";
+"headset_hevc" = "Use HEVC (H.264 is the default)";
+"headset_hevc_failed" = "HEVC could not be used:\n%@";
+"headset_use_h264" = "Use H.264";
+"headset_hevc_no_offer" = "The computer did not offer HEVC. H.264 is shown while you choose. Go back to choose Use H.264, or update the computer and reconnect to try HEVC again.";

@@ -8,7 +8,7 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 LANGUAGES = ('en', 'pl', 'pt-BR', 'fr', 'de', 'es', 'ja', 'ko', 'zh-Hans', 'zh-Hant')
-KEYS = {'Localizable.strings': {'pair_in_kdeconnect','viewer_scanned_confirm','viewer_title','viewer_none','viewer_fitted','viewer_qr','viewer_v_one','viewer_import','viewer_use','viewer_qr_hint','viewer_fit_note','viewer_invalid','viewer_disconnect','hardware_decode_failed','continue_software','decoder_go_back','software_decoding','waiting_picture', 'picture_timeout', 'computers', 'disconnect', 'disconnected', 'catch_desktop','stop_session','session_untrusted','session_unavailable','session_idle','session_waiting','session_permission','session_starting','session_connecting','session_connected','session_refused','session_invalid','session_certificate','session_failed','session_failed_unreachable','session_failed_security','session_failed_timeout','session_failed_size','session_failed_closed','session_log_note','session_timeout','session_stopped', 'choose_computer', 'connecting', 'renderer_failed', 'render_failed', 'finding_computers', 'pairing_failed', 'metal_unavailable'},
+KEYS = {'Localizable.strings': {'pair_in_kdeconnect','viewer_scanned_confirm','viewer_title','viewer_none','viewer_fitted','viewer_qr','viewer_v_one','viewer_import','viewer_use','viewer_qr_hint','viewer_fit_note','viewer_invalid','viewer_disconnect','hardware_decode_failed','continue_software','decoder_go_back','software_decoding','waiting_picture', 'picture_timeout', 'computers', 'disconnect', 'disconnected', 'catch_desktop','stop_session','session_untrusted','session_unavailable','session_idle','session_waiting','session_permission','session_starting','session_connecting','session_connected','session_refused','session_invalid','session_certificate','session_failed','session_failed_unreachable','session_failed_security','session_failed_timeout','session_failed_size','session_failed_closed','session_log_note','session_timeout','session_stopped', 'choose_computer', 'connecting', 'renderer_failed', 'render_failed', 'finding_computers', 'pairing_failed', 'metal_unavailable', 'headset_hevc', 'headset_hevc_failed', 'headset_use_h264', 'headset_hevc_no_offer'},
         'InfoPlist.strings': {'CFBundleDisplayName', 'CFBundleName', 'NSLocalNetworkUsageDescription'}}
 PAIR = re.compile(r'\s*("(?:[^"\\]|\\.)*")\s*=\s*("(?:[^"\\]|\\.)*")\s*;')
 
@@ -39,7 +39,7 @@ def check(root=ROOT):
             if filename == 'InfoPlist.strings' and {values[k] for k in ('CFBundleDisplayName', 'CFBundleName')} != {'Flat Headset'}:
                 raise ValueError(f'{language}: product name must remain Flat Headset')
     source = '\n'.join(p.read_text() for p in (root / 'Sources').glob('*.mm'))
-    used = set(re.findall(r'(?:failWithKey:|NSLocalizedString\()@"([a-z_]+)"', source))
+    used = set(re.findall(r'(?:failWithKey:|NSLocalizedString\()@"([a-z0-9_]+)"', source))
     if used != KEYS['Localizable.strings']:
         raise ValueError(f'Native source/catalog key mismatch: {used}')
     print('| Key | ' + ' | '.join(LANGUAGES) + ' |')

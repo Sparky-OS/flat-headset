@@ -8,6 +8,8 @@
     std::shared_ptr<flatheadset::Frames> _frames;
     std::shared_ptr<flatheadset::DecoderChoice> _choice;
     std::shared_ptr<const flatheadset::Viewer> _viewer;
+    std::shared_ptr<flatheadset::HeadsetVideo> _headset;
+    UIView* _notice;
     id<MTLBuffer> _vertices[2];
     id<MTLBuffer> _indices[2];
     UIButton* _software;
@@ -22,8 +24,23 @@
     BOOL _failed, _showedFrame, _oldIdleDisabled, _holdingIdle, _offeringSoftware;
     std::chrono::steady_clock::time_point _started;
 }
-- (instancetype)initWithFrames:(std::shared_ptr<flatheadset::Frames>)frames decoderChoice:(std::shared_ptr<flatheadset::DecoderChoice>)choice viewer:(std::shared_ptr<const flatheadset::Viewer>)viewer {
-    self=[super initWithNibName:nil bundle:nil];if(self){_frames=std::move(frames);_choice=std::move(choice);_viewer=std::move(viewer);}return self;
+- (instancetype)initWithFrames:(std::shared_ptr<flatheadset::Frames>)frames decoderChoice:(std::shared_ptr<flatheadset::DecoderChoice>)choice viewer:(std::shared_ptr<const flatheadset::Viewer>)viewer headset:(std::shared_ptr<flatheadset::HeadsetVideo>)headset {
+    self=[super initWithNibName:nil bundle:nil];if(self){_frames=std::move(frames);_choice=std::move(choice);_viewer=std::move(viewer);_headset=std::move(headset);}return self;
+}
+// The session's own clock (RdpSession marks the connection on it).
+static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+// HEVC was chosen and the computer offered none: H.264 keeps showing, and the sentence is drawn once in each
+// eye's half, as the Android arm draws it, so each eye reads it whole through the lenses.
+- (void)showCodecNotice {
+    NSString* notice=NSLocalizedString(@"headset_hevc_no_offer",nil);
+    _notice=[[UIView alloc] initWithFrame:CGRectZero];_notice.userInteractionEnabled=NO;
+    for(NSInteger eye=0;eye<2;++eye) {
+        UILabel* label=[[UILabel alloc] initWithFrame:CGRectZero];label.tag=100+eye;label.text=notice;label.numberOfLines=0;
+        label.textAlignment=NSTextAlignmentCenter;label.textColor=UIColor.whiteColor;label.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];
+        [_notice addSubview:label];
+    }
+    [self.view addSubview:_notice];[self.view setNeedsLayout];
+    if(self.onCodecNotice)self.onCodecNotice(notice);
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskLandscape;}
 - (BOOL)prefersStatusBarHidden {return YES;}
@@ -77,6 +94,10 @@
     [super viewDidLayoutSubviews];
     const CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;
     _software.frame=CGRectMake(20,h*0.60,w-40,h*0.20);_back.frame=CGRectMake(20,h*0.82,w-40,h*0.14);
+    if(_notice) {
+        _notice.frame=CGRectMake(0,76,w,h*0.32);
+        for(NSInteger eye=0;eye<2;++eye)[_notice viewWithTag:100+eye].frame=CGRectMake(eye*w/2+12,0,w/2-24,h*0.32);
+    }
     if(_choice->state()==flatheadset::DecoderChoice::State::Waiting){_status.frame=CGRectMake(20,60,w-40,h*0.42);[self showDecoderChoice];return;}
     if(_failed || !self.view.window || self.view.bounds.size.width<self.view.bounds.size.height)return;
     UIScreen* screen=self.view.window.screen;CGRect native=screen.nativeBounds;
@@ -111,6 +132,7 @@
 - (void)drawInMTKView:(MTKView*)view {
     if(_failed || !_pipeline)return;
     if(!_frames->active()){[self releaseIdle];_metal.hidden=YES;_metal.paused=YES;_texture=nil;return;}
+    if(_headset && !_notice && _headset->offerMissing(sessionMilliseconds()))[self showCodecNotice];
     if(_choice->state()==flatheadset::DecoderChoice::State::Waiting) {
         [self showDecoderChoice];[self.view setNeedsLayout];return;
     }

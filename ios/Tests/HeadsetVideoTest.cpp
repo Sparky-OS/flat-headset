@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The headset video channel on the receiver: every rule of the exchange with a stand-in decoder, then the channel
+// recorded from KRdp in the rig (ios/Tests/Rig) through the real decoding code with FFmpeg's software HEVC decoder.
+#include "../Session/HeadsetVideo.hpp"
+#include <atomic>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <thread>
+using namespace flatheadset;
+namespace {
+int failures=0;
+void check(bool condition,const std::string& what){if(!condition){std::fprintf(stderr,"FAIL %s\n",what.c_str());++failures;}}
+std::uint32_t word(const std::vector<std::uint8_t>& m,int i){return m[i*4]|(m[i*4+1]<<8)|(m[i*4+2]<<16)|(static_cast<std::uint32_t>(m[i*4+3])<<24);}
+std::vector<std::uint8_t> message(std::uint32_t kind,std::uint32_t w,std::uint32_t h,std::uint32_t rate,std::uint32_t sequence,std::uint32_t flags,std::size_t payload) {
+    std::vector<std::uint8_t> m(HeadsetVideo::HeaderSize+payload,0x5a);
+    const std::uint32_t words[9]={1,kind,w,h,rate,sequence,flags,static_cast<std::uint32_t>(payload),2};
+    for(int i=0;i<9;++i)for(int b=0;b<4;++b)m[i*4+b]=static_cast<std::uint8_t>(words[i]>>(8*b));
+    return m;
+}
+struct FakeDecoder : HevcDecoder {
+    bool openOk=true,decodeOk=true;std::uint32_t w=0,h=0;
+    bool open(std::uint32_t width,std::uint32_t height,std::uint32_t,std::string& reason) override {w=width;h=height;if(!openOk)reason="the stand-in decoder refused to open";return openOk;}
+    bool decode(const std::uint8_t*,std::size_t,bool,std::vector<std::uint8_t>& bgra,std::string& reason) override {
+        if(!decodeOk){reason="the stand-in decoder failed";return false;}bgra.assign(static_cast<std::size_t>(w)*h*4,0x80);return true;
+    }
+    std::string name() const override {return "stand-in";}
+};
+void confirm(HeadsetVideo& v){std::vector<std::uint8_t> none;v.graphicsConfirmed(none);}
+HeadsetVideo::DecoderFactory fake(bool openOk=true,bool decodeOk=true){return [=]{auto d=std::make_unique<FakeDecoder>();d->openOk=openOk;d->decodeOk=decodeOk;return std::unique_ptr<HevcDecoder>(std::move(d));};}
+// The presentation: takes every published picture, as the renderer does at each display refresh.
+struct Presenter {
+    std::shared_ptr<Frames> frames;std::atomic<bool> run{true};std::atomic<int> taken{0};std::thread thread;
+    std::function<void(const Frame&)> look;
+    explicit Presenter(std::shared_ptr<Frames> f,std::function<void(const Frame&)> l={}):frames(std::move(f)),look(std::move(l)) {
+        thread=std::thread([this]{while(run){if(auto frame=frames->take()){++taken;if(look)look(*frame);}else std::this_thread::sleep_for(std::chrono::microseconds(200));}});
+    }
+    ~Presenter(){run=false;thread.join();}
+};
+void rules() {
+    const std::uint32_t W=64,H=32,R=60000;
+    {   // H.264 chosen: the offer is declined at once, so the computer keeps the graphics pipeline's H.264.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(false,frames,W,H,fake());std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && reply.size()==36 && word(reply,1)==5 && word(reply,7)==0,"H.264 chosen declines the offer");
+        auto stop=message(5,W,H,R,0,0,0);
+        check(v.receive(stop.data(),stop.size(),reply) && reply.empty() && v.state()==HeadsetVideo::State::H264Chosen,"the computer's stop after a decline needs nothing");
+        v.connected(0);check(!v.offerMissing(10000),"no missing-offer notice while H.264 is chosen");
+    }
+    {   // HEVC chosen, offer accepted, frames acknowledged only after the presentation took them.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==2 && word(reply,6)==1 && v.state()==HeadsetVideo::State::Streaming,"the offer is answered ready");
+        for(std::uint32_t s=1;s<=3;++s){auto f=message(3,W,H,R,s,s==1,100);check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && word(reply,5)==s,"frame "+std::to_string(s)+" acknowledged");}
+        check(p.taken==3 && v.timing().frames==3,"three pictures presented");
+        auto gap=message(3,W,H,R,5,0,100);check(!v.receive(gap.data(),gap.size(),reply) && v.failure().find("order")!=std::string::npos,"a sequence gap fails with its reason");
+        check(!v.receive(offer.data(),offer.size(),reply),"nothing is accepted after a failure");
+    }
+    {   // KRdp sets its graphics encoder when it confirms the graphics capabilities: the ready reply waits for it.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && reply.empty() && v.state()==HeadsetVideo::State::Streaming,"an offer before the graphics confirmation is accepted without a reply yet");
+        v.graphicsConfirmed(reply);check(reply.size()==36 && word(reply,1)==2 && word(reply,6)==1 && word(reply,5)==0,"the ready reply goes with the graphics confirmation");
+        v.graphicsConfirmed(reply);check(reply.empty(),"the ready reply goes once");
+    }
+    {   // The first frame must be a key frame.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        auto f=message(3,W,H,R,1,0,100);check(!v.receive(f.data(),f.size(),reply) && v.failure().find("key frame")!=std::string::npos,"a first frame that is not a key frame fails");
+    }
+    {   // An offer for another size fails with both sizes named; nothing falls back behind the person's back.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W*2,H,R,0,0,0);
+        check(!v.receive(offer.data(),offer.size(),reply) && v.failure().find("128x32")!=std::string::npos && v.failure().find("64x32")!=std::string::npos,"a wrong-size offer names both sizes");
+    }
+    {   // A decoder that cannot open: its reason is the person's.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(false));confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);
+        check(!v.receive(offer.data(),offer.size(),reply) && v.failure()=="the stand-in decoder refused to open","the decoder's own reason is kept");
+    }
+    {   // A decode failure during the stream ends it with the reason.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(true,false));confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        auto f=message(3,W,H,R,1,1,100);check(!v.receive(f.data(),f.size(),reply) && v.failure()=="the stand-in decoder failed","a decode failure is told");
+    }
+    {   // Malformed messages: a short one, a wrong end word, a payload size that disagrees.
+        for(int variant=0;variant<3;++variant) {
+            auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+            auto m=message(1,W,H,R,0,0,0);
+            if(variant==0){m.resize(20);}
+            if(variant==1){m[32]=3;}
+            if(variant==2){m[28]=7;}
+            check(!v.receive(m.data(),m.size(),reply) && v.failure().find("malformed")!=std::string::npos,"malformed message "+std::to_string(variant));
+        }
+    }
+    {   // A frame before the offer, and the computer stopping the chosen stream.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        auto f=message(3,W,H,R,1,1,100);check(!v.receive(f.data(),f.size(),reply),"a frame before the offer fails");
+        auto frames2=std::make_shared<Frames>(W,H);HeadsetVideo v2(true,frames2,W,H,fake());confirm(v2);
+        auto offer=message(1,W,H,R,0,0,0);v2.receive(offer.data(),offer.size(),reply);
+        auto stop=message(5,W,H,R,0,0,0);check(!v2.receive(stop.data(),stop.size(),reply) && v2.failure().find("stopped")!=std::string::npos,"the computer's stop of the chosen stream is told");
+    }
+    {   // HEVC chosen and no offer within five seconds: told once, H.264 keeps showing, a late offer is declined.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        v.connected(1000);
+        check(!v.offerMissing(5999),"no notice before five seconds");
+        check(v.offerMissing(6000) && !v.offerMissing(7000) && v.state()==HeadsetVideo::State::NoOffer,"the notice comes once at five seconds");
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==5,"a late offer is declined");
+    }
+    {   // A picture the presentation never takes is not acknowledged.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        {Presenter p(frames);auto f=message(3,W,H,R,1,1,100);v.receive(f.data(),f.size(),reply);}
+        const auto start=std::chrono::steady_clock::now();
+        auto f=message(3,W,H,R,2,0,100);
+        check(!v.receive(f.data(),f.size(),reply) && v.failure().find("not presented in time")!=std::string::npos,"an untaken picture is not acknowledged");
+        const auto waited=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();
+        check(waited>=450 && waited<1500,"the wait is bounded at half a second ("+std::to_string(waited)+" ms)");
+    }
+    {   // The desktop closing while a frame waits ends quietly: the session is ending, not failing.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        std::thread closer([&]{std::this_thread::sleep_for(std::chrono::milliseconds(100));frames->close();});
+        auto f=message(3,W,H,R,1,1,100);const bool kept=v.receive(f.data(),f.size(),reply);closer.join();
+        check(kept && reply.empty() && v.state()==HeadsetVideo::State::Closed,"a closed desktop is not an HEVC failure");
+    }
+}
+// The rig's moving picture carries its frame number in four grey blocks (3 bits each) on a one-eye view of
+// 960x1080 that KWin draws into both eyes of the 1920x1080 panel.
+int frameNumber(const Frame& f,int eye) {
+    const int ew=static_cast<int>(f.width)/2,side=static_cast<int>(f.height)/10;int number=0;
+    for(int i=0;i<4;++i) {
+        const int x=eye*ew+static_cast<int>(side*(1+1.5*i)),y=side;double sum=0;int count=0;
+        for(int dy=-side/4;dy<=side/4;++dy)for(int dx=-side/4;dx<=side/4;++dx){sum+=f.pixels[((y+dy)*f.width+(x+dx))*4+1];++count;}
+        const int level=static_cast<int>(std::lround(sum/count/36.0));
+        if(level<0 || level>7)return -1;
+        number|=level<<(3*i);
+    }
+    return number;
+}
+// The recorded stream says full range and BT.709 (range 2, matrix 1); Debian's own libavcodec decodes the
+// background corner to Y 29, U 131, V 126, which BT.709 full-range arithmetic turns into RGB 25.85, 29.38, 34.57.
+// Read as limited range it would come out near 12, 17, 26. (The rig paints 20, 24, 28: the brighter dark tones
+// are already in what KRdp encodes, not the receiver's.)
+bool backgroundColour(const Frame& f,int eye) {
+    const int ew=static_cast<int>(f.width)/2;const std::size_t at=(static_cast<std::size_t>(10)*f.width+eye*ew+ew-10)*4;
+    const int b=f.pixels[at],g=f.pixels[at+1],r=f.pixels[at+2];
+    if(std::getenv("FH_SHOW_COLOUR"))std::printf("eye %d background r %d g %d b %d\n",eye,r,g,b);
+    return std::abs(r-26)<=1 && std::abs(g-29)<=1 && std::abs(b-35)<=1;
+}
+void recorded(const char* path) {
+    std::ifstream in(path,std::ios::binary);
+    check(static_cast<bool>(in),std::string("the recorded channel ")+path+" opens");
+    if(!in)return;
+    std::vector<std::vector<std::uint8_t>> messages;
+    for(;;){std::uint8_t l[4];if(!in.read(reinterpret_cast<char*>(l),4))break;const std::uint32_t n=l[0]|(l[1]<<8)|(l[2]<<16)|(static_cast<std::uint32_t>(l[3])<<24);
+        if(n>HeadsetVideo::HeaderSize+HeadsetVideo::MaxPayload)break;std::vector<std::uint8_t> m(n);if(!in.read(reinterpret_cast<char*>(m.data()),n))break;messages.push_back(std::move(m));}
+    check(messages.size()>=2 && word(messages[0],1)==1,"the recording starts with the computer's offer");
+    if(messages.size()<2)return;
+    const auto W=word(messages[0],2),H=word(messages[0],3);
+    auto frames=std::make_shared<Frames>(W,H);
+    HeadsetVideo v(true,frames,W,H,makeSoftwareHevcDecoderForTests);confirm(v);
+    std::atomic<int> matched{0},unmatched{0},last{-1},backwards{0},colourOff{0};
+    Presenter p(frames,[&](const Frame& f){const int l=frameNumber(f,0),r=frameNumber(f,1);if(l>=0 && l==r){++matched;if(last>=0 && l<last && last-l<2048)++backwards;last=l;}else ++unmatched;
+        if(!backgroundColour(f,0) || !backgroundColour(f,1))++colourOff;});
+    std::vector<std::uint8_t> reply;std::size_t acknowledged=0;
+    for(std::size_t i=0;i<messages.size();++i) {
+        const auto kind=word(messages[i],1);if(kind!=1 && kind!=3)continue;
+        const bool kept=v.receive(messages[i].data(),messages[i].size(),reply);
+        check(kept,"recorded message "+std::to_string(i)+" is decoded: "+v.failure());
+        if(!kept)break;
+        check(reply.size()==36 && word(reply,1)==(kind==1?2u:4u) && word(reply,5)==word(messages[i],5),"recorded message "+std::to_string(i)+" gets its reply");
+        if(kind==3)++acknowledged;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    std::printf("recorded channel: %ux%u, %zu frames acknowledged, %d pictures with both eyes on one frame number, %d not, decoded by %s, %.1f ms mean, %.1f ms max\n",
+        W,H,acknowledged,matched.load(),unmatched.load(),v.decoderName().c_str(),v.timing().frames?v.timing().sumMilliseconds/v.timing().frames:0.0,v.timing().maxMilliseconds);
+    check(acknowledged+1==messages.size() || acknowledged>=messages.size()-2,"every recorded frame is acknowledged");
+    check(matched>0 && unmatched==0 && backwards==0,"every decoded picture shows one frame number in both eyes, in order");
+    check(colourOff==0,"the background decodes to the stream's full-range BT.709 colour in both eyes ("+std::to_string(colourOff.load())+" pictures off)");
+}
+}
+int main(int argc,char** argv) {
+    rules();
+    if(argc>1)recorded(argv[1]);else check(false,"the recorded channel's path is given");
+    if(failures){std::fprintf(stderr,"%d failed\n",failures);return 1;}
+    std::puts("headset video: all checks passed");return 0;
+}

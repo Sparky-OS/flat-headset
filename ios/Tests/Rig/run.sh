@@ -7,6 +7,10 @@
 # Environment:
 #   DOCKER_HOST         the container socket to use
 #   FH_RIG_BIN          host folder holding rig-session and rig-picture
+#   FH_RIG_RECORD_MESSAGES  record this many headset video messages to headset-video.rec (0: none)
+#   FH_RIG_READY_AT_OFFER   1: the receiver answers the HEVC offer at once, before the graphics pipeline confirms
+#                           its capabilities (the red of KRdp's ordering trap); default 0
+#   FH_RIG_DUMP_FRAME       write the Nth received picture to frame-N.ppm (0: none)
 #   FH_RIG_OUT          host folder that receives the row folder ROW
 #   FH_RIG_NAME         container name prefix (the lane's prefix)
 #   FH_RIG_IDS          file that receives each container's full ID before it is removed
@@ -27,6 +31,7 @@ fi
 docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" \
   --mount "type=bind,src=$rig,dst=/rig,readonly" --mount "type=bind,src=$FH_RIG_BIN,dst=/rig-bin,readonly" \
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
+  -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
   "$image" bash -c 'nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?' row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")
 status=$(docker wait "$name")

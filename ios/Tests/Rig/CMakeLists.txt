@@ -17,6 +17,8 @@ file(GLOB rig_session_sources CONFIGURE_DEPENDS ../../Session/*.cpp)
 add_executable(rig-session RigSession.cpp ${rig_session_sources} ../../Pairing/Pairing.cpp)
 target_compile_features(rig-session PRIVATE cxx_std_17)
 target_compile_options(rig-session PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+# Linux has no VideoToolbox: the rig decodes HEVC with FFmpeg's software decoder, which the app never builds.
+target_compile_definitions(rig-session PRIVATE FH_HEVC_SOFTWARE_FOR_TESTS)
 target_include_directories(rig-session SYSTEM PRIVATE "${prefix}/include" "${prefix}/include/freerdp3" "${prefix}/include/winpr3")
 target_link_libraries(rig-session PRIVATE -Wl,--start-group
   "${prefix}/lib/libfreerdp-client3.a" "${sound}" "${prefix}/lib/libfreerdp3.a" "${prefix}/lib/libwinpr3.a"

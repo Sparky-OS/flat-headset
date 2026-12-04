@@ -50,6 +50,7 @@ WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} "$bin/rig-picture" "$out/picture-frames
 cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 "$bin/rig-session" --port=3391 --user=bench --password-file="$out/password" --certificate="$out/cert.pem" \
   --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$link" --hevc="$hevc" --out="$out" \
+  --record-messages="${FH_RIG_RECORD_MESSAGES:-0}" --ready-at-offer="${FH_RIG_READY_AT_OFFER:-0}" --dump-frame="${FH_RIG_DUMP_FRAME:-0}" \
   > "$out/receiver.log" 2>&1 & receiver=$!
 wait "$receiver"; echo "$?" > "$out/receiver-exit"
 cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"

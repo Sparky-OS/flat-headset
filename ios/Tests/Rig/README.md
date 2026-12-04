@@ -29,6 +29,17 @@ bash ios/Tests/Rig/run.sh ROW native h264 60                      # LINK: native
 python3 ios/Tests/Rig/check.py ROWS/ROW h264-picture             # or hevc-picture; exit 0 when met
 ```
 
+`hevc` as the codec is the person's "Use HEVC": the session registers the headset video channel `org.sparky.Headset.Video1` and decodes its HEVC with the same code as the phone, through FFmpeg's software decoder (Linux has no VideoToolbox; the software decoder exists only in host builds, `FH_HEVC_SOFTWARE_FOR_TESTS`).
+`h264` declines KRdp's offer, and the graphics pipeline's H.264 carries the picture.
+Switches for `run.sh`, all optional:
+
+- `FH_RIG_RECORD_MESSAGES=N`: the first N headset video messages, exactly as received, to `headset-video.rec` (a 32-bit little-endian length, then the message). `Tests/headset-video.rec` is the first 11 messages of such a row (the offer and ten frames), which `headset-video-test` decodes offline.
+- `FH_RIG_READY_AT_OFFER=1`: the receiver answers the offer at once, as the Android arm does, instead of after the graphics pipeline's confirmation: the red of the ordering trap below.
+- `FH_RIG_DUMP_FRAME=N`: the Nth received picture to `frame-N.ppm`.
+
+`check.py` prints, besides delivery and latency, KRdp's late frames, the headset channel's counters, the encoders and their bit rate, each program's processor seconds, the station's load at the start and the end, and `backgroundRGB` (the picture's background as received, to compare the two codecs' colours).
+A row passes only when both eyes carry the same frame number and that number changes from picture to picture.
+
 ## Traps
 
 - `timeout` as the container's first process exits 125 with no output; `bash -c 'cmd'` is not enough, because bash runs a lone command by `exec`. `run.sh` adds a second statement.
@@ -36,3 +47,7 @@ python3 ios/Tests/Rig/check.py ROWS/ROW h264-picture             # or hevc-pictu
 - On a split-eye panel a full-screen window is one eye wide (960×1080 on a 1920×1080 panel) and KWin draws it into both eyes; the picture paints one view.
 - A Qt raster window stopped after three frames: KWin kept its shared-memory buffers while it streamed the panel. The picture draws through OpenGL.
 - The installed FreeRDP-Client package of a static core names a target `rdpsnd-common` it does not install, so `find_package` fails; `CMakeLists.txt` names the archives.
+- On a 720-line link the picture's window is the link's own eye (1280×720 on `sbs-720`), not the panel's 960×1080 eye scaled: read with the panel's geometry, every 720 row gave the background's number (577 to 596) in both eyes and passed on "eyes matched". Found with `FH_RIG_DUMP_FRAME`; the reader now uses the eye's own pixels and the check requires changing numbers.
+- On the two half links KRdp crops each 1280×720 eye from the 2560×720 output and squeezes it to 640×720 (`sbs-half-720`) or 1280×360 (`tb-half-720`); its log shows the crop (`w:2560 h:720 -> w:1280 h:720`) before the scale. Read at the unsqueezed geometry, those rows still had equal eyes but 15 and 66 numbers in 1,139 and 1,131 pictures; the reader now scales the block positions by the squeeze.
+- KRdp logs "Headset video: H.264 fallback" also when the session ends; only a fallback before its last HEVC packet means the stream fell back.
+- Editing `run.sh` or `row.sh` while a row runs breaks that row: bash reads a script as it goes ("unexpected EOF"). Copy a measurement loop elsewhere and leave the two scripts alone until it ends.

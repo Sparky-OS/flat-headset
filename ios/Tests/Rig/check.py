@@ -46,6 +46,12 @@ ticks = cpu.get('ticksPerSecond', 100) or 100
 load_start, load_end = text('load-start').split()[:3], text('load-end').split()[:3]
 packets = [int(n) for n in re.findall(r'_(?:vaapi|nvenc)\s@\s\S+\] Output packet: .*?size (\d+) bytes', server)]
 encoders = sorted(set(re.findall(r'\[(h264_vaapi|hevc_vaapi|libx264|libx265|libopenh264|h264_nvenc|hevc_nvenc)\s@', server)))
+# KRdp logs "H.264 fallback" also when the session ends; only a fallback before its last HEVC packet ended the stream.
+server_lines = server.splitlines()
+fallbacks = [i for i, line in enumerate(server_lines) if 'Headset video: H.264 fallback' in line]
+hevc_packets = [i for i, line in enumerate(server_lines) if re.search(r'hevc_(?:vaapi|nvenc) @ \S+\] Output packet', line)]
+fallback_during_stream = bool(fallbacks) and (not hevc_packets or fallbacks[0] < hevc_packets[-1])
+distinct = {left for _, left, right, _ in taken if left == right and int(left) >= 0}
 result = {
     'row': row.name,
     'expect': expect,
@@ -54,6 +60,7 @@ result = {
     'takenFrames': len(taken),
     'takenPerSecond': round(len(taken) / duration, 1) if duration else 0,
     'eyesMatched': summary.get('eyesMatched', 0),
+    'distinctFrameNumbers': len(distinct),
     'latencyMs': {'p50': round(statistics.median(latencies), 1), 'p95': round(sorted(latencies)[int(len(latencies) * .95) - 1], 1),
                   'max': round(max(latencies), 1)} if latencies else None,
     'receiverReplaced': summary.get('framesReplacedBeforeTaken'),
@@ -61,9 +68,13 @@ result = {
     'krdpLateEvents': len(late),
     'headsetCounters': [list(map(int, c)) for c in counters][-1:],
     'liveHevc': 'Headset video: live HEVC Main' in server,
-    'h264Fallback': 'Headset video: H.264 fallback' in server,
+    'h264Fallback': fallback_during_stream,
     'channelRefusedThenData': 'ChannelId 2 not found' in receiver_log,
-    'receiverHevcFrames': len(re.findall(r'^.* headset video: HEVC frame', receiver_log, re.M)),
+    'hevcChosen': summary.get('hevcChosen'),
+    'receiverHevcFrames': summary.get('headsetFrames', 0),
+    'receiverHevcDecodeMs': {'mean': round(summary.get('headsetDecodeMeanMs', 0), 1), 'max': round(summary.get('headsetDecodeMaxMs', 0), 1)},
+    'codecFailure': summary.get('codecFailure', ''),
+    'backgroundRGB': summary.get('backgroundRGB'),
     'encoders': encoders,
     'encodedPackets': len(packets),
     'encodedMbps': round(sum(packets) * 8 / paint_span / 1e6, 2) if packets and paint_span else None,
@@ -72,11 +83,14 @@ result = {
                    'picture': round(cpu.get('picture', 0) / ticks, 1), 'receiver': round(summary.get('cpuSeconds', 0), 1)},
     'stationLoad': {'start': load_start, 'end': load_end},
 }
-enough = duration > 0 and len(taken) / duration >= minimum and summary.get('eyesMatched', 0) >= 0.95 * len(taken)
+# Both eyes equal is not enough: blocks read in the wrong place give the background's number in both eyes.
+# Every taken picture is a newer painted frame, so its number changes from picture to picture.
+enough = (duration > 0 and len(taken) / duration >= minimum and summary.get('eyesMatched', 0) >= 0.95 * len(taken)
+          and len(distinct) >= 0.9 * len(taken))
 if expect == 'h264-picture':
-    passed = enough and not result['liveHevc']
+    passed = enough and not result['liveHevc'] and result['receiverHevcFrames'] == 0
 elif expect == 'hevc-picture':
-    passed = enough and result['liveHevc'] and not result['h264Fallback']
+    passed = enough and result['liveHevc'] and not result['h264Fallback'] and result['receiverHevcFrames'] > 0 and not result['codecFailure']
 else:
     raise SystemExit(f'unknown expectation {expect}')
 result['passed'] = passed

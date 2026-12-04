@@ -21,6 +21,7 @@ struct CGRect { CGPoint origin; CGSize size; };
 struct NSRange { NSUInteger location, length; };
 constexpr NSUInteger NSNotFound = ~NSUInteger(0);
 CGRect CGRectMake(CGFloat, CGFloat, CGFloat, CGFloat);
+extern const CGRect CGRectZero;
 CGSize CGSizeMake(CGFloat, CGFloat);
 @class UITextField, NSString, NSData, NSCharacterSet, NSIndexSet, UIWindow, UINavigationController, UINavigationItem;
 @protocol NSObject
@@ -132,8 +133,11 @@ constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskLandscape = 1;
 @property(strong) UIColor* backgroundColor;
 @property BOOL hidden;
 @property BOOL opaque;
+@property NSInteger tag;
+@property BOOL userInteractionEnabled;
 @property(readonly) UIWindow* window;
 - (void)addSubview:(UIView*)view;
+- (UIView*)viewWithTag:(NSInteger)tag;
 - (void)setNeedsLayout;
 @end
 @interface UILabel : UIView
@@ -224,6 +228,8 @@ enum { UITextAutocorrectionTypeNo, UITextAutocapitalizationTypeNone, UIKeyboardT
 - (NSInteger)integerForKey:(NSString*)key;
 - (NSString*)stringForKey:(NSString*)key;
 - (void)setInteger:(NSInteger)value forKey:(NSString*)key;
+- (BOOL)boolForKey:(NSString*)key;
+- (void)setBool:(BOOL)value forKey:(NSString*)key;
 - (void)setObject:(id)value forKey:(NSString*)key;
 @end
 @interface UIAlertController : UIViewController
