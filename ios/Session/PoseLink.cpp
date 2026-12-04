@@ -1,0 +1,97 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "PoseLink.hpp"
+#include "SessionLog.hpp"
+#include <chrono>
+#include <random>
+namespace flatheadset {
+namespace {
+std::array<std::uint8_t,16> randomBytes() {
+    std::random_device device;std::array<std::uint8_t,16> out{};
+    for(auto& b:out)b=static_cast<std::uint8_t>(device());
+    return out;
+}
+}
+PoseLink::PoseLink(std::shared_ptr<pose::Sensor> sensor,pose::Client::Clock clock,Listener listener)
+    :sensor_(std::move(sensor)),clock_(std::move(clock)),listener_(std::move(listener)),bootNonce_(randomBytes()) {
+    listener_(pose::State::Pending,pose::Reason::None,pose::GameRotationVector,60);
+    worker_=std::thread([this]{run();});
+}
+PoseLink::~PoseLink(){stop();}
+bool PoseLink::opened(const void* channel,Writer writer) {
+    std::shared_ptr<pose::Client> client;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(stopped_ || !channel)return false;
+        if(channel_.load() && client_ && !client_->closed()){SessionLog::shared().write("head tracking: a second pose channel was ignored");return false;}
+        channelSeen_=true;channel_=channel;
+        {std::lock_guard<std::mutex> write(writeMutex_);writer_=std::move(writer);}
+        auto sent=[this](const std::vector<std::uint8_t>& m){std::lock_guard<std::mutex> write(writeMutex_);return writer_ && writer_(m);};
+        auto told=[this](pose::State s,pose::Reason r){
+            std::uint16_t source=pose::GameRotationVector,rate=60;
+            // Called under the client's lock: only its lock-free selection may be read here.
+            if(auto c=std::atomic_load(&client_)){const auto f=c->selection();if(f.selected){source=f.source;rate=f.rate;}}
+            listener_(s,r,source,rate);
+        };
+        client=std::make_shared<pose::Client>(*sensor_,sent,told,clock_,randomBytes(),bootNonce_);
+        client->setResumed(resumed_);
+        std::atomic_store(&client_,client);
+    }
+    SessionLog::shared().write("head tracking: the computer opened the pose channel");
+    client->open();
+    wake_.notify_all();
+    return true;
+}
+void PoseLink::received(const void* channel,const std::uint8_t* data,std::size_t size) {
+    if(!channel || channel!=channel_.load())return;
+    if(auto c=std::atomic_load(&client_))c->receive(data,size,clock_());
+}
+void PoseLink::closed(const void* channel) {
+    if(!channel || channel!=channel_.load())return;
+    // The channel is about to be freed: no write may reach it after this.
+    {std::lock_guard<std::mutex> write(writeMutex_);writer_=nullptr;channel_=nullptr;}
+    auto c=std::atomic_load(&client_);
+    if(c && !c->closed()){c->close();listener_(pose::State::Unavailable,pose::Reason::PeerDisconnected,c->facts().source,c->facts().rate);}
+    SessionLog::shared().write("head tracking: the pose channel closed");
+}
+void PoseLink::connected(bool value) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    connected_=value;
+    if(value){deadline_=clock_()+5000000000ULL;}
+    else if(!stopped_){listener_(pose::State::Unavailable,pose::Reason::PeerDisconnected,pose::GameRotationVector,60);}
+    wake_.notify_all();
+}
+void PoseLink::setResumed(bool resumed) {
+    {std::lock_guard<std::mutex> lock(mutex_);resumed_=resumed;}
+    if(auto c=std::atomic_load(&client_))c->setResumed(resumed);
+}
+void PoseLink::requestRecenter(){if(auto c=std::atomic_load(&client_))c->requestRecenter();}
+void PoseLink::offer(const pose::Reading& reading){if(auto c=std::atomic_load(&client_))c->offer(reading);}
+pose::Client::Facts PoseLink::facts() const {auto c=std::atomic_load(&client_);return c?c->facts():pose::Client::Facts{};}
+void PoseLink::stop() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if(stopped_ && !worker_.joinable())return;
+        stopped_=true;
+    }
+    wake_.notify_all();
+    if(worker_.joinable() && worker_.get_id()!=std::this_thread::get_id())worker_.join();
+    {std::lock_guard<std::mutex> write(writeMutex_);writer_=nullptr;}
+    if(auto c=std::atomic_load(&client_))c->close();
+}
+void PoseLink::run() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    while(!stopped_) {
+        wake_.wait_for(lock,std::chrono::milliseconds(2));
+        if(stopped_)break;
+        // Connected for 5 s with no channel: the computer has no pose receiver for this session.
+        if(connected_ && !channelSeen_ && deadline_ && clock_()>=deadline_) {
+            deadline_=0;
+            SessionLog::shared().write("head tracking: no pose channel 5 s after the desktop connected");
+            listener_(pose::State::Unavailable,pose::Reason::TrackerUnavailable,pose::GameRotationVector,60);
+        }
+        auto c=std::atomic_load(&client_);
+        if(!c)continue;
+        lock.unlock();c->pump();lock.lock();
+    }
+}
+}

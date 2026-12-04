@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Pattern.hpp"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace flatheadset {
-bool makePattern(std::uint32_t width, std::uint32_t height,
-                 std::uint8_t* rgba, std::size_t stride, std::size_t capacity)
+namespace {
+bool draw(std::uint32_t width, std::uint32_t height,
+          std::uint8_t* rgba, std::size_t stride, std::size_t capacity, bool rings)
 {
     if (!rgba || width < 2 || (width & 1) || !height ||
         std::numeric_limits<std::size_t>::max() / width < 4 ||
@@ -16,6 +18,7 @@ bool makePattern(std::uint32_t width, std::uint32_t height,
     }
     const auto eyeWidth = width / 2;
     const double radius = std::min(eyeWidth, height) * 0.30;
+    const double ring = std::max(2.0, std::min(eyeWidth, height) * 0.10);
     const auto cell = std::max(1u, std::min(eyeWidth, height) / 16);
     const auto glyphScale = std::max(1u, std::min(eyeWidth, height) / 40);
     // Five-by-seven L and R; generated marks remain language-independent eye IDs.
@@ -30,7 +33,9 @@ bool makePattern(std::uint32_t width, std::uint32_t height,
             const double dx = localX + 0.5 - eyeWidth * 0.5;
             const double dy = y + 0.5 - height * 0.5;
             const double d2 = dx * dx + dy * dy;
-            const bool circle = d2 >= radius * radius && d2 < (radius + 2) * (radius + 2);
+            const double distance = std::sqrt(d2);
+            const bool circle = rings ? std::fmod(distance, ring) < 2.0 && distance >= ring - 0.5
+                                      : d2 >= radius * radius && d2 < (radius + 2) * (radius + 2);
             const bool edge = localX == 0 || localX + 1 == eyeWidth || y == 0 || y + 1 == height;
             const bool grid = localX % cell == 0 || y % cell == 0;
             const auto gx = localX / glyphScale;
@@ -47,5 +52,16 @@ bool makePattern(std::uint32_t width, std::uint32_t height,
         }
     }
     return true;
+}
+}
+bool makePattern(std::uint32_t width, std::uint32_t height,
+                 std::uint8_t* rgba, std::size_t stride, std::size_t capacity)
+{
+    return draw(width, height, rgba, stride, capacity, false);
+}
+bool makeTestPicture(std::uint32_t width, std::uint32_t height,
+                     std::uint8_t* rgba, std::size_t stride, std::size_t capacity)
+{
+    return draw(width, height, rgba, stride, capacity, true);
 }
 }

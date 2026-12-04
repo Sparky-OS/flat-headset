@@ -4,7 +4,9 @@
 #include <atomic>
 #include <memory>
 namespace flatheadset {
-struct PanelSize { int width, height, refreshMilliHz; std::string lensProfile="none"; };
+// TRACKED: iStereoVR, the tracked mode. The panel asks KRdp for head orientation ("tracking": "orientation", which
+// KRdp's panel service accepts only over KDE Connect from the paired identity) and is named "iStereoVR".
+struct PanelSize { int width, height, refreshMilliHz; std::string lensProfile="none"; bool tracked=false; };
 enum class SessionStatus { Untrusted, Unavailable, Idle, Waiting, Permission, Starting,
     Connecting, Connected, Refused, Invalid, Certificate, Failed, Timeout, Stopped };
 // The status in plain English, for the receiver's log.

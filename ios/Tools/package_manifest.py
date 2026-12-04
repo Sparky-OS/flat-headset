@@ -30,6 +30,10 @@ with zipfile.ZipFile(args.ipa) as archive:
     require(icons and all(any(n.startswith('Payload/FlatHeadset.app/' + icon) and n.endswith('.png') for n in archive.namelist()) for icon in icons), 'The app has no icon')
     # A failure's message points the person to the log in the Files app; without these two keys the folder is not shown there.
     require(info.get('UIFileSharingEnabled') is True and info.get('LSSupportsOpeningDocumentsInPlace') is True, 'The log is not shown in the Files app')
+    # iStereoVR, the tracked mode, is reached by its own Home Screen quick action and by flatheadset://vr.
+    shortcuts = info.get('UIApplicationShortcutItems', [])
+    require(any(item.get('UIApplicationShortcutItemType') == 'org.sparkyos.flatheadset.istereovr' and item.get('UIApplicationShortcutItemTitle') == 'iStereoVR' for item in shortcuts), 'The iStereoVR quick action is missing')
+    require(any('flatheadset' in t.get('CFBundleURLSchemes', []) for t in info.get('CFBundleURLTypes', [])), 'The flatheadset link scheme is missing')
 with args.ipa.open('rb') as stream:
     digest = hashlib.file_digest(stream, 'sha256').hexdigest()
 entry = {'role': 'flat-headset', 'path': args.ipa.name, 'sha256': digest, 'bundle_id': info['CFBundleIdentifier']}

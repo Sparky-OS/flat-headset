@@ -85,7 +85,7 @@ endif()
 
 if(NOT APPLE)
   add_executable(session-test ../Session/Frames.cpp ../Session/SessionControl.cpp ../Session/SessionLog.cpp ../Session/RdpSession.cpp
-    ../Session/HeadsetVideo.cpp ../Session/HevcDecoder.cpp ../Pairing/Pairing.cpp ../Tests/SessionTest.cpp)
+    ../Session/HeadsetVideo.cpp ../Session/HevcDecoder.cpp ../Session/Pose.cpp ../Session/PoseLink.cpp ../Pairing/Pairing.cpp ../Tests/SessionTest.cpp)
   target_compile_features(session-test PRIVATE cxx_std_17)
   target_compile_options(session-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
   target_include_directories(session-test SYSTEM PRIVATE

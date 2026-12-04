@@ -34,7 +34,10 @@ with tempfile.TemporaryDirectory() as scratch:
     print('PASS: removing one Spanish key fails the localization gate')
     info = {'CFBundleDisplayName': 'Flat Headset', 'CFBundleIdentifier': 'org.sparkyos.flatheadset',
             'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0', 'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
-            'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'CFBundleIconName': 'AppIcon'}}}
+            'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'CFBundleIconName': 'AppIcon'}},
+            'CFBundleURLTypes': [{'CFBundleURLName': 'org.sparkyos.flatheadset', 'CFBundleURLSchemes': ['flatheadset']}],
+            'UIApplicationShortcutItems': [{'UIApplicationShortcutItemType': 'org.sparkyos.flatheadset.istereovr',
+                                            'UIApplicationShortcutItemTitle': 'iStereoVR', 'UIApplicationShortcutItemIconSymbolName': 'eyeglasses'}]}
     ipa = root / 'FlatHeadset-unsigned.ipa'
     def package(signed=False, icon=True):
         with zipfile.ZipFile(ipa, 'w') as archive:
@@ -73,6 +76,17 @@ with tempfile.TemporaryDirectory() as scratch:
     package()
     assert manifest().returncode == 0
     print('PASS: an app whose log folder is not shown in the Files app is rejected')
+    shortcuts = info.pop('UIApplicationShortcutItems')
+    package()
+    assert 'iStereoVR quick action' in manifest().stderr
+    info['UIApplicationShortcutItems'] = shortcuts
+    schemes = info.pop('CFBundleURLTypes')
+    package()
+    assert 'link scheme' in manifest().stderr
+    info['CFBundleURLTypes'] = schemes
+    package()
+    assert manifest().returncode == 0
+    print('PASS: an app without the iStereoVR quick action or the flatheadset link is rejected')
     info['CFBundleIdentifier'] = 'unexpected.app'
     package()
     assert manifest().returncode != 0

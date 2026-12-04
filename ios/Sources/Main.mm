@@ -12,7 +12,10 @@
 #include <vector>
 
 @interface FHViewController : UIViewController <MTKViewDelegate>
+- (void)showTarget:(flatheadset::LaunchTarget)target;
 @end
+// The link and the quick action may arrive before the first screen is there (a cold start); see Launch.hpp.
+static flatheadset::LaunchRouter launchRouter;
 
 @implementation FHViewController {
     MTKView *_metalView;
@@ -41,11 +44,31 @@
     _failure.text = NSLocalizedString(key, nil);
 }
 
-- (void)showComputers {
-    if(self.presentedViewController)return;
-    UINavigationController* navigation=[[UINavigationController alloc] initWithRootViewController:[FHComputersController new]];
+- (void)showComputers {[self showComputersTracked:NO];}
+// The Computers screen in the mode asked for. Already there in that mode: nothing changes. In the other mode: that
+// screen closes (its link and any session stop) and this one opens.
+- (void)showComputersTracked:(BOOL)tracked {
+    UIViewController* shown=self.presentedViewController;
+    if(shown) {
+        FHComputersController* computers=nil;
+        if([shown isKindOfClass:UINavigationController.class])computers=(FHComputersController*)((UINavigationController*)shown).viewControllers.firstObject;
+        if([computers isKindOfClass:FHComputersController.class] && computers.tracked==tracked)return;
+        __weak FHViewController* weak=self;
+        [self dismissViewControllerAnimated:NO completion:^{[weak showComputersTracked:tracked];}];
+        return;
+    }
+    flatheadset::SessionLog::shared().write(tracked?"opened in iStereoVR":"opened the Computers screen");
+    UINavigationController* navigation=[[UINavigationController alloc] initWithRootViewController:[[FHComputersController alloc] initTracked:tracked]];
     navigation.modalPresentationStyle=UIModalPresentationFullScreen;
     [self presentViewController:navigation animated:YES completion:nil];
+}
+- (void)showTarget:(flatheadset::LaunchTarget)target {
+    if(target!=flatheadset::LaunchTarget::None)[self showComputersTracked:target==flatheadset::LaunchTarget::IStereoVR];
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    // A cold start by the link or the quick action: the screen it asked for, once the first screen is there.
+    [self showTarget:launchRouter.ready()];
 }
 
 - (void)viewDidLoad {
@@ -172,11 +195,25 @@
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [[FHViewController alloc] init];
     [self.window makeKeyAndVisible];
+    // Started by the iStereoVR quick action: handled here, so NO tells iOS not to call
+    // application:performActionForShortcutItem:completionHandler: for it again (Apple, application(_:willFinishLaunchingWithOptions:)).
+    UIApplicationShortcutItem* shortcut=options[UIApplicationLaunchOptionsShortcutItemKey];
+    if(shortcut){[self route:flatheadset::shortcutTarget(shortcut.type.UTF8String ?: "")];return NO;}
     return YES;
+}
+- (BOOL)route:(flatheadset::LaunchTarget)target {
+    if(target==flatheadset::LaunchTarget::None)return NO;
+    [(FHViewController*)self.window.rootViewController showTarget:launchRouter.request(target)];
+    return YES;
+}
+// The quick action while the app runs or returns from the background.
+- (void)application:(UIApplication *)application performActionForShortcutItem:(UIApplicationShortcutItem *)shortcutItem completionHandler:(void (^)(BOOL))completionHandler {
+    completionHandler([self route:flatheadset::shortcutTarget(shortcutItem.type.UTF8String ?: "")]);
 }
 - (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary *)options {
     const std::string input=url.absoluteString.UTF8String ?: "";
-    if(!flatheadset::isCatchLaunch(input)) {
+    const auto target=flatheadset::linkTarget(input);
+    if(target==flatheadset::LaunchTarget::None) {
         try {
             const auto link=flatheadset::profileFromHandoff(input);
             UIViewController* parent=self.window.rootViewController;
@@ -186,8 +223,7 @@
             return YES;
         }catch(...){return NO;}
     }
-    [(FHViewController*)self.window.rootViewController showComputers];
-    return YES;
+    return [self route:target];
 }
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     [self.window.rootViewController.view setNeedsLayout];

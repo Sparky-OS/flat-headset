@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Row 1079: the hidden Catch settings change the fit's curve and the picture's size in each eye without a new build;
+// the built-in values are today's mapping exactly; a faulty file refuses the Catch with its reason; the test picture
+// is the same in both eyes; the log line names the viewer and the fit.
+#include "../Sources/CatchSettings.hpp"
+#include "../Sources/Pattern.hpp"
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+#include <string>
+#include <vector>
+using namespace flatheadset;
+int main() {
+    int failures=0;
+    auto check=[&](bool ok,const std::string& what){if(!ok){std::fprintf(stderr,"FAIL %s\n",what.c_str());++failures;}};
+    // Built in: the same samples as before the fit became a value (1 + 0.13 r², whole picture).
+    {
+        const auto defaults=parseCatchSettings("{}");
+        check(defaults.fromFile && defaults.fit.k1==0.13f && defaults.fit.k2==0 && defaults.fit.pictureWidth==1 && defaults.fit.pictureHeight==1,"absent members keep the built-in fit");
+        for(float y:{0.5f,100.5f,540.5f,1079.5f})for(float x:{0.5f,300.5f,959.5f,960.5f,1919.5f}) {
+            const float ew=960,cx=480,cy=540,dx=std::floor(x)-(x>=ew?ew:0)-cx,dy=std::floor(y)-cy;
+            const float r2=4*(dx*dx+dy*dy)/(ew*ew+1080.0f*1080.0f),scale=1+0.13f*r2;
+            const auto s=fittedSample(x,y,1920,1080,defaults.fit);
+            const float ex=cx+dx*scale+0.5f,ey=cy+dy*scale+0.5f;
+            const bool visible=ex>=0 && ey>=0 && ex<ew && ey<1080;
+            check(s.visible==visible && (!visible || (std::fabs(s.x-(ex+(x>=ew?ew:0)))<1e-3f && std::fabs(s.y-ey)<1e-3f)),"built-in sample at "+std::to_string(x)+","+std::to_string(y));
+        }
+    }
+    // Changed: a taller picture shows more of the eye's height; the curve's terms move the corners; both eyes alike.
+    {
+        // pictureHeight 0.8: the whole picture's height fits in a shorter part of the eye, so its top row is drawn
+        // about a tenth of the eye's height lower than with the built-in fit, and it is still drawn.
+        const auto shorter=parseCatchSettings(R"({"fit":{"pictureHeight":0.8}})");
+        auto firstRow=[](FHFit fit){for(int y=0;y<1080;++y)if(fittedSample(480.5f,y+0.5f,1920,1080,fit).visible)return y;return -1;};
+        const int builtInTop=firstRow(FHFitBuiltIn),shorterTop=firstRow(shorter.fit);
+        const auto topSample=fittedSample(480.5f,shorterTop+0.5f,1920,1080,shorter.fit);
+        check(builtInTop>=0 && shorterTop>builtInTop+80 && topSample.y<2.5f,"pictureHeight 0.8 draws the picture's top row lower ("+std::to_string(builtInTop)+" to "+std::to_string(shorterTop)+")");
+        const auto curved=parseCatchSettings(R"({"fit":{"k1":0.05,"k2":0.02,"pictureWidth":0.9}})");
+        check(curved.fit.k1==0.05f && curved.fit.k2==0.02f && curved.fit.pictureWidth==0.9f && curved.fit.pictureHeight==1,"members read");
+        for(float y:{10.5f,540.5f,1070.5f})for(float x:{10.5f,480.5f,950.5f}) {
+            const auto left=fittedSample(x,y,1920,1080,curved.fit),right=fittedSample(x+960,y,1920,1080,curved.fit);
+            check(left.visible==right.visible && std::fabs(right.x-left.x-960)<1e-3f && right.y==left.y,"the same fit in both eyes");
+        }
+    }
+    // Refused, each with its reason.
+    for(const auto& [text,reason]:std::vector<std::pair<std::string,std::string>>{
+            {"","not JSON"},{"[]","not a JSON object"},{R"({"fit":{"k3":1}})","fit.k3"},{R"({"lens":{}})","unknown member lens"},
+            {R"({"fit":{"k1":"0.1"}})","fit.k1 is not a number"},{R"({"fit":{"pictureWidth":0}})","pictureWidth must be above zero"},
+            {R"({"fit":{"pictureHeight":-1}})","pictureHeight must be above zero"},{R"({"fit":{"k2":1e300}})","fit.k2 is not a finite number"},
+            {R"({"testPicture":1})","testPicture is not true or false"},{R"({"fit":[]})","fit is not a JSON object"}}) {
+        std::string got;try{parseCatchSettings(text);}catch(const std::invalid_argument& error){got=error.what();}
+        check(got.find(reason)!=std::string::npos,"refused "+text+": "+got);
+    }
+    // The log line at every Catch.
+    {
+        CatchSettings builtIn;const auto line=describeCatch(builtIn,"shinecon-fit-d",true);
+        check(line=="Catch: viewer shinecon-fit-d; fit k1 0.13, k2 0, picture 1 by 1 of each eye (built in); test picture off","log line: "+line);
+        auto file=parseCatchSettings(R"({"fit":{"pictureHeight":0.8},"testPicture":true,"recordMotion":true})");
+        const auto other=describeCatch(file,"cardboard-default",false);
+        check(other.find("picture 1 by 0.8")!=std::string::npos && other.find("(hidden Catch settings)")!=std::string::npos &&
+              other.find("not applied")!=std::string::npos && other.find("test picture on")!=std::string::npos && other.find("motion recorded")!=std::string::npos,"log line: "+other);
+    }
+    // The test picture: grid, circles and edges at the same place in both eyes (only the L and R marks and the tint differ).
+    for(const auto [width,height]:{std::pair{1920u,1080u},std::pair{2208u,1242u}}) {
+        const std::size_t stride=width*4;std::vector<std::uint8_t> picture(stride*height);
+        check(makeTestPicture(width,height,picture.data(),stride,picture.size()),"test picture made");
+        const unsigned eye=width/2,glyph=std::max(1u,std::min(eye,height)/40);std::size_t white=0,differ=0;
+        for(unsigned y=0;y<height;++y)for(unsigned x=0;x<eye;++x) {
+            if(x<9*glyph && y<11*glyph)continue;
+            const bool l=picture[y*stride+x*4]==255 && picture[y*stride+x*4+1]==255,r=picture[y*stride+(x+eye)*4]==255 && picture[y*stride+(x+eye)*4+1]==255;
+            white+=l;differ+=l!=r;
+        }
+        check(differ==0 && white>std::size_t(eye)*height/50,"test picture alike in both eyes at "+std::to_string(width));
+        std::vector<std::uint8_t> startup(stride*height);makePattern(width,height,startup.data(),stride,startup.size());
+        check(startup!=picture,"the startup pattern is unchanged and different from the test picture");
+    }
+    if(failures){std::fprintf(stderr,"%d checks failed\n",failures);return 1;}
+    std::puts("catch settings: fit and picture size from the hidden file, built-in values unchanged, faults refused, test picture in both eyes");
+    return 0;
+}

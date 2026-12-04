@@ -109,6 +109,56 @@ void rules() {
         auto offer=message(1,W,H,R,0,0,0);
         check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==5,"a late offer is declined");
     }
+    // Automatic, the default (row 1077): HEVC when the computer offers it and the phone decodes it in hardware;
+    // otherwise H.264 shows, the person is told once, and the session goes on.
+    {   // With an offer: HEVC shown.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        v.connected(1000);
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==2 && v.state()==HeadsetVideo::State::Streaming,"Automatic: the offer is taken, HEVC shown");
+        auto f=message(3,W,H,R,1,1,100);
+        check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && p.taken==1,"Automatic: the HEVC picture is presented and acknowledged");
+        std::string reason;check(!v.offerMissing(9000) && !v.declinedNotice(reason),"Automatic with HEVC streaming: nothing to tell");
+    }
+    {   // Without an offer: H.264 shown and said once; a late offer is declined.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        v.connected(1000);
+        check(!v.offerMissing(5999),"Automatic: no notice before five seconds");
+        check(v.offerMissing(6000) && !v.offerMissing(7000) && v.state()==HeadsetVideo::State::NoOffer,"Automatic without an offer: told once at five seconds");
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==5,"Automatic: a late offer is declined");
+    }
+    {   // A decoder that cannot open (no hardware HEVC): the offer is declined, H.264 shown and said, the session kept.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(false));confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);
+        check(v.receive(offer.data(),offer.size(),reply) && reply.size()==36 && word(reply,1)==5 && v.state()==HeadsetVideo::State::Declined,"Automatic: an offer the decoder cannot open is declined, the session kept");
+        std::string reason;
+        check(v.declinedNotice(reason) && reason.find("refused to open")!=std::string::npos && !v.declinedNotice(reason),"Automatic: told once, with the decoder's reason");
+        auto again=message(1,W,H,R,0,0,0);
+        check(v.receive(again.data(),again.size(),reply) && word(reply,1)==5,"Automatic: a second offer is declined too");
+        auto stop=message(5,W,H,R,0,0,0);check(v.receive(stop.data(),stop.size(),reply) && reply.empty(),"Automatic: the computer's stop after the decline needs nothing");
+        check(v.failure().empty(),"Automatic: no session failure");
+    }
+    {   // A decoder failing during the stream: the computer is told to stop HEVC, H.264 shown and said, the session kept.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(true,false));confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        auto f=message(3,W,H,R,1,1,100);
+        check(v.receive(f.data(),f.size(),reply) && reply.size()==36 && word(reply,1)==5 && v.state()==HeadsetVideo::State::Declined,"Automatic: a failing decoder stops HEVC, the session kept");
+        std::string reason;check(v.declinedNotice(reason) && reason.find("stand-in decoder failed")!=std::string::npos,"Automatic: the decoder failure is told");
+        auto late=message(3,W,H,R,2,0,100);check(v.receive(late.data(),late.size(),reply) && reply.empty(),"Automatic: a frame already on its way is dropped without another stop");
+    }
+    {   // The computer stopping HEVC by itself (KRdp's fallback): H.264 shown and said, the session kept.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        auto stop=message(5,W,H,R,0,0,0);std::string reason;
+        check(v.receive(stop.data(),stop.size(),reply) && v.state()==HeadsetVideo::State::Declined && v.declinedNotice(reason) && reason.find("stopped")!=std::string::npos,
+              "Automatic: the computer's own stop is told and the session kept");
+    }
+    {   // HEVC chosen keeps its built behaviour: a decoder that cannot open ends the session with its reason.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Hevc,frames,W,H,fake(false));confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);std::string reason;
+        check(!v.receive(offer.data(),offer.size(),reply) && v.state()==HeadsetVideo::State::Failed && !v.declinedNotice(reason),"HEVC chosen: a decoder that cannot open still ends the session");
+    }
     {   // A picture the presentation never takes is not acknowledged.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
         auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
@@ -185,6 +235,17 @@ void recorded(const char* path) {
 int main(int argc,char** argv) {
     rules();
     if(argc>1)recorded(argv[1]);else check(false,"the recorded channel's path is given");
+    // The stored choice (row 1077): nothing stored is Automatic; the earlier "hevc" key keeps its meaning; "codec" wins.
+    {
+        using C=HeadsetVideo::Codec;bool known=false;
+        check(HeadsetVideo::storedCodec("",-1,known)==C::Automatic && known,"nothing stored: Automatic, the default");
+        check(HeadsetVideo::storedCodec("",1,known)==C::Hevc && known,"earlier hevc=true: HEVC as chosen");
+        check(HeadsetVideo::storedCodec("",0,known)==C::H264 && known,"earlier hevc=false: H.264 as chosen");
+        check(HeadsetVideo::storedCodec("automatic",1,known)==C::Automatic && HeadsetVideo::storedCodec("h264",1,known)==C::H264
+              && HeadsetVideo::storedCodec("hevc",0,known)==C::Hevc && known,"the codec key wins over the earlier key");
+        check(HeadsetVideo::storedCodec("hvec",1,known)==C::Automatic && !known,"an unknown stored value: Automatic, told to the log");
+        for(const auto c:{C::Automatic,C::Hevc,C::H264})check(HeadsetVideo::storedCodec(HeadsetVideo::storedName(c),-1,known)==c,"stored name round trip");
+    }
     if(failures){std::fprintf(stderr,"%d failed\n",failures);return 1;}
     std::puts("headset video: all checks passed");return 0;
 }
