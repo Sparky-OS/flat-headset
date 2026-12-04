@@ -21,6 +21,14 @@ class HotspotNegotiationTest {
         assertEquals(mapOf("bands" to listOf("5")), HotspotNegotiation.capability(quiet))
     }
 
+    @Test fun aPhoneOnA24GHzNetworkHasThatBand() {
+        // Android 9 just started: the scan list apps read is empty, the phone is connected at 2447 MHz (channel 8)
+        val report = PhoneWifiReport(28, band5 = false, connectedFrequency = 2447)
+        assertEquals(mapOf("bands" to listOf("2.4")), HotspotNegotiation.capability(report))
+        // connected at 5 GHz: that says nothing of 2.4 GHz
+        assertEquals(mapOf("bands" to listOf("5")), HotspotNegotiation.capability(PhoneWifiReport(28, band5 = true, connectedFrequency = 5180)))
+    }
+
     @Test fun aPhoneThatCannotSaySaysSo() {
         assertTrue(HotspotNegotiation.capability(PhoneWifiReport(29, band5 = false)).isEmpty())
         // an empty channel list from the platform is not a list: the band flags are used instead

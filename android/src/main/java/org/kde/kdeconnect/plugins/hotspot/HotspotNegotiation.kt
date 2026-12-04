@@ -9,8 +9,10 @@ package org.kde.kdeconnect.plugins.hotspot
  * What the phone can say of its Wi-Fi depends on the Android version (WifiManager reference):
  *  - API 34 and later: getAllowedChannels(band, OP_MODE_STA), the channels it may use as a station here;
  *  - API 21 and later: is5GHzBandSupported(); API 31 and later: is24GHzBandSupported(); API 30: isWifiStandardSupported;
- *  - before API 31 there is no 2.4 GHz flag: a 2.4 GHz network the phone heard in its last scan shows its radio
- *    receives that band (getScanResults, with the location permission); without one, 2.4 GHz is not claimed.
+ *  - before API 31 there is no 2.4 GHz flag: a 2.4 GHz network the phone is connected to (WifiInfo.getFrequency) or
+ *    heard in its last scan (getScanResults, with the location permission) shows its radio receives that band; without
+ *    one, 2.4 GHz is not claimed. Android 9 keeps the list apps read empty until a scan is asked for (a phone just
+ *    started, its Wi-Fi settings not opened yet), so a phone on a 2.4 GHz network said nothing there before.
  * Nothing is guessed: what the phone cannot read is left out, and when it can name neither channels nor a band the
  * request says so (the computer then starts nothing and offers the USB cable).
  */
@@ -20,6 +22,7 @@ internal data class PhoneWifiReport(
     val band5: Boolean? = null,
     val band24: Boolean? = null,
     val heardFrequencies: List<Int> = emptyList(),
+    val connectedFrequency: Int? = null,
 )
 
 internal object HotspotNegotiation {
@@ -41,7 +44,7 @@ internal object HotspotNegotiation {
             if (channels.isNotEmpty()) return mapOf("channels" to channels)
         }
         val bands = mutableListOf<String>()
-        val heard24 = report.heardFrequencies.any { it in 2400..2500 }
+        val heard24 = (report.heardFrequencies + listOfNotNull(report.connectedFrequency)).any { it in 2400..2500 }
         if (report.band24 == true || (report.band24 == null && heard24)) bands += "2.4"
         if (report.band5 == true) bands += "5"
         return if (bands.isEmpty()) emptyMap() else mapOf("bands" to bands)

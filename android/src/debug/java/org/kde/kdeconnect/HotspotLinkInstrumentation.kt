@@ -75,7 +75,8 @@ class HotspotLinkInstrumentation : Instrumentation() {
             // the sentence stays on screen while the test captures it: Android stops the app when this ends
             Thread.sleep(holdSeconds * 1000)
             result.putString("stream", "PASS: API ${Build.VERSION.SDK_INT}; the phone said $sent " +
-                "(5 GHz flag ${report.band5}, 2.4 GHz flag ${report.band24}, allowed ${report.allowedFrequencies?.size ?: "none"}); $line\n")
+                "(5 GHz flag ${report.band5}, 2.4 GHz flag ${report.band24}, allowed ${report.allowedFrequencies?.size ?: "none"}, " +
+                "connected at ${report.connectedFrequency ?: "none"} MHz, ${report.heardFrequencies.size} networks heard); $line\n")
             finish(Activity.RESULT_OK, result)
         } catch (error: Throwable) {
             result.putString("stream", error.stackTraceToString())

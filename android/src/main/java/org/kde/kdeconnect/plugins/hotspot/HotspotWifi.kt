@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.SupplicantState
 import android.net.wifi.WifiAvailableChannel
 import android.net.wifi.WifiManager
 import android.net.wifi.WifiNetworkSpecifier
@@ -43,12 +44,16 @@ internal object HotspotWifiReader {
         val heard = if (granted(Manifest.permission.ACCESS_FINE_LOCATION)) {
             try { wifi.scanResults.map { it.frequency } } catch (error: SecurityException) { emptyList() }
         } else emptyList()
+        // the network the phone is on: its frequency needs no permission, and a connection shows the radio's band
+        @Suppress("DEPRECATION")
+        val connected = wifi.connectionInfo?.takeIf { it.supplicantState == SupplicantState.COMPLETED }?.frequency?.takeIf { it > 0 }
         return PhoneWifiReport(
             sdk = Build.VERSION.SDK_INT,
             allowedFrequencies = allowed,
             band5 = wifi.is5GHzBandSupported,
             band24 = if (Build.VERSION.SDK_INT >= 31) wifi.is24GHzBandSupported else null,
             heardFrequencies = heard,
+            connectedFrequency = connected,
         )
     }
 }
