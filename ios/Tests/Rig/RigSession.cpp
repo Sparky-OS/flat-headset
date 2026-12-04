@@ -3,7 +3,15 @@
 // reply makes it, then RdpSession for a fixed time. Every picture the receiver hands to its presentation queue
 // is read back: its sequence, the rig picture's frame number in each eye, and the monotonic time it was taken.
 #include "../../Session/RdpSession.hpp"
+#include "../MotionFixture.hpp"
 #include <atomic>
+#include <cstring>
+#include <mutex>
+#include <poll.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
 #include "../../Session/SessionLog.hpp"
 #include <chrono>
 #include <cmath>
@@ -53,11 +61,62 @@ int frameNumber(const Frame& f,int ex,int ey,int painted,double sx,double sy) {
     return number;
 }
 }
+namespace {
+// The tracked row's stand-in for StereoDroidVR's pose socket: KRdp's HeadsetPoseConsumer connects to
+// $XDG_RUNTIME_DIR/stereodroidvr/pose (SOCK_SEQPACKET) and sends fixed 160-byte "SDVR" records (ABI 1:
+// kind at 6; capture, source capture, uncertainty and origin at 72/80/88/96; xyzw doubles at 104; source
+// epoch, mounting, valid and reason at 136/140/144/148). Every record is kept as received.
+struct PoseRecord { unsigned kind=0,reason=0; std::uint64_t capture=0,source=0,uncertainty=0,origin=0; double xyzw[4]{}; std::uint32_t epoch=0,mounting=0,valid=0; };
+class PoseSink {
+public:
+    explicit PoseSink(const std::string& path):path_(path) {
+        const auto slash=path.rfind('/');if(slash!=std::string::npos)::mkdir(path.substr(0,slash).c_str(),0700);
+        ::unlink(path.c_str());
+        listen_=::socket(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0);
+        sockaddr_un address{};address.sun_family=AF_UNIX;
+        if(listen_<0 || path.size()>=sizeof(address.sun_path))throw std::runtime_error("pose socket path");
+        std::memcpy(address.sun_path,path.c_str(),path.size()+1);
+        if(::bind(listen_,reinterpret_cast<sockaddr*>(&address),sizeof(address))!=0 || ::listen(listen_,4)!=0)throw std::runtime_error("pose socket "+path);
+        thread_=std::thread([this]{run();});
+    }
+    ~PoseSink(){run_=false;thread_.join();::close(listen_);::unlink(path_.c_str());}
+    std::vector<PoseRecord> records() const {std::lock_guard<std::mutex> lock(mutex_);return records_;}
+    unsigned connections() const {return connections_;}
+private:
+    std::string path_;int listen_=-1;std::atomic<bool> run_{true};std::atomic<unsigned> connections_{0};
+    mutable std::mutex mutex_;std::vector<PoseRecord> records_;std::thread thread_;
+    static std::uint64_t at(const unsigned char* b,int offset,int width){std::uint64_t v=0;for(int i=0;i<width;++i)v|=std::uint64_t(b[offset+i])<<(8*i);return v;}
+    void run() {
+        std::vector<pollfd> fds{{listen_,POLLIN,0}};
+        while(run_) {
+            if(::poll(fds.data(),fds.size(),50)<=0)continue;
+            if(fds[0].revents&POLLIN){const int c=::accept4(listen_,nullptr,nullptr,SOCK_CLOEXEC);if(c>=0){fds.push_back({c,POLLIN,0});++connections_;}}
+            for(std::size_t i=1;i<fds.size();++i) {
+                if(!(fds[i].revents&(POLLIN|POLLHUP)))continue;
+                unsigned char b[256];const auto n=::recv(fds[i].fd,b,sizeof(b),0);
+                if(n<=0){::close(fds[i].fd);fds.erase(fds.begin()+static_cast<long>(i));--i;continue;}
+                if(n!=160 || std::memcmp(b,"SDVR",4)!=0 || at(b,4,2)!=1)continue;
+                PoseRecord r;r.kind=static_cast<unsigned>(at(b,6,2));r.capture=at(b,72,8);r.source=at(b,80,8);r.uncertainty=at(b,88,8);r.origin=at(b,96,8);
+                for(int k=0;k<4;++k){const auto bits=at(b,104+8*k,8);std::memcpy(&r.xyzw[k],&bits,8);}
+                r.epoch=static_cast<std::uint32_t>(at(b,136,4));r.mounting=static_cast<std::uint32_t>(at(b,140,4));r.valid=static_cast<std::uint32_t>(at(b,144,4));r.reason=static_cast<unsigned>(at(b,148,2));
+                std::lock_guard<std::mutex> lock(mutex_);records_.push_back(r);
+            }
+        }
+        for(std::size_t i=1;i<fds.size();++i)::close(fds[i].fd);
+    }
+};
+std::uint64_t phoneClock(){timespec now{};clock_gettime(CLOCK_MONOTONIC_RAW,&now);return static_cast<std::uint64_t>(now.tv_sec)*1000000000ULL+static_cast<std::uint64_t>(now.tv_nsec);}
+}
 int main(int argc,char** argv) {
     std::map<std::string,std::string> a;
     for(int i=1;i<argc;++i){std::string s=argv[i];const auto eq=s.find('=');if(s.rfind("--",0)!=0 || eq==std::string::npos){std::cerr<<"arguments are --key=value\n";return 2;}a[s.substr(2,eq-2)]=s.substr(eq+1);}
-    for(const char* key:{"port","user","password-file","certificate","decoded","panel","millihz","seconds","layout","out"})
+    // The tracked row takes the port, user, password and certificate from the panel service's reply (rig-acquire).
+    const bool trackedRow=a.count("tracked") && a["tracked"]=="1";
+    for(const char* key:{"decoded","panel","millihz","seconds","layout","out"})
         if(!a.count(key)){std::cerr<<"missing --"<<key<<"\n";return 2;}
+    for(const char* key:{"port","user","password-file","certificate"})
+        if(!trackedRow && !a.count(key)){std::cerr<<"missing --"<<key<<"\n";return 2;}
+    if(trackedRow && !a.count("motion")){std::cerr<<"missing --motion\n";return 2;}
     const std::string out=a["out"],layout=a["layout"];
     const int width=size(a["decoded"],'w'),height=size(a["decoded"],'h');
     SessionLog::shared().open(out+"/flat-headset.log",64*1024*1024);
@@ -65,19 +124,52 @@ int main(int argc,char** argv) {
     // its bench credential and the pin of its certificate. Loopback in a container with no network.
     const auto peer=makeIdentity(),local=makeIdentity();
     const auto peerPin=certificatePin(peer.certificate),localPin=certificatePin(local.certificate);
-    std::string password=slurp(a["password-file"]);while(!password.empty() && (password.back()=='\n'||password.back()=='\r'))password.pop_back();
-    SessionControl control(peer.id,peerPin,localPin,"127.0.0.1",PanelSize{width,height,std::stoi(a["millihz"])});
+    std::string password=trackedRow?std::string():slurp(a["password-file"]);while(!password.empty() && (password.back()=='\n'||password.back()=='\r'))password.pop_back();
+    // iStereoVR (--tracked=1): the panel asks for head tracking; the computer's side is KRdp's panel service, reached
+    // through rig-acquire (row.sh) with the descriptor this receiver wrote, as the KDE Connect plugin would pass it.
+    const bool tracked=a.count("tracked") && a["tracked"]=="1";
+    PanelSize panelSize{width,height,std::stoi(a["millihz"])};panelSize.tracked=tracked;
+    SessionControl control(peer.id,peerPin,localPin,"127.0.0.1",panelSize);
     control.authorize(peerPin);
     control.receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","capabilities"},{"supports_remote_desktop",true},{"supports_virt_mon",true},{"nativePanelVersion",1}}),0);
     const auto request=control.request(1);
+    if(tracked) {
+        {std::ofstream panel(out+"/panel-request.json.part");panel<<request["body"]["panel"].dump();}
+        std::rename((out+"/panel-request.json.part").c_str(),(out+"/panel-request.json").c_str());
+        const long long deadline=monotonic()+60000000000LL;
+        while(monotonic()<deadline && !std::ifstream(out+"/acquire-reply.json"))std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        const auto reply=Json::parse(slurp(out+"/acquire-reply.json"));
+        // As the computer's KDE Connect plugin does (virtualmonitorplugin.cpp, sendConnectionInfo): the connect packet
+        // carries the panel the phone asked for, and the port, user, password and pin from the panel service's reply.
+        control.receive(packet("kdeconnect.virtualmonitor.request",{{"protocolVersion",2},{"action","connect"},{"sessionId",request["body"]["sessionId"]},{"protocol","rdp"},
+            {"security","nla"},{"certificateHash","sha256"},{"status","ready"},{"port",reply.at("port")},{"username",reply.at("username")},{"password",reply.at("password")},
+            {"certificateFingerprint",reply.at("certificateFingerprint")},{"panel",request["body"]["panel"]}}),2);
+    } else
     control.receive(packet("kdeconnect.virtualmonitor.request",{{"protocolVersion",2},{"action","connect"},{"sessionId",request["body"]["sessionId"]},{"protocol","rdp"},
         {"security","nla"},{"certificateHash","sha256"},{"status","ready"},{"port",std::stoi(a["port"])},{"username",a["user"]},{"password",password},
         {"certificateFingerprint",certificatePin(slurp(a["certificate"]))},{"panel",request["body"]["panel"]}}),2);
     auto grant=control.takeGrant();
     if(!grant || !grant->valid()){std::cerr<<"no grant: "<<statusName(control.status())<<"\n";return 1;}
-    // HEVC chosen: the host has no VideoToolbox, so the rig decodes with the same code and FFmpeg's software decoder.
-    const bool hevc=a.count("hevc") && a["hevc"]=="1";
-    RdpSession session(std::move(grant),hevc,hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory());
+    // The codec entry: --codec=automatic|hevc|h264 (--hevc=1 is the older spelling of hevc). HEVC under Automatic or HEVC:
+    // the host has no VideoToolbox, so the rig decodes with the same code and FFmpeg's software decoder.
+    HeadsetVideo::Codec codec=a.count("hevc") && a["hevc"]=="1"?HeadsetVideo::Codec::Hevc:HeadsetVideo::Codec::H264;
+    if(a.count("codec"))codec=a["codec"]=="automatic"?HeadsetVideo::Codec::Automatic:a["codec"]=="hevc"?HeadsetVideo::Codec::Hevc:HeadsetVideo::Codec::H264;
+    const bool hevc=codec!=HeadsetVideo::Codec::H264;
+    // iStereoVR's head tracking: the motion file stands in for Core Motion, on this host's raw monotonic clock.
+    std::shared_ptr<test::FixtureSensor> sensor;std::shared_ptr<PoseLink> link;std::unique_ptr<PoseSink> sink;
+    std::mutex toldMutex;std::vector<std::pair<long long,std::string>> told;
+    if(tracked) {
+        const char* runtime=std::getenv("XDG_RUNTIME_DIR");
+        sink=std::make_unique<PoseSink>(a.count("pose-socket")?a["pose-socket"]:std::string(runtime?runtime:"/tmp")+"/stereodroidvr/pose");
+        sensor=std::make_shared<test::FixtureSensor>(test::readMotion(a["motion"]));
+        link=std::make_shared<PoseLink>(sensor,phoneClock,[&](pose::State st,pose::Reason r,std::uint16_t source,std::uint16_t rate){
+            std::lock_guard<std::mutex> lock(toldMutex);
+            told.push_back({monotonic(),std::to_string(static_cast<int>(st))+"/"+std::to_string(static_cast<int>(r))+" text "+std::to_string(static_cast<int>(pose::statusText(st,r)))
+                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz"});
+        });
+        link->setResumed(true);
+    }
+    RdpSession session(std::move(grant),codec,hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory(),link);
     auto frames=session.frames();auto choice=session.decoderChoice();auto headset=session.headsetVideo();
     // The red of KRdp's ordering trap: the ready reply goes with the offer, before the graphics pipeline confirms
     // its capabilities (as the Android arm sends it). Marked through the class's own call, nothing else changes.
@@ -102,7 +194,13 @@ int main(int argc,char** argv) {
     const unsigned long dumpAt=a.count("dump-frame")?std::stoul(a["dump-frame"]):0;
     long long firstFrame=-1;unsigned long taken=0,matched=0,unread=0;std::uint64_t lastSequence=0,skipped=0;bool choseSoftware=false;
     session.start();
+    // The sensor's queue: every sample due is offered to the live channel's client, as Core Motion's handler would.
+    std::atomic<bool> feeding{tracked};std::thread feeder;
+    if(tracked)feeder=std::thread([&]{while(feeding){sensor->feed(*link,phoneClock());std::this_thread::sleep_for(std::chrono::milliseconds(1));}});
+    bool recentered=false;
     while(monotonic()<until) {
+        // Half way, the person recenters (the band's tap): KRdp starts a new origin.
+        if(tracked && !recentered && monotonic()>started+(until-started)/2){recentered=true;link->requestRecenter();SessionLog::shared().write("rig: recenter requested");}
         const auto state=session.state();
         if(state!=RdpSession::State::Connecting && state!=RdpSession::State::Connected)break;
         // The host has no VideoToolbox: H.264 reaches FreeRDP's FFmpeg software decoder only after the person allows it.
@@ -132,6 +230,32 @@ int main(int argc,char** argv) {
         } else std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
     const auto endState=session.state();
+    if(tracked){feeding=false;feeder.join();}
+    // The tracked row's evidence: every SDVR record KRdp sent, and KRdp's head orientation against the head path the
+    // motion file was made from (make_head_motion.py), at the phone time each pose was read.
+    std::ostringstream poseSummary;
+    if(tracked) {
+        const auto records=sink->records();
+        std::ofstream sdvr(out+"/sdvr-records.log");
+        unsigned registered=0,poses=0,invalidated=0,unregistered=0;double maxError=0;std::uint64_t maxOrigin=0;unsigned unmatched=0;
+        for(const auto& r:records) {
+            sdvr<<r.kind<<' '<<r.capture<<' '<<r.source<<' '<<r.uncertainty<<' '<<r.origin<<' '<<r.xyzw[0]<<' '<<r.xyzw[1]<<' '<<r.xyzw[2]<<' '<<r.xyzw[3]
+                <<' '<<r.epoch<<' '<<r.mounting<<' '<<r.valid<<' '<<r.reason<<'\n';
+            if(r.kind==0)++registered;else if(r.kind==2)++invalidated;else if(r.kind==3)++unregistered;
+            if(r.kind!=1)continue;
+            ++poses;maxOrigin=std::max(maxOrigin,r.origin);
+            const auto* sample=sensor->sampleAt(r.source);
+            if(!sample){++unmatched;continue;}
+            maxError=std::max(maxError,test::angleBetween({r.xyzw[0],r.xyzw[1],r.xyzw[2],r.xyzw[3]},sample->canonical));
+        }
+        std::ofstream statuses(out+"/pose-statuses.log");
+        {std::lock_guard<std::mutex> lock(toldMutex);for(const auto& [t,line]:told)statuses<<(t-started)/1000000<<" ms "<<line<<'\n';}
+        const auto facts=link->facts();
+        poseSummary<<", \"pose\": {\"socketConnections\": "<<sink->connections()<<", \"registered\": "<<registered<<", \"poses\": "<<poses<<", \"invalidated\": "<<invalidated
+            <<", \"unregistered\": "<<unregistered<<", \"unmatched\": "<<unmatched<<", \"maxErrorDegrees\": "<<maxError<<", \"maxOrigin\": "<<maxOrigin
+            <<", \"selected\": "<<(facts.selected?"true":"false")<<", \"rate\": "<<facts.rate<<", \"mounting\": "<<facts.mounting<<", \"published\": "<<facts.published
+            <<", \"sensorStarts\": "<<sensor->starts()<<", \"recentered\": "<<(recentered?"true":"false")<<"}";
+    }
     session.stop();
     headset->record({});
     const auto timing=headset->timing();
@@ -145,7 +269,8 @@ int main(int argc,char** argv) {
            <<", \"hevcChosen\": "<<(hevc?"true":"false")<<", \"headsetState\": "<<static_cast<int>(headset->state())
            <<", \"headsetFrames\": "<<timing.frames<<", \"headsetDecodeMeanMs\": "<<(timing.frames?timing.sumMilliseconds/timing.frames:0.0)
            <<", \"headsetDecodeMaxMs\": "<<timing.maxMilliseconds<<", \"codecFailure\": \""<<session.codecFailure()<<"\", \"recordedMessages\": "<<recorded.load()
-           <<", \"backgroundRGB\": ["<<background[0]<<", "<<background[1]<<", "<<background[2]<<"]}\n";
+           <<", \"backgroundRGB\": ["<<background[0]<<", "<<background[1]<<", "<<background[2]<<"]"
+           <<", \"codec\": \""<<HeadsetVideo::codecName(codec)<<"\", \"tracked\": "<<(tracked?"true":"false")<<poseSummary.str()<<"}\n";
     std::cout<<"receiver: "<<taken<<" pictures taken, "<<matched<<" with the same frame number in both eyes\n";
     return 0;
 }

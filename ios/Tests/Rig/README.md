@@ -24,7 +24,7 @@ cmake --build PICTURE_BUILD                                       # rig-picture
 
 ```sh
 export DOCKER_HOST=... FH_RIG_BIN=FOLDER_WITH_BOTH_PROGRAMS FH_RIG_OUT=ROWS FH_RIG_NAME=PREFIX- FH_RIG_IDS=CONTAINER_ID_FILE
-export FH_RIG_RENDER_NODE=/dev/dri/renderD128                    # optional: KWin and the encoders on that GPU
+export FH_RIG_RENDER_NODE=/dev/dri/renderD128                    # required: KWin and the encoders on that GPU
 bash ios/Tests/Rig/run.sh ROW native h264 60                      # LINK: native sbs-720 tb-half-720 sbs-half-720 tb-720
 python3 ios/Tests/Rig/check.py ROWS/ROW h264-picture             # or hevc-picture; exit 0 when met
 ```

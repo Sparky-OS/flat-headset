@@ -4,6 +4,9 @@
 
 h264-picture: the desktop arrived over the graphics pipeline's H.264, both eyes carrying the same frame.
 hevc-picture: KRdp streamed HEVC on org.sparky.Headset.Video1 and the receiver decoded it, both eyes the same.
+tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the receiver's pose channel reached KRdp, and
+  the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
+  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin.
 Exit 0 when the row meets the expectation, 1 when it does not.
 """
 import json
@@ -91,6 +94,20 @@ if expect == 'h264-picture':
     passed = enough and not result['liveHevc'] and result['receiverHevcFrames'] == 0
 elif expect == 'hevc-picture':
     passed = enough and result['liveHevc'] and not result['h264Fallback'] and result['receiverHevcFrames'] > 0 and not result['codecFailure']
+elif expect == 'tracked-pose':
+    pose = summary.get('pose') or {}
+    result['pose'] = pose
+    result['statuses'] = text('pose-statuses.log').splitlines()[-6:]
+    result['acquire'] = text('acquire.log').strip()[-300:]
+    records = [line.split() for line in text('sdvr-records.log').splitlines()]
+    poses = [r for r in records if r and r[0] == '1']
+    span = (int(poses[-1][2]) - int(poses[0][2])) / 1e9 if len(poses) > 1 else 0.0
+    result['poseSpanSeconds'] = round(span, 1)
+    result['posesPerSecond'] = round(len(poses) / span, 1) if span else 0
+    # The tracked mode is the desktop with head tracking: the picture must arrive as in a flat row, and the poses too.
+    passed = (enough and summary.get('tracked') is True and pose.get('registered', 0) >= 1 and len(poses) >= 200
+              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
+              and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True)
 else:
     raise SystemExit(f'unknown expectation {expect}')
 result['passed'] = passed
