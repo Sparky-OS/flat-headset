@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">熱點</string>
+    <string name="hotspot_plugin_description">在串流前向電腦請求 Wi-Fi 連線：雙方所在的網路，或電腦的熱點</string>
+    <string name="hotspot_saving">Android 會詢問一次是否儲存電腦的熱點（頻道 %1$d），然後連線。</string>
+    <string name="hotspot_joining_now">正在立即連線到電腦的熱點（頻道 %1$d）。手機在其中無法使用網際網路。</string>
+    <string name="hotspot_shared">保持在雙方所在的 Wi-Fi 網路上：它的連線足以串流。</string>
+    <string name="hotspot_failed">電腦無法啟動熱點：%1$s</string>
+    <string name="hotspot_stopped">電腦的熱點已關閉；手機回到自己的網路。</string>
+    <string name="hotspot_asking">正在向電腦詢問串流的最佳連線…</string>
+    <string name="hotspot_added">電腦的熱點（頻道 %1$d）已加入手機的 Wi-Fi 網路；手機現在連線。</string>
+    <string name="hotspot_add_refused">Android 沒有加入電腦的熱點（頻道 %1$d）：請在 Wi-Fi 設定中連線，然後再次點按「%2$s」。</string>
+    <string name="hotspot_cable">%1$s 請在手機的網路設定（熱點與網路共用）中開啟 USB 網路共用；傳輸線承載連線後串流就會開始。</string>
+    <string name="hotspot_network_settings">網路設定</string>
+    <string name="hotspot_cable_up">USB 傳輸線正在承載連線：開始串流。</string>
+    <string name="hotspot_cable_absent">電腦沒有看到手機的 USB 網路：%1$s</string>
+    <string name="hotspot_no_path">無法連接手機和電腦：%1$s</string>
+    <string name="hotspot_join_then_start">請在 Wi-Fi 設定中連上電腦的熱點，然後再次點按「%1$s」。</string>
+    <string name="hotspot_join_timeout">手機在 90 秒內沒有透過新連線連到電腦。請檢查 Wi-Fi 或傳輸線，然後再次點按「%1$s」。</string>
+    <string name="hotspot_suggested">Android 會在通知中詢問一次是否允許此應用程式建議的網路：請允許。之後手機會在 Android 決定時連線到電腦的熱點（頻道 %1$d）；如果手機仍在其他網路上，請在 Wi-Fi 設定中選擇該熱點。</string>
+    <string name="hotspot_suggest_refused">Android 沒有接受電腦的熱點（頻道 %1$d）。請允許此應用程式控制 Wi-Fi（設定、應用程式、特殊應用程式存取權、Wi-Fi 控制），或在 Wi-Fi 設定中連線到該熱點，然後再次點按「%2$s」。</string>
+    <string name="hotspot_settings_path_title">串流使用的連線</string>
+    <string name="hotspot_path_automatic">自動：雙方都能使用的最佳連線</string>
+    <string name="hotspot_path_shared">雙方所在的 Wi-Fi 網路</string>
+    <string name="hotspot_path_hotspot">電腦的熱點</string>
+    <string name="hotspot_path_usb">USB 傳輸線</string>
+    <string name="hotspot_settings_join_now_title">立即連線到電腦的熱點</string>
+    <string name="hotspot_settings_join_now_summary">Android 10：電腦一回應，手機就連線到熱點，連線期間無法使用網際網路。關閉：Android 自行決定何時連線，手機保留網際網路。</string>
+</resources>

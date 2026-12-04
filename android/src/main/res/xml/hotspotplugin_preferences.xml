@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<!-- The hotspot plugin's choices (row 1016): the link the stream takes (Automatic is the default: the network both are
+     on when the phone's link there is good enough, else the computer's hotspot, the USB cable only when no Wi-Fi both
+     can use exists), and on Android 10 only, joining the computer's hotspot at once (no internet on it) instead of the
+     suggestion Android joins when it chooses -->
+<androidx.preference.PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    tools:keep="@xml/hotspotplugin_preferences">
+
+    <ListPreference
+        android:defaultValue="automatic"
+        android:entries="@array/hotspot_path_entries"
+        android:entryValues="@array/hotspot_path_values"
+        android:key="hotspot_path"
+        android:title="@string/hotspot_settings_path_title"
+        app:useSimpleSummaryProvider="true" />
+
+    <SwitchPreference
+        android:defaultValue="false"
+        android:key="hotspot_join_now"
+        android:summary="@string/hotspot_settings_join_now_summary"
+        android:title="@string/hotspot_settings_join_now_title"
+        app:isPreferenceVisible="@bool/hotspot_join_now_offered" />
+
+</androidx.preference.PreferenceScreen>

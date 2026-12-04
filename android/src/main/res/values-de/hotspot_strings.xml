@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hotspot_plugin_name">Hotspot</string>
+    <string name="hotspot_plugin_description">Den Computer vor einer Übertragung um eine WLAN-Verbindung bitten: das Netz, in dem beide sind, oder seinen Hotspot</string>
+    <string name="hotspot_saving">Android fragt einmal, ob der Hotspot des Computers (Kanal %1$d) gespeichert werden soll, und verbindet sich dann.</string>
+    <string name="hotspot_joining_now">Verbindung mit dem Hotspot des Computers jetzt (Kanal %1$d). Das Telefon hat dort kein Internet.</string>
+    <string name="hotspot_shared">Das Telefon bleibt im WLAN, in dem beide sind: Dessen Verbindung reicht für die Übertragung.</string>
+    <string name="hotspot_failed">Der Computer konnte seinen Hotspot nicht starten: %1$s</string>
+    <string name="hotspot_stopped">Der Hotspot des Computers ist aus; das Telefon kehrt in sein eigenes Netz zurück.</string>
+    <string name="hotspot_asking">Der Computer wird nach der besten Verbindung für den Stream gefragt…</string>
+    <string name="hotspot_added">Der Hotspot des Computers (Kanal %1$d) wurde zu den WLAN-Netzen des Telefons hinzugefügt; das Telefon verbindet sich jetzt.</string>
+    <string name="hotspot_add_refused">Android hat den Hotspot des Computers (Kanal %1$d) nicht hinzugefügt: Verbinden Sie sich in den WLAN-Einstellungen damit und tippen Sie dann erneut auf %2$s.</string>
+    <string name="hotspot_cable">%1$s Schalten Sie in den Netzwerkeinstellungen des Telefons USB-Tethering ein (Hotspot und Tethering); der Stream startet, sobald das Kabel die Verbindung trägt.</string>
+    <string name="hotspot_network_settings">Netzwerkeinstellungen</string>
+    <string name="hotspot_cable_up">Das USB-Kabel trägt die Verbindung: Der Stream startet.</string>
+    <string name="hotspot_cable_absent">Der Computer hat kein USB-Netzwerk des Telefons gesehen: %1$s</string>
+    <string name="hotspot_no_path">Telefon und Computer lassen sich nicht verbinden: %1$s</string>
+    <string name="hotspot_join_then_start">Verbinden Sie sich in den WLAN-Einstellungen mit dem Hotspot des Computers und tippen Sie dann erneut auf %1$s.</string>
+    <string name="hotspot_join_timeout">Das Telefon hat den Computer über die neue Verbindung nicht innerhalb von 90 Sekunden erreicht. Prüfen Sie das WLAN oder das Kabel und tippen Sie dann erneut auf %1$s.</string>
+    <string name="hotspot_suggested">Android fragt einmal in einer Benachrichtigung, ob die von dieser App vorgeschlagenen Netzwerke erlaubt werden: Erlauben Sie sie. Das Telefon verbindet sich dann mit dem Hotspot des Computers (Kanal %1$d), wenn Android es entscheidet; bleibt es in einem anderen Netzwerk, wählen Sie den Hotspot in den WLAN-Einstellungen.</string>
+    <string name="hotspot_suggest_refused">Android hat den Hotspot des Computers (Kanal %1$d) nicht übernommen. Erlauben Sie dieser App die WLAN-Steuerung (Einstellungen, Apps, Spezieller App-Zugriff, WLAN-Steuerung) oder verbinden Sie sich in den WLAN-Einstellungen mit dem Hotspot und tippen Sie dann erneut auf %2$s.</string>
+    <string name="hotspot_settings_path_title">Verbindung für den Stream</string>
+    <string name="hotspot_path_automatic">Automatisch: die beste Verbindung, die beide nutzen können</string>
+    <string name="hotspot_path_shared">Das WLAN, in dem beide sind</string>
+    <string name="hotspot_path_hotspot">Der Hotspot des Computers</string>
+    <string name="hotspot_path_usb">Das USB-Kabel</string>
+    <string name="hotspot_settings_join_now_title">Sofort mit dem Hotspot des Computers verbinden</string>
+    <string name="hotspot_settings_join_now_summary">Android 10: Das Telefon verbindet sich mit dem Hotspot, sobald der Computer antwortet, und hat dort kein Internet. Aus: Android verbindet sich, wann es entscheidet, und das Telefon behält sein Internet.</string>
+</resources>
