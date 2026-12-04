@@ -29,6 +29,13 @@ class HotspotNegotiationTest {
         assertEquals(mapOf("bands" to listOf("5")), HotspotNegotiation.capability(PhoneWifiReport(28, band5 = true, connectedFrequency = 5180)))
     }
 
+    @Test fun android11SaysWhenItsSaveIsRefused() {
+        assertTrue(HotspotNegotiation.saveTaken(true, listOf(0)))    // Save pressed: saved
+        assertTrue(HotspotNegotiation.saveTaken(true, listOf(2)))    // Save pressed: it was saved already
+        assertTrue(!HotspotNegotiation.saveTaken(true, listOf(1)))   // Save pressed, Android could not save it
+        assertTrue(!HotspotNegotiation.saveTaken(false, null))       // the person refused (Cancel or Back)
+    }
+
     @Test fun aPhoneThatCannotSaySaysSo() {
         assertTrue(HotspotNegotiation.capability(PhoneWifiReport(29, band5 = false)).isEmpty())
         // an empty channel list from the platform is not a list: the band flags are used instead

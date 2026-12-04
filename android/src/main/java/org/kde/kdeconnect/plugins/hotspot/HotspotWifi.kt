@@ -63,7 +63,6 @@ internal class HotspotWifiJoiner(private val context: Context) {
     private var request: ConnectivityManager.NetworkCallback? = null
     private companion object {
         const val TAG = "Hotspot"
-        const val ADD_NETWORKS_REQUEST = 1016
     }
 
     private fun suggestion(ssid: String, password: String?): WifiNetworkSuggestion =
@@ -80,8 +79,8 @@ internal class HotspotWifiJoiner(private val context: Context) {
             .putParcelableArrayListExtra(Settings.EXTRA_WIFI_NETWORK_LIST, arrayListOf(suggestion(ssid, password)))
         Handler(Looper.getMainLooper()).post {
             if (screen != null && !screen.isFinishing && !screen.isDestroyed) {
-                @Suppress("DEPRECATION") // the platform's own call, as the reference names it; the result is not needed
-                screen.startActivityForResult(intent, ADD_NETWORKS_REQUEST)
+                @Suppress("DEPRECATION") // the platform's own call, as the reference names it; the screen reads the result
+                screen.startActivityForResult(intent, HotspotNegotiation.ADD_NETWORKS_REQUEST)
             } else {
                 Log.i(TAG, "the screen that asked is closed: Android's save dialog opened from the application")
                 context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

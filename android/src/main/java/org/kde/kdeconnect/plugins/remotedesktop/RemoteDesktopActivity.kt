@@ -85,6 +85,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
     private var linkHost: InetAddress? = null
     private var linkNote: String? = null
     @Volatile private var linkWait: Thread? = null
+    private var savingChannel = 0
     private var linkSnackbar: Snackbar? = null
     private val pluginsChangedListener = Device.PluginsChangedListener {
         runOnUiThread { if (started) observePlugin() }
@@ -265,7 +266,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
         showLink(text)
         when (action) {
             HotspotNegotiation.Action.StayShared -> requestSession()
-            is HotspotNegotiation.Action.Save -> reachThenStream(action.address)
+            is HotspotNegotiation.Action.Save -> { savingChannel = action.channel; reachThenStream(action.address) }
             is HotspotNegotiation.Action.Suggest -> reachThenStream(action.address)
             is HotspotNegotiation.Action.JoinNow -> reachThenStream(action.address)
             is HotspotNegotiation.Action.AddLegacy -> reachThenStream(action.address)
@@ -273,6 +274,17 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
             is HotspotNegotiation.Action.CableUp -> reachThenStream(action.address)
             else -> Unit
         }
+    }
+
+    /** Android 11 and later: the person refused Android's save sheet (or Android could not save the network): said at
+     * once, with what to do, instead of waiting 90 s for a join that cannot come */
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != HotspotNegotiation.ADD_NETWORKS_REQUEST || android.os.Build.VERSION.SDK_INT < 30) return
+        val results = data?.getIntegerArrayListExtra(Settings.EXTRA_WIFI_NETWORK_RESULT_LIST)
+        if (HotspotNegotiation.saveTaken(resultCode == Activity.RESULT_OK, results)) return
+        linkWait = null
+        showLink(getString(R.string.hotspot_add_refused, savingChannel, getString(R.string.remote_desktop_start)))
     }
 
     /** The stream starts once the computer answers at its address on the new link (the phone has joined it) */

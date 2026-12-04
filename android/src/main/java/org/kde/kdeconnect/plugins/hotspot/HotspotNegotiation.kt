@@ -83,6 +83,17 @@ internal object HotspotNegotiation {
      * "Wi-Fi suggestion API for internet connectivity") */
     fun suggestionTaken(status: Int): Boolean = status == 0 || status == 3
 
+    /** The request code of Android's save sheet (Settings.ACTION_WIFI_ADD_NETWORKS), opened for a result */
+    const val ADD_NETWORKS_REQUEST = 1016
+
+    /**
+     * Android 11 and later: whether the save sheet saved the computer's hotspot. Android's reference: the result is
+     * "RESULT_OK to indicate user pressed the save button to save the networks or RESULT_CANCELED to indicate that the
+     * user rejected the request", and EXTRA_WIFI_NETWORK_RESULT_LIST holds one code per network (ADD_WIFI_RESULT_SUCCESS
+     * 0, ADD_WIFI_RESULT_ADD_OR_UPDATE_FAILED 1, ADD_WIFI_RESULT_ALREADY_EXISTS 2), null when the person cancelled.
+     */
+    fun saveTaken(ok: Boolean, results: List<Int>?): Boolean = ok && (results == null || results.any { it == 0 || it == 2 })
+
     fun onAnswer(answer: Map<String, Any?>, sdk: Int, joinNowChosen: Boolean): Action {
         val says = answer["message"] as? String ?: ""
         val address = answer["address"] as? String ?: ""
