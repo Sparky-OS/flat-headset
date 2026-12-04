@@ -33,9 +33,9 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 // eye's half, as the Android arm draws it, so each eye reads it whole through the lenses.
 - (void)showCodecNotice {
     NSString* notice=NSLocalizedString(@"headset_hevc_no_offer",nil);
-    _notice=[[UIView alloc] initWithFrame:CGRectZero];_notice.userInteractionEnabled=NO;
+    _notice=[[UIView alloc] init];_notice.userInteractionEnabled=NO;
     for(NSInteger eye=0;eye<2;++eye) {
-        UILabel* label=[[UILabel alloc] initWithFrame:CGRectZero];label.tag=100+eye;label.text=notice;label.numberOfLines=0;
+        UILabel* label=[[UILabel alloc] init];label.tag=100+eye;label.text=notice;label.numberOfLines=0;
         label.textAlignment=NSTextAlignmentCenter;label.textColor=UIColor.whiteColor;label.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];
         [_notice addSubview:label];
     }
