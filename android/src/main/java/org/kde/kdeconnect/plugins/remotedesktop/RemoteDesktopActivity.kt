@@ -305,9 +305,14 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
                     null
                 }
             }
+            // The stream is asked over KDE Connect's own link, which comes back on the new network a moment after the
+            // computer answers there: asked before, the request would find no computer and the stream would never start
+            while (host != null && plugin() == null && System.currentTimeMillis() < until && linkWait === Thread.currentThread()) {
+                Thread.sleep(500)
+            }
             if (linkWait !== Thread.currentThread()) return@Thread
             runOnUiThread {
-                if (host != null) {
+                if (host != null && plugin() != null) {
                     linkHost = host
                     linkSnackbar?.dismiss()
                     requestSession()
@@ -407,7 +412,9 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
     private fun updateState() {
         val plugin = plugin()
         if (plugin == null) {
-            binding.statusText.setText(R.string.remote_desktop_unavailable)
+            // While the phone changes network for a headset cast, KDE Connect's link is down for a moment: the cast's own
+            // sentence says what is happening (and, after 90 s, that the computer was not reached), not "not available"
+            binding.statusText.text = linkNote ?: getString(R.string.remote_desktop_unavailable)
             binding.buttonStart.isEnabled = false
             binding.buttonStop.isEnabled = false
             return
