@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="hotspot_plugin_name">Ponto de acesso</string>
-    <string name="hotspot_plugin_description">Pedir ao computador uma ligação Wi-Fi antes de uma transmissão: a rede em que os dois estão, ou o ponto de acesso dele</string>
+    <string name="hotspot_plugin_description">Pedir ao computador uma conexão Wi-Fi antes de uma transmissão: a rede em que os dois estão, ou o ponto de acesso dele</string>
     <string name="hotspot_saving">O Android pede uma vez para salvar o ponto de acesso do computador (canal %1$d) e depois se conecta a ele.</string>
     <string name="hotspot_joining_now">Conectando agora ao ponto de acesso do computador (canal %1$d). O celular fica sem internet nele.</string>
-    <string name="hotspot_shared">Continuando na rede Wi-Fi em que os dois estão: a ligação dela basta para a transmissão.</string>
+    <string name="hotspot_shared">Continuando na rede Wi-Fi em que os dois estão: a conexão dela basta para a transmissão.</string>
     <string name="hotspot_failed">O computador não conseguiu iniciar o ponto de acesso: %1$s</string>
     <string name="hotspot_stopped">O ponto de acesso do computador está desligado; o celular volta para a própria rede.</string>
-    <string name="hotspot_asking">Perguntando ao computador qual a melhor ligação para a transmissão…</string>
+    <string name="hotspot_asking">Perguntando ao computador qual a melhor conexão para a transmissão…</string>
     <string name="hotspot_added">O ponto de acesso do computador (canal %1$d) foi adicionado às redes Wi-Fi do celular; o celular se conecta a ele agora.</string>
     <string name="hotspot_add_refused">O Android não adicionou o ponto de acesso do computador (canal %1$d): conecte-se a ele nas configurações de Wi-Fi e toque em %2$s de novo.</string>
-    <string name="hotspot_cable">%1$s Ative o compartilhamento de internet via USB nas configurações de rede do celular (Ponto de acesso e tethering); a transmissão começa quando o cabo levar a ligação.</string>
+    <string name="hotspot_cable">%1$s Ative o compartilhamento de internet via USB nas configurações de rede do celular (Ponto de acesso e tethering); a transmissão começa quando o cabo levar a conexão.</string>
     <string name="hotspot_network_settings">Configurações de rede</string>
-    <string name="hotspot_cable_up">O cabo USB leva a ligação: iniciando a transmissão.</string>
+    <string name="hotspot_cable_up">O cabo USB leva a conexão: iniciando a transmissão.</string>
     <string name="hotspot_cable_absent">O computador não viu nenhuma rede USB do celular: %1$s</string>
     <string name="hotspot_no_path">Não há como ligar o celular ao computador: %1$s</string>
     <string name="hotspot_join_then_start">Conecte-se ao ponto de acesso do computador nas configurações de Wi-Fi e toque em %1$s de novo.</string>
-    <string name="hotspot_join_timeout">O celular não alcançou o computador pela nova ligação em 90 segundos. Verifique o Wi-Fi ou o cabo e toque em %1$s de novo.</string>
+    <string name="hotspot_join_timeout">O celular não alcançou o computador pela nova conexão em 90 segundos. Verifique o Wi-Fi ou o cabo e toque em %1$s de novo.</string>
     <string name="hotspot_suggested">O Android pergunta uma vez, numa notificação, se permite as redes sugeridas por este app: permita. O celular então se conecta ao ponto de acesso do computador (canal %1$d) quando o Android decidir; se ficar em outra rede, escolha o ponto de acesso nas configurações de Wi-Fi.</string>
     <string name="hotspot_suggest_refused">O Android não aceitou o ponto de acesso do computador (canal %1$d). Permita que este app controle o Wi-Fi (Configurações, Apps, Acesso especial a apps, Controle de Wi-Fi) ou conecte-se ao ponto de acesso nas configurações de Wi-Fi e toque em %2$s de novo.</string>
     <string name="hotspot_settings_path_title">Conexão para a transmissão</string>
