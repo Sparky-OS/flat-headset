@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "../Session/RdpSession.hpp"
+#include "../Session/SessionLog.hpp"
+#include <freerdp/freerdp.h>
+#include <freerdp/error.h>
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <cassert>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <thread>
+using namespace flatheadset;
+template<class F> void rejects(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}assert(failed);}
+std::string slurp(const std::string& path){std::ifstream in(path,std::ios::binary);std::ostringstream out;out<<in.rdbuf();return out.str();}
+// A loopback listener on a port the system chose; the port is returned through PORT.
+int listener(int& port) {
+    const int fd=socket(AF_INET,SOCK_STREAM,0);assert(fd>=0);sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
+    assert(bind(fd,reinterpret_cast<sockaddr*>(&a),sizeof(a))==0 && listen(fd,1)==0);socklen_t n=sizeof(a);
+    assert(getsockname(fd,reinterpret_cast<sockaddr*>(&a),&n)==0);port=ntohs(a.sin_port);return fd;
+}
+RdpSession::State ended(RdpSession& session) {
+    const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(30);
+    while(std::chrono::steady_clock::now()<until) {
+        const auto state=session.state();
+        if(state!=RdpSession::State::Idle && state!=RdpSession::State::Connecting && state!=RdpSession::State::Connected)return state;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return session.state();
+}
+int main() {
+    const auto peer=makeIdentity(),local=makeIdentity(),server=makeIdentity(),other=makeIdentity();
+    const auto peerPin=certificatePin(peer.certificate),localPin=certificatePin(local.certificate),rdpPin=certificatePin(server.certificate);
+    auto caps=packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","capabilities"},{"supports_remote_desktop",true},{"supports_virt_mon",true},{"nativePanelVersion",1}});
+    auto response=[&](const Json& request){return packet("kdeconnect.virtualmonitor.request",{{"protocolVersion",2},{"action","connect"},{"sessionId",request["body"]["sessionId"]},{"protocol","rdp"},{"security","nla"},{"certificateHash","sha256"},{"status","ready"},{"port",3389},{"username","test"},{"password","test-only"},{"certificateFingerprint",rdpPin},{"panel",request["body"]["panel"]}});};
+    auto controller=[&]{return std::make_unique<SessionControl>(peer.id,peerPin,localPin,"192.0.2.1",PanelSize{1920,1080,60000});};
+    auto begin=[&](SessionControl& c){c.authorize(peerPin);c.receive(caps,0);auto q=c.request(1);assert(!q.is_null());return q;};
+    {
+        auto c=controller();assert(c->request(0).is_null());rejects([&]{c->authorize(localPin);});rejects([&]{c->capabilities();});
+        c->receive(caps,0);assert(!c->takeGrant());
+        c->authorize(peerPin);assert(c->request(0).is_null());assert(c->status()==SessionStatus::Unavailable);
+        rejects([&]{SessionControl bad(peer.id,peerPin,localPin,"untrusted.example",{1920,1080,60000});});
+        rejects([&]{RdpSession bad(nullptr);});
+    }
+    for(const auto* field:{"protocol","security","certificateHash","certificateFingerprint","username","password","panel","port","status"}) {
+        auto c=controller();auto r=response(begin(*c));r["body"].erase(field);c->receive(r,2);assert(!c->takeGrant());assert(c->status()==SessionStatus::Invalid);
+    }
+    for(const auto& change:Json::array({{{"host","198.51.100.2"}},{{"security","tls"}},{{"port",65536}},{{"port",-1}},{{"port",3389.5}},{{"certificateFingerprint",std::string(64,'X')}},{{"protocolVersion",4294967298ULL}},{{"password",std::string("x\0y",3)}}})) {
+        auto c=controller();auto r=response(begin(*c));for(auto i=change.begin();i!=change.end();++i)r["body"][i.key()]=i.value();
+        c->receive(r,2);assert(!c->takeGrant());assert(c->status()==SessionStatus::Invalid);
+    }
+    {
+        auto c=controller();auto r=response(begin(*c));r["body"]["panel"]["identity"]=peerPin;c->receive(r,2);assert(!c->takeGrant());
+        auto broken=caps;broken["body"]["nativePanelVersion"]=4294967297ULL;c->receive(broken,3);assert(c->status()==SessionStatus::Unavailable);
+    }
+    {
+        auto c=controller();auto q=begin(*c);auto r=response(q);auto stale=r;stale["body"]["sessionId"]="old";c->receive(stale,2);assert(!c->takeGrant());
+        c->receive(r,2);auto grant=c->takeGrant();assert(grant && grant->valid());assert(!c->takeGrant());
+        c->receive(r,3);assert(!c->takeGrant());assert(!c->connected().is_null());assert(c->connected().is_null());
+        auto stop=c->stop();assert(stop["body"]["sessionId"]==q["body"]["sessionId"] && !grant->valid());
+        auto next=c->request(4);assert(next["body"]["sessionId"]!=q["body"]["sessionId"]);c->receive(r,5);assert(!c->takeGrant());
+        c->receive(response(next),5);grant=c->takeGrant();assert(grant->valid());c->revoke();assert(!grant->valid());c->receive(response(next),6);assert(!c->takeGrant());
+    }
+    {
+        auto c=controller();auto q=begin(*c);c->receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","status"},{"sessionId",q["body"]["sessionId"]},{"status","awaitingPermission"}}),10);
+        assert(c->status()==SessionStatus::Permission);assert(c->expire(46));c->receive(response(q),47);assert(!c->takeGrant());
+        c->stop();q=c->request(50);c->receive(response(q),51);auto grant=c->takeGrant();assert(grant->valid());assert(c->expire(81));assert(!grant->valid());
+        c->stop();q=c->request(90);c->receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","status"},{"sessionId",q["body"]["sessionId"]},{"status","failed"}}),91);assert(c->status()==SessionStatus::Refused && !c->takeGrant());
+    }
+    {
+        auto c=controller();auto q=begin(*c);c->receive(response(q),2);auto grant=c->takeGrant();
+        c->waitingForDecoderChoice(31);assert(!c->expire(40) && grant->valid());
+        c->waitingForDecoderChoice(50);assert(!c->expire(70));assert(c->expire(80) && !grant->valid());
+    }
+    for(int i=0;i<12;++i) {
+        auto c=controller();auto q=begin(*c);c->receive(response(q),2);RdpSession session(c->takeGrant());
+        assert(session.carriesLinkMeasurement());
+        assert(session.verifyPeer(server.certificate,"192.0.2.1",3389,0));
+        assert(!session.verifyPeer(other.certificate,"192.0.2.1",3389,0));
+        assert(!session.verifyPeer(server.certificate,"198.51.100.2",3389,0));
+        assert(!session.verifyPeer(server.certificate,"192.0.2.1",3390,0));
+        assert(!session.verifyPeer(server.certificate,"192.0.2.1",3389,VERIFY_CERT_FLAG_REDIRECT));
+        assert(!session.verifyPeer(server.certificate,"192.0.2.1",3389,VERIFY_CERT_FLAG_GATEWAY));
+        assert(!session.verifyPeer("not a certificate","192.0.2.1",3389,0));
+        c->revoke();assert(!session.verifyPeer(server.certificate,"192.0.2.1",3389,0));
+        auto frames=session.frames();assert(frames && frames->active());
+        session.stop();assert(!frames->active() && !frames->take());session.start();assert(session.state()==RdpSession::State::Stopped);
+    }
+    std::cout<<"PASS: paired grants, bounded panel/session replies, refusal/timeout/replay/revocation, exact RDP pins, link measurement offered and no second transport announced, twelve native context lifecycles; no connection attempted in these\n";
+    {
+        using F=RdpSession::Failure;
+        assert(RdpSession::classify(FREERDP_ERROR_CONNECT_FAILED,false,false)==F::Unreachable);
+        assert(RdpSession::classify(FREERDP_ERROR_DNS_ERROR,false,false)==F::Unreachable && RdpSession::classify(FREERDP_ERROR_DNS_NAME_NOT_FOUND,false,false)==F::Unreachable);
+        assert(RdpSession::classify(FREERDP_ERROR_TLS_CONNECT_FAILED,false,false)==F::Security && RdpSession::classify(FREERDP_ERROR_SECURITY_NEGO_CONNECT_FAILED,false,false)==F::Security);
+        assert(RdpSession::classify(FREERDP_ERROR_CONNECT_ACTIVATION_TIMEOUT,false,false)==F::Timeout);
+        assert(RdpSession::classify(FREERDP_ERROR_CONNECT_TRANSPORT_FAILED,false,false)==F::Closed && RdpSession::classify(FREERDP_ERROR_CONNECT_TRANSPORT_FAILED,false,true)==F::Closed);
+        assert(RdpSession::classify(FREERDP_ERROR_RPC_INITIATED_DISCONNECT,false,true)==F::Closed && RdpSession::classify(FREERDP_ERROR_SUCCESS,false,true)==F::Closed);
+        assert(RdpSession::classify(FREERDP_ERROR_POST_CONNECT_FAILED,true,false)==F::Size && RdpSession::classify(FREERDP_ERROR_CONNECT_FAILED,true,false)==F::Size);
+        assert(RdpSession::classify(FREERDP_ERROR_POST_CONNECT_FAILED,false,false)==F::Other && RdpSession::classify(FREERDP_ERROR_SUCCESS,false,false)==F::Other);
+        for(auto status:{SessionStatus::Untrusted,SessionStatus::Unavailable,SessionStatus::Idle,SessionStatus::Waiting,SessionStatus::Permission,SessionStatus::Starting,SessionStatus::Connecting,
+                         SessionStatus::Connected,SessionStatus::Refused,SessionStatus::Invalid,SessionStatus::Certificate,SessionStatus::Failed,SessionStatus::Timeout,SessionStatus::Stopped})
+            assert(std::string(statusName(status))!="unknown");
+    }
+    char folder[]="/tmp/fh-session-log-XXXXXX";assert(mkdtemp(folder));
+    const std::string path=std::string(folder)+"/flat-headset.log",older=SessionLog::previous(path);
+    {
+        auto& log=SessionLog::shared();
+        assert(older==std::string(folder)+"/flat-headset.previous.log" && SessionLog::previous("/a.b/log")=="/a.b/log.previous");
+        assert(!log.kept() && !log.write("no file yet"));
+        log.open(path,200);assert(log.write("first\nline") && log.kept());
+        const auto first=slurp(path);assert(first.size()==32 && first.compare(20,12," first line\n")==0 && first[10]=='T' && first[19]=='Z');
+        for(int i=0;i<40;++i)assert(log.write("line "+std::to_string(i)));
+        // Bounded: the current file and the one previous file each stop one line after the limit; the newest line is in the current one.
+        const auto now=slurp(path),before=slurp(older);
+        assert(!before.empty() && now.size()<240 && before.size()<240 && now.size()>=28 && now.compare(now.size()-9,9," line 39\n")==0);
+        log.open(std::string(folder)+"/no-such-folder/flat-headset.log");assert(!log.write("nowhere") && !log.kept());
+        assert(unlink(path.c_str())==0 && unlink(older.c_str())==0);
+        log.open(path);
+    }
+    auto failing=[&](int port,const char* secret) {
+        auto c=std::make_unique<SessionControl>(peer.id,peerPin,localPin,"127.0.0.1",PanelSize{1920,1080,60000});
+        auto q=begin(*c);auto r=response(q);r["body"]["port"]=port;r["body"]["password"]=secret;c->receive(r,2);
+        auto grant=c->takeGrant();assert(grant && grant->valid());
+        auto session=std::make_unique<RdpSession>(std::move(grant));
+        assert(session->failure()==RdpSession::Failure::None && session->failureName().empty());
+        session->start();const auto state=ended(*session);
+        std::cout<<"port "<<port<<": state "<<static_cast<int>(state)<<", failure "<<static_cast<int>(session->failure())<<", "<<session->failureName()<<std::endl;
+        assert(state==RdpSession::State::Failed);
+        return session;
+    };
+    {
+        // Nothing listens on the port: the desktop service was not reached.
+        int port=0;const int fd=listener(port);close(fd);
+        const auto session=failing(port,"secret-one-never-logged");
+        assert(session->failure()==RdpSession::Failure::Unreachable && session->failureName()=="ERRCONNECT_CONNECT_FAILED");
+    }
+    {
+        // A service that takes the connection and closes it: the computer's end.
+        int port=0;const int fd=listener(port);
+        // FreeRDP comes back once for each security protocol it may still try, so every connection is closed until the test ends.
+        std::thread server([fd]{for(;;){const int peer=accept(fd,nullptr,nullptr);if(peer<0)break;close(peer);}});
+        const auto session=failing(port,"secret-two-never-logged");shutdown(fd,SHUT_RDWR);server.join();close(fd);
+        assert(session->failure()==RdpSession::Failure::Closed && session->failureName()=="ERRCONNECT_CONNECT_TRANSPORT_FAILED");
+    }
+    const auto text=slurp(path);std::cout<<text;
+    assert(text.find("desktop connection starting for a panel of 1920x1080")!=std::string::npos);
+    assert(text.find("desktop connection ended: failed, the desktop service was not reached, FreeRDP ERRCONNECT_CONNECT_FAILED")!=std::string::npos);
+    assert(text.find("desktop connection ended: failed, the computer closed the connection, FreeRDP ERRCONNECT_CONNECT_TRANSPORT_FAILED")!=std::string::npos);
+    assert(text.find("FreeRDP error [")!=std::string::npos || text.find("FreeRDP warning [")!=std::string::npos);
+    assert(text.find("never-logged")==std::string::npos && text.find("test-only")==std::string::npos);
+    assert(unlink(path.c_str())==0);unlink(older.c_str());assert(rmdir(folder)==0);
+    std::cout<<"PASS: each FreeRDP connection error has its reason; a port nothing listens on and a service that closes at once, on loopback, each fail with their reason and FreeRDP's name; the log keeps them with FreeRDP's own messages, bounded to two files, without the password\n";
+}
