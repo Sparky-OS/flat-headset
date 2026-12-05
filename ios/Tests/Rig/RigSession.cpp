@@ -183,7 +183,8 @@ int main(int argc,char** argv) {
     if(recordLimit) {
         record->open(out+"/headset-video.rec",std::ios::binary);
         headset->record([record,recordLimit,&recorded](const std::uint8_t* data,std::size_t size){
-            if(recorded>=recordLimit)return;++recorded;
+            if(recorded>=recordLimit)return;
+            ++recorded;
             const std::uint8_t length[4]={static_cast<std::uint8_t>(size),static_cast<std::uint8_t>(size>>8),static_cast<std::uint8_t>(size>>16),static_cast<std::uint8_t>(size>>24)};
             record->write(reinterpret_cast<const char*>(length),4);record->write(reinterpret_cast<const char*>(data),static_cast<std::streamsize>(size));record->flush();
         });
