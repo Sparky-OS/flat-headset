@@ -39,6 +39,9 @@ add_test(NAME eye-layout COMMAND eye-layout-test)
 # The pose channel client (Sparky.StereoDroid.Pose.1) and the Core Motion mapping, against the contract's own bytes.
 add_executable(pose-test Session/Pose.cpp Session/PoseLink.cpp Session/SessionLog.cpp Tests/PoseTest.cpp)
 target_compile_features(pose-test PRIVATE cxx_std_17)
+# Exactly C++17, as the Xcode project builds it: Session/PoseLink.cpp uses std::atomic_load on a shared_ptr, which C++20
+# deprecates, and a compiler whose default is newer (GCC 16) stops on it under -Werror.
+set_target_properties(pose-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
 target_compile_options(pose-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 target_link_libraries(pose-test PRIVATE Threads::Threads)
 add_test(NAME pose-channel COMMAND pose-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
