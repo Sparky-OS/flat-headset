@@ -11,6 +11,10 @@
 #   FH_RIG_READY_AT_OFFER   1: the receiver answers the HEVC offer at once, before the graphics pipeline confirms
 #                           its capabilities (the red of KRdp's ordering trap); default 0
 #   FH_RIG_DUMP_FRAME       write the Nth received picture to frame-N.ppm (0: none)
+#   FH_RIG_DUMP_EVERY       keep every Nth taken picture as taken-T-frame-L-R.ppm, written after the row (0: none)
+#   FH_RIG_DUMP_MAX         at most this many kept pictures (default 40)
+#   FH_RIG_CONTENT          optional host path of a picture the rig picture shows instead of its bar (the artifact measure)
+#   FH_RIG_PAN              pixels the content moves left each painted frame (default 4)
 #   FH_RIG_OUT          host folder that receives the row folder ROW
 #   FH_RIG_NAME         container name prefix (the lane's prefix)
 #   FH_RIG_IDS          file that receives each container's full ID before it is removed
@@ -41,13 +45,17 @@ fi
 if [ -n "${FH_RIG_KRDP:-}" ]; then
   tracked+=(--mount "type=bind,src=$FH_RIG_KRDP,dst=/krdp,readonly" -e FH_RIG_KRDPSERVER=/krdp/bin/krdpserver -e LD_LIBRARY_PATH=/krdp/bin)
 fi
+if [ -n "${FH_RIG_CONTENT:-}" ]; then
+  tracked+=(--mount "type=bind,src=$FH_RIG_CONTENT,dst=/rig-content.png,readonly" -e FH_RIG_CONTENT=/rig-content.png -e FH_RIG_PAN="${FH_RIG_PAN:-4}")
+fi
 if [ -n "${FH_RIG_RENDER_NODE:-}" ]; then
   device=(--device "$FH_RIG_RENDER_NODE" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")
 fi
 docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" "${tracked[@]}" \
   --mount "type=bind,src=$rig,dst=/rig,readonly" --mount "type=bind,src=$FH_RIG_BIN,dst=/rig-bin,readonly" \
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
-  -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
+  -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
+  -e FH_RIG_DUMP_EVERY="${FH_RIG_DUMP_EVERY:-0}" -e FH_RIG_DUMP_MAX="${FH_RIG_DUMP_MAX:-40}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
   "$image" bash -c 'nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?' row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")
 status=$(docker wait "$name")

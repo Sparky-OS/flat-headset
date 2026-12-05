@@ -8,7 +8,9 @@
 #include <QGuiApplication>
 #include <QOpenGLWindow>
 #include <QPainter>
+#include <QImage>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 
 namespace {
@@ -20,15 +22,24 @@ long long monotonic() {
 
 class Picture : public QOpenGLWindow {
 public:
-    explicit Picture(FILE *log) : log_(log) {}
+    explicit Picture(FILE *log, const QImage &content = {}, int pan = 0) : log_(log), content_(content), pan_(pan) {}
 
 protected:
     void paintGL() override {
         QPainter painter(this);
         painter.fillRect(QRect(0, 0, width(), height()), QColor(20, 24, 28));
-        // A bar that crosses the view in two seconds at 60 Hz, so every frame has new pixels where it passes.
-        const int x = (frame_ * width() / 120) % width();
-        painter.fillRect(QRect(x, height() / 3, width() / 16, height() / 3), QColor(220, 120, 40));
+        if (!content_.isNull()) {
+            // The measured content, one picture pixel on one view pixel, moved left by PAN pixels a frame and wrapped,
+            // so frame N's source is the content shifted by N * PAN (the artifact measure rebuilds it from N).
+            const int w = content_.width();
+            const int offset = int((qint64(frame_) * pan_) % w);
+            painter.drawImage(QPoint(-offset, 0), content_);
+            painter.drawImage(QPoint(w - offset, 0), content_);
+        } else {
+            // A bar that crosses the view in two seconds at 60 Hz, so every frame has new pixels where it passes.
+            const int x = (frame_ * width() / 120) % width();
+            painter.fillRect(QRect(x, height() / 3, width() / 16, height() / 3), QColor(220, 120, 40));
+        }
         // Frame number blocks: block i holds bits 3i..3i+2 as a grey level 0, 36 ... 252.
         const int side = height() / 10;
         for (int i = 0; i < 4; ++i) {
@@ -45,14 +56,16 @@ protected:
 
 private:
     FILE *log_;
+    QImage content_;
+    int pan_ = 0;
     int frame_ = 0;
 };
 }
 
 int main(int argc, char **argv) {
     QGuiApplication app(argc, argv);
-    if (argc < 2) {
-        std::fprintf(stderr, "usage: rig-picture PAINT_LOG\n");
+    if (argc != 2 && argc != 4) {
+        std::fprintf(stderr, "usage: rig-picture PAINT_LOG [CONTENT.png PAN_PIXELS_PER_FRAME]\n");
         return 2;
     }
     FILE *log = std::fopen(argv[1], "w");
@@ -60,7 +73,18 @@ int main(int argc, char **argv) {
         std::perror(argv[1]);
         return 1;
     }
-    Picture picture(log);
+    QImage content;
+    int pan = 0;
+    if (argc == 4) {
+        content = QImage(QString::fromLocal8Bit(argv[2])).convertToFormat(QImage::Format_RGB32);
+        pan = std::atoi(argv[3]);
+        if (content.isNull() || pan < 0) {
+            std::fprintf(stderr, "rig-picture: cannot read the content %s or the pan %s\n", argv[2], argv[3]);
+            return 2;
+        }
+        std::fprintf(stderr, "rig-picture: content %s %dx%d, pan %d px a frame\n", argv[2], content.width(), content.height(), pan);
+    }
+    Picture picture(log, content, pan);
     picture.setTitle(QStringLiteral("is762i rig picture"));
     picture.showFullScreen();
     const int result = app.exec();

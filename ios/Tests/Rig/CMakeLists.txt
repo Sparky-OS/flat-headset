@@ -16,6 +16,9 @@ find_package(ICU REQUIRED COMPONENTS uc i18n io data)
 file(GLOB rig_session_sources CONFIGURE_DEPENDS ../../Session/*.cpp)
 add_executable(rig-session RigSession.cpp ${rig_session_sources} ../../Pairing/Pairing.cpp)
 target_compile_features(rig-session PRIVATE cxx_std_17)
+# The app builds the session code as C++17; GCC 16 defaults to a newer standard, in which
+# std::atomic_load on a shared_ptr is deprecated, so the standard is named exactly.
+set_target_properties(rig-session PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
 target_compile_options(rig-session PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 # Linux has no VideoToolbox: the rig decodes HEVC with FFmpeg's software decoder, which the app never builds.
 target_compile_definitions(rig-session PRIVATE FH_HEVC_SOFTWARE_FOR_TESTS)

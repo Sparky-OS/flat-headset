@@ -206,7 +206,10 @@ void recorded(const char* path) {
     if(!in)return;
     std::vector<std::vector<std::uint8_t>> messages;
     for(;;){std::uint8_t l[4];if(!in.read(reinterpret_cast<char*>(l),4))break;const std::uint32_t n=l[0]|(l[1]<<8)|(l[2]<<16)|(static_cast<std::uint32_t>(l[3])<<24);
-        if(n>HeadsetVideo::HeaderSize+HeadsetVideo::MaxPayload)break;std::vector<std::uint8_t> m(n);if(!in.read(reinterpret_cast<char*>(m.data()),n))break;messages.push_back(std::move(m));}
+        if(n>HeadsetVideo::HeaderSize+HeadsetVideo::MaxPayload)break;
+        std::vector<std::uint8_t> m(n);
+        if(!in.read(reinterpret_cast<char*>(m.data()),n))break;
+        messages.push_back(std::move(m));}
     check(messages.size()>=2 && word(messages[0],1)==1,"the recording starts with the computer's offer");
     if(messages.size()<2)return;
     const auto W=word(messages[0],2),H=word(messages[0],3);
