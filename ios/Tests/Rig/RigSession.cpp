@@ -193,6 +193,12 @@ int main(int argc,char** argv) {
     const long long started=monotonic(),until=started+std::stoll(a["seconds"])*1000000000LL;
     int background[3]={-1,-1,-1};
     const unsigned long dumpAt=a.count("dump-frame")?std::stoul(a["dump-frame"]):0;
+    // Every Nth taken picture, at most M, for the artifact measure (FH_RIG_DUMP_EVERY, FH_RIG_DUMP_MAX). Copied when taken
+    // and written at the end, so no file write delays a take, and with it the headset channel's acknowledgement.
+    const unsigned long dumpEvery=a.count("dump-every")?std::stoul(a["dump-every"]):0;
+    const unsigned long dumpMax=a.count("dump-max")?std::stoul(a["dump-max"]):40;
+    struct Kept { unsigned long taken; int left, right; std::size_t width, height; std::vector<std::uint8_t> pixels; };
+    std::vector<Kept> kept;
     long long firstFrame=-1;unsigned long taken=0,matched=0,unread=0;std::uint64_t lastSequence=0,skipped=0;bool choseSoftware=false;
     session.start();
     // The sensor's queue: every sample due is offered to the live channel's client, as Core Motion's handler would.
@@ -228,6 +234,8 @@ int main(int argc,char** argv) {
                 ppm<<"P6\n"<<frame->width<<' '<<frame->height<<"\n255\n";
                 for(std::size_t i=0;i+3<frame->pixels.size();i+=4){const char rgb[3]={static_cast<char>(frame->pixels[i+2]),static_cast<char>(frame->pixels[i+1]),static_cast<char>(frame->pixels[i])};ppm.write(rgb,3);}
             }
+            if(dumpEvery && taken%dumpEvery==0 && kept.size()<dumpMax)
+                kept.push_back({taken,left,right,frame->width,frame->height,frame->pixels});
         } else std::this_thread::sleep_for(std::chrono::microseconds(500));
     }
     const auto endState=session.state();
@@ -272,6 +280,13 @@ int main(int argc,char** argv) {
            <<", \"headsetDecodeMaxMs\": "<<timing.maxMilliseconds<<", \"codecFailure\": \""<<session.codecFailure()<<"\", \"recordedMessages\": "<<recorded.load()
            <<", \"backgroundRGB\": ["<<background[0]<<", "<<background[1]<<", "<<background[2]<<"]"
            <<", \"codec\": \""<<HeadsetVideo::codecName(codec)<<"\", \"tracked\": "<<(tracked?"true":"false")<<poseSummary.str()<<"}\n";
+    // The kept pictures, BGRA as taken, written as PPM named by the take and the frame number read in each eye; written
+    // after the session stopped and the summary was made, so the writing neither leaves a frame untaken nor counts as load.
+    for(const auto& k:kept) {
+        std::ofstream ppm(out+"/taken-"+std::to_string(k.taken)+"-frame-"+std::to_string(k.left)+"-"+std::to_string(k.right)+".ppm",std::ios::binary);
+        ppm<<"P6\n"<<k.width<<' '<<k.height<<"\n255\n";
+        for(std::size_t i=0;i+3<k.pixels.size();i+=4){const char rgb[3]={static_cast<char>(k.pixels[i+2]),static_cast<char>(k.pixels[i+1]),static_cast<char>(k.pixels[i])};ppm.write(rgb,3);}
+    }
     std::cout<<"receiver: "<<taken<<" pictures taken, "<<matched<<" with the same frame number in both eyes\n";
     return 0;
 }

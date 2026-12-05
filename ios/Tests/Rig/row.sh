@@ -70,11 +70,14 @@ fi
 "${FH_RIG_KRDPSERVER:-krdpserver}" --plasma --panel-descriptor "$out/panel.json" -u bench -p "$(cat "$out/password")" --address 127.0.0.1 --port 3391 \
   --certificate "$out/cert.pem" --certificate-key "$out/key.pem" > "$out/server.log" 2>&1 & server=$!; pids+=($server)
 for _ in $(seq 1 40); do (exec 3<>/dev/tcp/127.0.0.1/3391) 2>/dev/null && break; sleep .25; done
-WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} "$bin/rig-picture" "$out/picture-frames.log" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
+content=()
+[ -n "${FH_RIG_CONTENT:-}" ] && content=("$FH_RIG_CONTENT" "${FH_RIG_PAN:-4}")
+WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} "$bin/rig-picture" "$out/picture-frames.log" "${content[@]}" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
 cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 "$bin/rig-session" --port=3391 --user=bench --password-file="$out/password" --certificate="$out/cert.pem" \
   --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$link" --codec="$codec" --out="$out" \
   --record-messages="${FH_RIG_RECORD_MESSAGES:-0}" --ready-at-offer="${FH_RIG_READY_AT_OFFER:-0}" --dump-frame="${FH_RIG_DUMP_FRAME:-0}" \
+  --dump-every="${FH_RIG_DUMP_EVERY:-0}" --dump-max="${FH_RIG_DUMP_MAX:-40}" \
   > "$out/receiver.log" 2>&1 & receiver=$!
 wait "$receiver"; echo "$?" > "$out/receiver-exit"
 cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
