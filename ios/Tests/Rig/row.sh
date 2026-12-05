@@ -2,7 +2,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # One rig row, inside a container with no network: a 1920x1080 KWin, KRdp with the panel descriptor,
 # the moving rig picture on the panel, then the receiver's own session code for SECONDS.
-# Usage: row.sh OUT LINK CODEC SECONDS   (LINK: native sbs-720 tb-half-720 sbs-half-720 tb-720; CODEC: h264 hevc)
+# Usage: row.sh OUT LINK CODEC SECONDS   (LINK: native sbs-720 tb-half-720 sbs-half-720 tb-720; CODEC: h264 hevc automatic)
+# FH_RIG_TRACKED=1: iStereoVR. KRdp runs as its panel service (krdpserver --panel-service, FH_RIG_KRDPSERVER names the
+# program), the receiver writes its tracked descriptor, rig-acquire asks the panel service for it over D-Bus as the
+# computer's KDE Connect plugin does and holds the lease, and the motion file FH_RIG_MOTION stands in for Core Motion.
 set -euo pipefail
 out=${1:?}; link=${2:?}; codec=${3:?}; seconds=${4:?}
 rig=$(cd "$(dirname "$0")" && pwd)
@@ -12,7 +15,7 @@ bin=${FH_RIG_BIN:?the folder with rig-session and rig-picture}
 mkdir -p "$out/home" "$out/run"; chmod 700 "$out/run"
 export HOME="$out/home" XDG_RUNTIME_DIR="$out/run" LANG=C.UTF-8 KWIN_DISABLE_VULKAN=1 QT_QPA_PLATFORM=offscreen
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
-export QT_LOGGING_RULES='org.kde.krdp*=true;kpipewire*=true;kwin_*.debug=false'
+export QT_LOGGING_RULES=${FH_RIG_LOG_RULES:-'org.kde.krdp*=true;kpipewire*=true;kwin_*.debug=false'}
 [ -n "${FH_RIG_RENDER_NODE:-}" ] && export KWIN_RENDER_NODES="$FH_RIG_RENDER_NODE"
 case "$link" in
   native) decoded=1920x1080 ;; sbs-720) decoded=2560x720 ;; tb-720) decoded=1280x1440 ;;
@@ -42,14 +45,35 @@ script=
 for _ in $(seq 1 40); do script=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$rig/place.js" is762iplace 2>/dev/null) && break; sleep .25; done
 test -n "$script"
 qdbus6 org.kde.KWin "/Scripting/Script$script" org.kde.kwin.Script.run
-if [ "$codec" = hevc ]; then hevc=1; else hevc=0; fi
-krdpserver --plasma --panel-descriptor "$out/panel.json" -u bench -p "$(cat "$out/password")" --address 127.0.0.1 --port 3391 \
+case "$codec" in h264|hevc|automatic) ;; *) echo "unknown codec $codec" >&2; exit 2 ;; esac
+if [ "${FH_RIG_TRACKED:-0}" = 1 ]; then
+  [ "$link" = native ] || { echo "the tracked row is native only" >&2; exit 2; }
+  "${FH_RIG_KRDPSERVER:-krdpserver}" --panel-service > "$out/server.log" 2>&1 & server=$!; pids+=($server)
+  # Wait for the row's own server to own the name: a call to the name before that would make D-Bus start the image's
+  # installed krdpserver from its service file instead, and the row would measure the wrong KRdp.
+  for _ in $(seq 1 80); do qdbus6 2>/dev/null | grep -q 'org\.kde\.krdp\.PanelSessions$' && break; sleep .25; done
+  qdbus6 2>/dev/null | grep -q 'org\.kde\.krdp\.PanelSessions$' || { echo "the panel service did not start" >&2; exit 3; }
+  qdbus6 org.kde.krdp.PanelSessions /PanelSessions > "$out/panel-service.introspect" 2>&1 || true
+  cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
+  "$bin/rig-session" --tracked=1 --motion="${FH_RIG_MOTION:?}" --decoded="$decoded" --panel=1920x1080 --millihz=60000 \
+    --seconds="$seconds" --layout="$link" --codec="$codec" --out="$out" > "$out/receiver.log" 2>&1 & receiver=$!
+  for _ in $(seq 1 120); do [ -f "$out/panel-request.json" ] && break; sleep .25; done
+  "$bin/rig-acquire" "$out/panel-request.json" "$out/acquire-reply.json" > "$out/acquire.log" 2>&1 & pids+=($!)
+  for _ in $(seq 1 120); do [ -f "$out/acquire-reply.json" ] && break; sleep .25; done
+  WAYLAND_DEBUG=0 "$bin/rig-picture" "$out/picture-frames.log" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
+  wait "$receiver"; echo "$?" > "$out/receiver-exit"
+  cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
+  printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
+  kill -TERM "$server" 2>/dev/null || true; sleep 1
+  exit 0
+fi
+"${FH_RIG_KRDPSERVER:-krdpserver}" --plasma --panel-descriptor "$out/panel.json" -u bench -p "$(cat "$out/password")" --address 127.0.0.1 --port 3391 \
   --certificate "$out/cert.pem" --certificate-key "$out/key.pem" > "$out/server.log" 2>&1 & server=$!; pids+=($server)
 for _ in $(seq 1 40); do (exec 3<>/dev/tcp/127.0.0.1/3391) 2>/dev/null && break; sleep .25; done
 WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} "$bin/rig-picture" "$out/picture-frames.log" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
 cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 "$bin/rig-session" --port=3391 --user=bench --password-file="$out/password" --certificate="$out/cert.pem" \
-  --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$link" --hevc="$hevc" --out="$out" \
+  --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$link" --codec="$codec" --out="$out" \
   --record-messages="${FH_RIG_RECORD_MESSAGES:-0}" --ready-at-offer="${FH_RIG_READY_AT_OFFER:-0}" --dump-frame="${FH_RIG_DUMP_FRAME:-0}" \
   > "$out/receiver.log" 2>&1 & receiver=$!
 wait "$receiver"; echo "$?" > "$out/receiver-exit"

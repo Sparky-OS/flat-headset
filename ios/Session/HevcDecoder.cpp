@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#ifdef __APPLE__
+#include <VideoToolbox/VideoToolbox.h>
+#endif
 #include "HevcDecoder.hpp"
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -31,6 +34,13 @@ public:
         const AVCodec* codec=avcodec_find_decoder(AV_CODEC_ID_HEVC);
         if(!codec){reason="this build has no HEVC decoder";return false;}
         if(hardware_) {
+#ifdef __APPLE__
+            // FFmpeg n8.1 asks VideoToolbox only to enable a hardware HEVC decoder, not to require one
+            // (libavcodec/videotoolbox.c, videotoolbox_decoder_config_create), so a phone without one would decode
+            // HEVC in software. Apple, VTIsHardwareDecodeSupported(_:): "whether the current system supports
+            // hardware decode for the specified codec". No software HEVC under any codec entry.
+            if(!VTIsHardwareDecodeSupported(kCMVideoCodecType_HEVC)){reason="this iPhone has no hardware HEVC decoder";return false;}
+#endif
             const int created=av_hwdevice_ctx_create(&device_,AV_HWDEVICE_TYPE_VIDEOTOOLBOX,nullptr,nullptr,0);
             if(created<0){reason="VideoToolbox could not start for HEVC ("+averror(created)+")";return false;}
         }

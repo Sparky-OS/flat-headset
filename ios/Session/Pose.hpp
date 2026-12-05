@@ -1,0 +1,119 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include <array>
+#include <atomic>
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+// KRdp's pose channel, "Sparky.StereoDroid.Pose.1", as the Android receiver speaks it (StereoPoseController.java and
+// PoseWire.java of the Android arm): taken as it is, with no field changed or added. Every message has a 32-byte
+// little-endian envelope: "SDP1", u16 version 1, u16 type, u32 total length, u32 epoch, u64 sequence, u64 time in ns;
+// at most 4096 bytes. This is the iPhone's side; the sensor is an interface (Core Motion on the phone, a recorded
+// motion file on the host), and every time is the phone's own clock in nanoseconds, the clock its readings carry.
+namespace flatheadset::pose {
+inline constexpr const char* ChannelName="Sparky.StereoDroid.Pose.1";
+inline constexpr std::size_t MaxMessage=4096;
+enum class Type : std::uint16_t { Hello=1, Select=2, Pose=3, ClockRequest=4, ClockResponse=5, Status=6 };
+enum class State : std::uint16_t { Pending, Active, Paused, Unavailable, Error, Stopped };
+enum class Reason : std::uint16_t { None, NoSensor, UnsupportedVersion, PermissionDenied, CameraUnavailable, EncoderUnavailable,
+    TrackerUnavailable, TimingUnavailable, StaleInput, InvalidMessage, CalibrationRequired, PeerDisconnected, SensorRestarted };
+// The contract's two fused sources, in Android's sensor numbers.
+inline constexpr std::uint16_t GameRotationVector=15, RotationVector=11;
+struct Message { Type type; std::uint32_t epoch; std::uint64_t sequence, timeNs; std::vector<std::uint8_t> payload; };
+std::vector<std::uint8_t> encode(Type type,std::uint32_t epoch,std::uint64_t sequence,std::uint64_t timeNs,const std::vector<std::uint8_t>& payload);
+// The phone receives SELECT, CLOCK_REQUEST and STATUS only, framed across reads, with PoseWire.receive's rules.
+class Framer {
+public:
+    // False at the first malformed byte; the framing then stays failed. UNSUPPORTED is set for another version.
+    bool feed(const std::uint8_t* data,std::size_t size,std::vector<Message>& out,bool& unsupported);
+private:
+    std::array<std::uint8_t,MaxMessage> storage_{};
+    std::size_t used_=0,expected_=32;
+    bool failed_=false;
+};
+// Finite, and its norm within 1 % of one (KRdp's and PoseWire's bound).
+bool validQuaternion(const std::array<float,4>& xyzw);
+// One fused reading in the wire's terms: the device-to-world quaternion xyzw, its capture time on the phone's clock,
+// the source's accuracy (-1 to 3) and the source epoch it was read under.
+struct Reading { std::array<float,4> xyzw{}; std::uint64_t timeNs=0; std::int16_t accuracy=-1; std::uint32_t sourceEpoch=0; };
+// What the phone offers, as HELLO tells it.
+struct Sources {
+    bool game=false,compass=false;
+    std::uint16_t maximumHz=0;            // At most 120.
+    std::uint32_t periodMicroseconds=0;   // The fastest period; 0 when there is no source.
+    std::uint16_t displayRotation=0;      // Android's Surface rotation, 0 to 3.
+    std::uint32_t platformVersion=0;      // Android's SDK_INT; the iPhone sends its iOS major version.
+};
+class Sensor {
+public:
+    virtual ~Sensor()=default;
+    virtual Sources sources() const=0;
+    // Start SOURCE (15 or 11) at RATE Hz; its readings reach Client::offer with SOURCEEPOCH. False: it cannot start.
+    virtual bool start(std::uint16_t source,std::uint16_t rate,std::uint32_t sourceEpoch)=0;
+    virtual void stop()=0;
+};
+// What the person reads for a state, as the Android arm's PoseStatusView chooses it.
+enum class StatusText { Pending, Active, Paused, Unavailable, Stopped, NoSensor, Version, Denied, PcMissing, Timing, Stale, Lost, Invalid, Recenter, Disconnected };
+StatusText statusText(State state,Reason reason);
+class Client {
+public:
+    using Writer=std::function<bool(const std::vector<std::uint8_t>&)>;
+    using Listener=std::function<void(State,Reason)>;
+    using Clock=std::function<std::uint64_t()>;
+    Client(Sensor& sensor,Writer writer,Listener listener,Clock clock,std::array<std::uint8_t,16> nonce,std::array<std::uint8_t,16> bootNonce);
+    ~Client();
+    Client(const Client&)=delete;
+    // The channel opened: HELLO goes out (its time is the phone's clock).
+    void open();
+    // Bytes from the computer, received at RECEIVEDNS on the phone's clock. False: malformed; the next pump tells and closes.
+    bool receive(const std::uint8_t* data,std::size_t size,std::uint64_t receivedNs);
+    // One step of the worker: up to sixteen controls, the lifecycle, a recenter request, and at most one pose.
+    void pump();
+    void setResumed(bool resumed);
+    void requestRecenter();
+    // The newest reading, from the sensor's thread; only the newest is kept.
+    void offer(const Reading& reading);
+    // The channel closed or the session ends: the sensor is released.
+    void close();
+    bool closed() const;
+    struct Facts { bool selected=false; std::uint16_t source=0,rate=0,mounting=0; std::uint32_t epoch=0,sourceEpoch=0; std::uint64_t published=0; };
+    Facts facts() const;
+    // The selected source and rate without the client's lock: the listener runs under that lock, so a listener that
+    // needs them (the iPhone's status band) reads them here; facts() from a listener would deadlock.
+    struct Selection { bool selected=false; std::uint16_t source=GameRotationVector,rate=60; };
+    Selection selection() const {return {selectedNow_.load(),sourceNow_.load(),rateNow_.load()};}
+private:
+    std::atomic<bool> selectedNow_{false};
+    std::atomic<std::uint16_t> sourceNow_{GameRotationVector},rateNow_{60};
+    struct Control { Message message; std::uint64_t received; };
+    Sensor& sensor_;
+    Writer writer_;
+    Listener listener_;
+    Clock clock_;
+    const std::array<std::uint8_t,16> nonce_,bootNonce_;
+    mutable std::mutex mutex_;
+    std::mutex latestMutex_;
+    std::optional<Reading> latest_;
+    Framer framer_;
+    std::deque<Control> controls_;
+    bool stopped_=false,selected_=false,resumed_=false,wasResumed_=false,lifecycleChanged_=true,recenterRequested_=false;
+    bool protocolFailed_=false,sensorRunning_=false,haveIncoming_=false;
+    std::atomic<bool> invalidReading_{false};
+    Reason protocolReason_=Reason::InvalidMessage;
+    std::uint32_t epoch_=0,sourceEpoch_=0;
+    std::uint16_t rate_=60,source_=GameRotationVector,mounting_=1;
+    std::uint64_t sequence_=0,lastIncoming_=0,nextPublish_=0,published_=0;
+    std::optional<std::uint64_t> lastPublished_;
+    bool send(Type type,const std::vector<std::uint8_t>& payload,std::uint64_t timeNs);
+    void status(State state,Reason reason);
+    void control(const Control& control);
+    void select(const Message& message);
+    void startSensor();
+    void stopSensor();
+    void closeLocked();
+};
+}

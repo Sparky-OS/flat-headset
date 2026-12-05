@@ -17,6 +17,49 @@ target_compile_options(frames-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UND
 target_link_libraries(frames-test PRIVATE Threads::Threads)
 add_test(NAME decoded-frames COMMAND frames-test)
 
+# iStereoVR's entry: the link and the Home Screen quick action, on cold start and on return.
+add_executable(launch-test Tests/LaunchTest.cpp)
+target_compile_features(launch-test PRIVATE cxx_std_17)
+target_compile_options(launch-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME launch-routing COMMAND launch-test)
+
+# Row 1079: the hidden Catch settings (the fit's curve and the picture's size in each eye) and the test picture.
+add_executable(catch-settings-test Sources/CatchSettings.cpp Tests/CatchSettingsTest.cpp)
+target_link_libraries(catch-settings-test PRIVATE pattern)
+target_compile_features(catch-settings-test PRIVATE cxx_std_17)
+target_compile_options(catch-settings-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME catch-settings COMMAND catch-settings-test)
+
+# Row 1078: every 2D element for the person in the viewer is in both eyes at the same place.
+add_executable(eye-layout-test Tests/EyeLayoutTest.cpp)
+target_compile_features(eye-layout-test PRIVATE cxx_std_17)
+target_compile_options(eye-layout-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME eye-layout COMMAND eye-layout-test)
+
+# The pose channel client (Sparky.StereoDroid.Pose.1) and the Core Motion mapping, against the contract's own bytes.
+add_executable(pose-test Session/Pose.cpp Session/PoseLink.cpp Session/SessionLog.cpp Tests/PoseTest.cpp)
+target_compile_features(pose-test PRIVATE cxx_std_17)
+# Exactly C++17, as the Xcode project builds it: Session/PoseLink.cpp uses std::atomic_load on a shared_ptr, which C++20
+# deprecates, and a compiler whose default is newer (GCC 16) stops on it under -Werror.
+set_target_properties(pose-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(pose-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(pose-test PRIVATE Threads::Threads)
+add_test(NAME pose-channel COMMAND pose-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
+
+# The same client against KRdp's own tracking session (src/stereotracking of the KRdp source named here).
+set(FH_KRDP_SOURCE "" CACHE PATH "KRdp source tree with src/stereotracking, for the pose loopback test")
+if(FH_KRDP_SOURCE)
+  add_executable(pose-loopback-test Session/Pose.cpp Session/SessionLog.cpp Tests/PoseLoopbackTest.cpp
+    ${FH_KRDP_SOURCE}/src/stereotracking/Protocol.cpp ${FH_KRDP_SOURCE}/src/stereotracking/ClockSync.cpp
+    ${FH_KRDP_SOURCE}/src/stereotracking/Geometry.cpp ${FH_KRDP_SOURCE}/src/stereotracking/PoseState.cpp
+    ${FH_KRDP_SOURCE}/src/stereotracking/Session.cpp)
+  target_compile_features(pose-loopback-test PRIVATE cxx_std_20)
+  target_compile_options(pose-loopback-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+  target_include_directories(pose-loopback-test PRIVATE ${FH_KRDP_SOURCE}/src)
+  target_link_libraries(pose-loopback-test PRIVATE Threads::Threads)
+  add_test(NAME pose-loopback-krdp COMMAND pose-loopback-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
+endif()
+
 add_subdirectory(Viewer)
 add_executable(viewer-test Tests/ViewerTest.cpp)
 target_link_libraries(viewer-test PRIVATE viewer)

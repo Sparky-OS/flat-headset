@@ -35,9 +35,11 @@ float4 eyeBilinear(texture2d<float, access::read> image, float2 source, uint eye
     return float4(mix(mix(image.read(a).rgb,image.read(uint2(b.x,a.y)).rgb,f.x),
                       mix(image.read(uint2(a.x,b.y)).rgb,image.read(b).rgb,f.x),f.y),1);
 }
+// FIT: the Catch's fit (Viewer/Sampling.h), the built-in values unless the hidden Catch settings change them.
 fragment float4 fittedPixel(PanelVertex input [[stage_in]],
-                            texture2d<float, access::read> image [[texture(0)]]) {
-    const auto p=fittedSample(input.position.x,input.position.y,image.get_width(),image.get_height());
+                            texture2d<float, access::read> image [[texture(0)]],
+                            constant FHFit& fit [[buffer(0)]]) {
+    const auto p=fittedSample(input.position.x,input.position.y,image.get_width(),image.get_height(),fit);
     if(!p.visible)return float4(0,0,0,1);
     return eyeBilinear(image,float2(p.x,p.y),p.eye);
 }

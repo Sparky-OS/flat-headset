@@ -16,22 +16,38 @@
 #   FH_RIG_IDS          file that receives each container's full ID before it is removed
 #   FH_RIG_IMAGE        the image with KWin, PipeWire and KRdp (default sd762-protocol-build:28)
 #   FH_RIG_KWIN         a kwin_wayland without file capabilities (default: the image's copy in /opt/sd762/fixtures/kwin-bin)
-#   FH_RIG_RENDER_NODE  optional render node for KWin and the encoders, for example /dev/dri/renderD128
+#   FH_RIG_RENDER_NODE  the render node for KWin and the encoders, for example /dev/dri/renderD128 (required: without one
+#                       KWin composites with QPainter and refuses every screencast, "Unsupported compositing type")
+#   FH_RIG_TRACKED      1: the iStereoVR row (native link only): KRdp's panel service, the tracked descriptor, poses
+#   FH_RIG_MOTION       host path of the motion file for the tracked row (ios/Tests/head-motion.rec)
+#   FH_RIG_LOG_RULES    optional QT_LOGGING_RULES for every program of the row (default: KRdp and KPipeWire debug)
+#   FH_RIG_KRDP         optional host folder of a KRdp build (its bin/ holds krdpserver and libKRdp): the row runs that
+#                       krdpserver with its libraries first, instead of the image's installed KRdp
 set -euo pipefail
 row=${1:?}; link=${2:?}; codec=${3:?}; seconds=${4:?}
 rig=$(cd "$(dirname "$0")" && pwd)
 : "${FH_RIG_BIN:?}" "${FH_RIG_OUT:?}" "${FH_RIG_NAME:?}" "${FH_RIG_IDS:?}"
+# Without a render node KWin's virtual output is drawn with QPainter, and KWin answers KRdp's screencast request with
+# "Unsupported compositing type": KRdp then ends the session at activation without a log line of its own.
+: "${FH_RIG_RENDER_NODE:?a render node is required (KWin refuses screencasts without OpenGL compositing), for example /dev/dri/renderD128}"
 image=${FH_RIG_IMAGE:-sd762-protocol-build:28}
 name="${FH_RIG_NAME}row-$row"
 mkdir -p "$FH_RIG_OUT/$row"
 device=()
+tracked=()
+if [ "${FH_RIG_TRACKED:-0}" = 1 ]; then
+  tracked=(-e FH_RIG_TRACKED=1 --mount "type=bind,src=${FH_RIG_MOTION:?},dst=/rig-motion.rec,readonly" -e FH_RIG_MOTION=/rig-motion.rec)
+fi
+if [ -n "${FH_RIG_KRDP:-}" ]; then
+  tracked+=(--mount "type=bind,src=$FH_RIG_KRDP,dst=/krdp,readonly" -e FH_RIG_KRDPSERVER=/krdp/bin/krdpserver -e LD_LIBRARY_PATH=/krdp/bin)
+fi
 if [ -n "${FH_RIG_RENDER_NODE:-}" ]; then
   device=(--device "$FH_RIG_RENDER_NODE" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")
 fi
-docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" \
+docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" "${tracked[@]}" \
   --mount "type=bind,src=$rig,dst=/rig,readonly" --mount "type=bind,src=$FH_RIG_BIN,dst=/rig-bin,readonly" \
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
-  -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
+  -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
   "$image" bash -c 'nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?' row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")
 status=$(docker wait "$name")

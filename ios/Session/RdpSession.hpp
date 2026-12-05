@@ -3,6 +3,7 @@
 #include "SessionControl.hpp"
 #include "DecoderChoice.hpp"
 #include "HeadsetVideo.hpp"
+#include "PoseLink.hpp"
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -14,9 +15,11 @@ public:
     // Why a session ended in Failed: each value has its own sentence for the person.
     // Codec: HEVC was chosen and could not be used; codecFailure() gives the reason.
     enum class Failure { None, Unreachable, Security, Timeout, Size, Closed, Codec, Other };
-    // HEVC_CHOSEN: the person chose HEVC for the headset video channel (H.264 is the default).
-    // DECODERS makes the HEVC decoder; empty means VideoToolbox, as on the phone.
-    explicit RdpSession(std::unique_ptr<SessionGrant> grant,bool hevcChosen=false,HeadsetVideo::DecoderFactory decoders={});
+    // CODEC: the person's entry for the headset video channel (the app's default is Automatic; this constructor's
+    // default, H.264, serves the tests). DECODERS makes the HEVC decoder; empty means VideoToolbox, as on the phone.
+    // POSE: iStereoVR's head tracking; when given, the session offers the pose channel Sparky.StereoDroid.Pose.1.
+    explicit RdpSession(std::unique_ptr<SessionGrant> grant,HeadsetVideo::Codec codec=HeadsetVideo::Codec::H264,
+                        HeadsetVideo::DecoderFactory decoders={},std::shared_ptr<PoseLink> pose={});
     ~RdpSession();
     RdpSession(const RdpSession&)=delete;
     void start();
@@ -24,6 +27,7 @@ public:
     std::shared_ptr<Frames> frames() const {return frames_;}
     std::shared_ptr<DecoderChoice> decoderChoice() const {return decoderChoice_;}
     std::shared_ptr<HeadsetVideo> headsetVideo() const {return headset_;}
+    std::shared_ptr<PoseLink> pose() const {return pose_;}
     // Why HEVC could not be used, in the words the person reads; empty unless the failure is Codec.
     std::string codecFailure() const;
     // The headset video channel ended the session (called from FreeRDP's channel thread).
@@ -45,6 +49,7 @@ private:
     std::shared_ptr<Frames> frames_;
     std::shared_ptr<DecoderChoice> decoderChoice_;
     std::shared_ptr<HeadsetVideo> headset_;
+    std::shared_ptr<PoseLink> pose_;
     std::atomic<bool> codecFailed_{false};
     std::mutex mutex_;
     std::thread worker_;

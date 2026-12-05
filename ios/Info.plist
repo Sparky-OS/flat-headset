@@ -48,6 +48,17 @@
 	<dict/>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Find and pair with your computer using KDE Connect.</string>
+	<key>UIApplicationShortcutItems</key>
+	<array>
+		<dict>
+			<key>UIApplicationShortcutItemType</key>
+			<string>org.sparkyos.flatheadset.istereovr</string>
+			<key>UIApplicationShortcutItemTitle</key>
+			<string>iStereoVR</string>
+			<key>UIApplicationShortcutItemIconSymbolName</key>
+			<string>eyeglasses</string>
+		</dict>
+	</array>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_kdeconnect._udp</string>

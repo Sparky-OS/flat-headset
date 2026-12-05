@@ -85,8 +85,11 @@ endif()
 
 if(NOT APPLE)
   add_executable(session-test ../Session/Frames.cpp ../Session/SessionControl.cpp ../Session/SessionLog.cpp ../Session/RdpSession.cpp
-    ../Session/HeadsetVideo.cpp ../Session/HevcDecoder.cpp ../Pairing/Pairing.cpp ../Tests/SessionTest.cpp)
+    ../Session/HeadsetVideo.cpp ../Session/HevcDecoder.cpp ../Session/Pose.cpp ../Session/PoseLink.cpp ../Pairing/Pairing.cpp ../Tests/SessionTest.cpp)
   target_compile_features(session-test PRIVATE cxx_std_17)
+  # Exactly C++17, as the Xcode project builds it: Session/PoseLink.cpp uses std::atomic_load on a shared_ptr, which C++20
+  # deprecates, and a compiler whose default is newer (GCC 16) stops on it under -Werror.
+  set_target_properties(session-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
   target_compile_options(session-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
   target_include_directories(session-test SYSTEM PRIVATE
     "${FREERDP_SOURCE_DIR}/include" "${FREERDP_SOURCE_DIR}/winpr/include"

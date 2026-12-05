@@ -2,10 +2,13 @@
 #import "Computers.h"
 #import "Desktop.h"
 #import "ViewerSettings.h"
+#import "MotionSensor.h"
 #import <Security/Security.h>
 #include "../Pairing/Pairing.hpp"
 #include "../Session/RdpSession.hpp"
 #include "../Session/SessionLog.hpp"
+#include "../Session/PoseLink.hpp"
+#include "CatchSettings.hpp"
 #include <netdb.h>
 #include <algorithm>
 #include <atomic>
@@ -80,8 +83,11 @@ void requireSharedTrust(NSString* group,const std::string& peer,const SharedTrus
         throw std::runtime_error("KDE Connect pairing was removed or changed");
 }
 struct Run {
-    std::atomic<bool> canceled{false}, approved{false};std::atomic<int> action{0};std::mutex mutex;int fd=-1;
+    std::atomic<bool> canceled{false}, approved{false}, leaving{false};std::atomic<int> action{0};std::mutex mutex;int fd=-1;
     std::shared_ptr<RdpSession> rdp;
+    // Under MUTEX: the Catch settings read at the latest Catch, and iStereoVR's pose link of the running session.
+    CatchSettings settings;
+    std::shared_ptr<PoseLink> pose;
     void stopRdp(){std::shared_ptr<RdpSession> session;{std::lock_guard<std::mutex> lock(mutex);session=rdp;}if(session)session->stop();}
     void stop(){canceled=true;approved=false;stopRdp();std::lock_guard<std::mutex> lock(mutex);if(fd>=0)shutdown(fd,SHUT_RDWR);}
     void closeSocket(){std::lock_guard<std::mutex> lock(mutex);if(fd>=0){close(fd);fd=-1;}}
@@ -122,6 +128,12 @@ NSString* failureMessage(NSString* sentence,const std::string& code) {
     NSString* message=code.empty()?sentence:[NSString stringWithFormat:@"%@ [%@]",sentence,text(code)];
     return SessionLog::shared().kept()?[NSString stringWithFormat:@"%@\n\n%@",message,NSLocalizedString(@"session_log_note",nil)]:message;
 }
+NSString* documentsFile(NSString* name) {
+    NSString* folder=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    return folder.length?[folder stringByAppendingPathComponent:name]:nil;
+}
+// The computer last linked in this run of the app, linked again when the person comes back (after the Home button).
+NSString* lastPeerId;
 int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 }
 
@@ -141,9 +153,21 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     UIBarButtonItem* _viewerButton;
     UIBarButtonItem* _codecButton;
     NSString* _codecNotice;
+    BOOL _tracked;
+    BOOL _relinking, _wasInBackground;
+    UIBackgroundTaskIdentifier _leaving;
+    pose::State _poseState;pose::Reason _poseReason;uint16_t _poseSource,_poseRate;
 }
+- (instancetype)initTracked:(BOOL)tracked {
+    self=[super initWithStyle:UITableViewStylePlain];
+    if(self){_tracked=tracked;_leaving=UIBackgroundTaskInvalid;_poseState=pose::State::Pending;_poseReason=pose::Reason::None;_poseSource=pose::GameRotationVector;_poseRate=60;}
+    return self;
+}
+- (instancetype)initWithStyle:(UITableViewStyle)style {return [self initTracked:NO];}
+- (BOOL)tracked {return _tracked;}
 - (void)viewDidLoad {
-    [super viewDidLoad];self.title=NSLocalizedString(@"computers",nil);
+    // iStereoVR is written the same in every language.
+    [super viewDidLoad];self.title=_tracked?@"iStereoVR":NSLocalizedString(@"computers",nil);
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeComputers)];
     _services=[NSMutableArray array];_peers=[NSMutableArray array];
     _status=[[UILabel alloc] initWithFrame:CGRectMake(0,0,500,90)];_status.numberOfLines=0;_status.textAlignment=NSTextAlignmentCenter;
@@ -154,7 +178,9 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"disconnect",nil) style:UIBarButtonItemStylePlain target:self action:@selector(disconnect)],
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"catch_desktop",nil) style:UIBarButtonItemStylePlain target:self action:@selector(catchDesktop)],
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"stop_session",nil) style:UIBarButtonItemStylePlain target:self action:@selector(stopSession)]];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(disconnect) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    // The Home button cannot be read by an app; pressing it leaves the app, which Apple tells through
+    // didEnterBackgroundNotification (applicationDidEnterBackground(_:)): the session stops cleanly there.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(leftApp) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     // KDE Connect owns the identity and trust; the receiver only reads them.
     __weak FHComputersController* weak=self;
@@ -188,7 +214,36 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)closeComputers {[self disconnect];[self dismissViewControllerAnimated:YES completion:nil];}
-- (void)becameActive {if(self.view.window && self.navigationController.topViewController==self)[self discover];}
+- (void)becameActive {
+    if(!self.view.window)return;
+    // Back from the Home Screen (not from Control Center, which never left the app): the person is on this screen,
+    // and the computer last used is linked again so Catch is ready.
+    if(_wasInBackground && lastPeerId && !_run){_relinking=YES;SessionLog::shared().write("returned to the app: linking the computer last used again");}
+    _wasInBackground=NO;
+    if(self.navigationController.topViewController==self)[self discover];
+}
+// Row 1078: the Home button leaves the app, and the session stops cleanly: the computer is told (KDE Connect's stop
+// after the RDP session closes), the log says so, the desktop screen is gone, and the link is closed. Apple: "first
+// call beginBackgroundTask(expirationHandler:) and then run the task on a dispatch queue or secondary thread."
+- (void)leftApp {
+    bool session=_desktop!=nil;
+    if(_run){std::lock_guard<std::mutex> lock(_run->mutex);session=session || _run->rdp!=nullptr;}
+    SessionLog::shared().write(session?"the app was left (Home button or another app): the desktop session stops":"the app was left: the link to the computer closes");
+    _wasInBackground=YES;
+    if(self.navigationController.topViewController!=self)[self.navigationController popToViewController:self animated:NO];
+    if(!_run || !session){[self disconnect];return;}
+    __weak FHComputersController* weak=self;
+    _leaving=[UIApplication.sharedApplication beginBackgroundTaskWithName:@"Stop the desktop session" expirationHandler:^{
+        FHComputersController* strong=weak;if(!strong)return;
+        SessionLog::shared().write("the stop could not be sent to the computer before iOS suspended the app");
+        [strong disconnect];[strong endLeaving];
+    }];
+    _run->leaving=true;_run->stopRdp();_run->action=5;
+}
+- (void)endLeaving {
+    if(_leaving==UIBackgroundTaskInvalid)return;
+    [UIApplication.sharedApplication endBackgroundTask:_leaving];_leaving=UIBackgroundTaskInvalid;
+}
 - (void)discover {
     if(!_ready || !self.view.window || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
     [_browser stop];_browser=[NSNetServiceBrowser new];_browser.delegate=self;
@@ -204,7 +259,30 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     [_services removeAllObjects];[_peers removeAllObjects];[self.tableView reloadData];
     if(self.presentedViewController)[self dismissViewControllerAnimated:NO completion:nil];_status.text=NSLocalizedString(@"disconnected",nil);
 }
-- (void)catchDesktop {if(_run && _run->approved && !_run->canceled)_run->action=4;else _status.text=sessionText(SessionStatus::Untrusted);}
+// Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
+- (void)catchDesktop {
+    if(!(_run && _run->approved && !_run->canceled)){_status.text=sessionText(SessionStatus::Untrusted);return;}
+    CatchSettings settings;
+    NSString* path=documentsFile(@(CatchSettingsName));
+    if(path && [NSFileManager.defaultManager fileExistsAtPath:path]) {
+        NSData* data=[NSData dataWithContentsOfFile:path];
+        try {
+            if(!data)throw std::invalid_argument("the file cannot be read");
+            settings=parseCatchSettings(std::string(static_cast<const char*>(data.bytes),data.length));
+        }catch(const std::exception& error) {
+            SessionLog::shared().write(std::string("Catch refused: the hidden Catch settings are faulty: ")+error.what());
+            _status.text=failureMessage([NSString stringWithFormat:NSLocalizedString(@"catch_settings_invalid",nil),text(error.what())],std::string());
+            return;
+        }
+    }
+    std::shared_ptr<const Viewer> viewer;
+    try {viewer=[FHViewerSettings viewerForScreen:self.view.window.screen];}
+    catch(...){_status.text=NSLocalizedString(@"viewer_invalid",nil);return;}
+    SessionLog::shared().write(describeCatch(settings,viewer->profileId(),viewer->mode==LensMode::ShineconFitD)+
+        (_tracked?"; iStereoVR":"; Flat Headset")+"; codec "+HeadsetVideo::codecName([FHViewerSettings codec]));
+    {std::lock_guard<std::mutex> lock(_run->mutex);_run->settings=settings;}
+    _run->action=4;
+}
 - (void)stopSession {if(_run){_run->stopRdp();_run->action=5;}}
 - (void)pairingRequired {_status.text=NSLocalizedString(@"pair_in_kdeconnect",nil);}
 - (void)failure {[self failureBecause:std::string()];}
@@ -225,6 +303,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     if(!peerName.length || peerName.length>128 || [peerName rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound)peerName=peerId;
     for(NSDictionary* old in _peers)if([old[@"id"] isEqual:peerId])return;
     [_peers addObject:@{@"id":peerId,@"name":peerName,@"service":service}];[self.tableView reloadData];
+    if(_relinking && !_run && [peerId isEqualToString:lastPeerId]){_relinking=NO;[self link:_peers.lastObject];return;}
     if(!_run || !_run->approved)_status.text=NSLocalizedString(@"choose_computer",nil);
 }
 - (NSInteger)tableView:(UITableView*)view numberOfRowsInSection:(NSInteger)section {return _peers.count;}
@@ -232,8 +311,9 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     UITableViewCell* cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSDictionary* peer=_peers[path.row];cell.textLabel.text=peer[@"name"];
     cell.detailTextLabel.text=NSLocalizedString(@"pair_in_kdeconnect",nil);return cell;
 }
-- (void)tableView:(UITableView*)view didSelectRowAtIndexPath:(NSIndexPath*)path {
-    if(!_ready)return;NSDictionary* peer=_peers[path.row];NSNetService* service=peer[@"service"];
+- (void)tableView:(UITableView*)view didSelectRowAtIndexPath:(NSIndexPath*)path {[self link:_peers[path.row]];}
+- (void)link:(NSDictionary*)peer {
+    if(!_ready)return;NSNetService* service=peer[@"service"];lastPeerId=peer[@"id"];
     const std::string peerId=bytes(peer[@"id"]);std::string pin;Identity identity;NSString* group;
     try {group=sharedGroup();identity=loadSharedIdentity(group);pin=sharedPeerPin(group,peerId);SharedTrust trust(certificatePin(identity.certificate),pin);}
     catch(...){[self pairingRequired];return;}
@@ -243,10 +323,14 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     if(_run)_run->stop();auto run=std::make_shared<Run>();_run=run;const NSUInteger generation=++_generation;
     UIScreen* screen=self.view.window.screen;
     const CGRect bounds=screen.nativeBounds;
-    const PanelSize panel{static_cast<int>(std::max(bounds.size.width,bounds.size.height)),static_cast<int>(std::min(bounds.size.width,bounds.size.height)),static_cast<int>(screen.maximumFramesPerSecond*1000),viewer->profileId()};
+    PanelSize panel{static_cast<int>(std::max(bounds.size.width,bounds.size.height)),static_cast<int>(std::min(bounds.size.width,bounds.size.height)),static_cast<int>(screen.maximumFramesPerSecond*1000),viewer->profileId()};
+    panel.tracked=_tracked;const BOOL tracked=_tracked;
+    // HELLO's display rotation: Apple's landscapeLeft has the Home button on the left (Android's ROTATION_270, 3);
+    // landscapeRight on the right (ROTATION_90, 1).
+    const std::uint16_t rotation=self.view.window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeLeft?3:1;
     NSArray<NSData*>* addresses=[service.addresses copy];__weak FHComputersController* weak=self;
     _status.text=NSLocalizedString(@"connecting",nil);
-    std::thread([run,identity,peerId,pin,addresses,weak,generation,panel,viewer,group]{@autoreleasepool {
+    std::thread([run,identity,peerId,pin,addresses,weak,generation,panel,viewer,group,tracked,rotation]{@autoreleasepool {
         bool sessionPhase=false;bool trustFailure=false;
         try {
             const SharedTrust trust(certificatePin(identity.certificate),pin);
@@ -278,20 +362,22 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             auto publish=[&](SessionStatus status){
                 __weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;
                 std::shared_ptr<Frames> frames;std::shared_ptr<DecoderChoice> choice;std::shared_ptr<HeadsetVideo> headset;
+                std::shared_ptr<PoseLink> poseLink;CatchSettings settings;
                 SessionLog::shared().write(std::string("status: ")+statusName(status));
                 // HEVC that could not be used ends the session with its reason, and "Use H.264" is offered after going back.
                 NSString* codecFailed=status==SessionStatus::Failed && failure==RdpSession::Failure::Codec?
                     [NSString stringWithFormat:NSLocalizedString(@"headset_hevc_failed",nil),text(codecReason)]:nil;
                 NSString* failed=status==SessionStatus::Failed?failureMessage(codecFailed?:failureText(failure),failureName):nil;
-                {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();headset=run->rdp->headsetVideo();}}
+                {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();headset=run->rdp->headsetVideo();}poseLink=run->pose;settings=run->settings;}
                 dispatch_async(dispatch_get_main_queue(), ^{
                     FHComputersController* strong=recipient;if(!strong || strong->_generation!=epoch || task->canceled)return;
                     NSString* message=failed?:sessionText(status);strong->_status.text=message;
                     if(codecFailed)strong->_codecNotice=codecFailed;
                     const BOOL running=status==SessionStatus::Connecting || status==SessionStatus::Connected;
                     if(running && frames && frames->active() && !strong->_desktop && strong.navigationController.topViewController==strong) {
-                        FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer headset:headset];
+                        FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer headset:headset catchSettings:settings];
                         desktop.onStop=^{task->stopRdp();task->action=5;};strong->_desktop=desktop;
+                        if(poseLink){[desktop usePose:poseLink];[desktop showPoseState:strong->_poseState reason:strong->_poseReason source:strong->_poseSource rate:strong->_poseRate];}
                         __weak FHComputersController* owner=strong;
                         desktop.onCodecNotice=^(NSString* notice){FHComputersController* o=owner;if(o)o->_codecNotice=notice;};
                         [strong.navigationController pushViewController:desktop animated:NO];
@@ -314,7 +400,11 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     control.authorize(verifiedPin);authorized=true;sessionPhase=true;send(control.capabilities());send(control.capabilityRequest());
                 }
                 if(action==4 && run->approved)send(control.request(mono()));
-                if(action==5)finish(SessionStatus::Stopped);
+                if(action==5) {
+                    finish(SessionStatus::Stopped);
+                    // Left with the Home button: the computer has been told, so the link closes now (see leftApp).
+                    if(run->leaving){SessionLog::shared().write("the desktop session stopped and the computer was told, because the app was left");break;}
+                }
                 if(run->rdp && run->rdp->decoderChoice()->state()==DecoderChoice::State::Waiting)control.waitingForDecoderChoice(mono());
                 if(control.expire(mono()))finish(SessionStatus::Timeout);
                 if(run->rdp) {
@@ -334,12 +424,34 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     if(auto grant=control.takeGrant()) {
                         checkTrust();
                         // The codec is read at each grant, so a change applies from the next desktop caught.
-                        auto session=std::make_shared<RdpSession>(std::move(grant),[FHViewerSettings hevcChosen]);
+                        // iStereoVR: Core Motion behind the pose channel, in the same RDP session (Session/PoseLink.hpp).
+                        std::shared_ptr<PoseLink> poseLink;
+                        if(tracked) {
+                            CatchSettings settings;{std::lock_guard<std::mutex> lock(run->mutex);settings=run->settings;}
+                            NSString* record=nil;
+                            if(settings.recordMotion) {
+                                NSDateFormatter* format=[NSDateFormatter new];format.dateFormat=@"yyyyMMdd-HHmmss";
+                                format.locale=[NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+                                record=documentsFile([NSString stringWithFormat:@"motion-%@.rec",[format stringFromDate:NSDate.date]]);
+                            }
+                            auto link=std::make_shared<std::weak_ptr<PoseLink>>();
+                            auto sensor=makeMotionSensor([link](const pose::Reading& reading){if(auto l=link->lock())l->offer(reading);},rotation,record?bytes(record):std::string());
+                            __weak FHComputersController* recipient=weak;const auto epoch=generation;
+                            poseLink=std::make_shared<PoseLink>(sensor,[]{return motionClock();},[recipient,epoch](pose::State state,pose::Reason reason,std::uint16_t source,std::uint16_t rate){
+                                dispatch_async(dispatch_get_main_queue(),^{
+                                    FHComputersController* strong=recipient;if(!strong || strong->_generation!=epoch)return;
+                                    strong->_poseState=state;strong->_poseReason=reason;strong->_poseSource=source;strong->_poseRate=rate;
+                                    [strong->_desktop showPoseState:state reason:reason source:source rate:rate];
+                                });
+                            });
+                            *link=poseLink;
+                        }
+                        auto session=std::make_shared<RdpSession>(std::move(grant),[FHViewerSettings codec],HeadsetVideo::DecoderFactory{},poseLink);
                         {std::lock_guard<std::mutex> lock(run->mutex);
                             // Forget/background may race the reply. Publish and start under
                             // the same lock that stopRdp uses to obtain the active adapter.
                             if(!run->approved || run->canceled){control.revoke();authorized=false;session->stop();continue;}
-                            run->rdp=session;session->start();
+                            run->rdp=session;run->pose=poseLink;session->start();
                         }
                     }
                     const auto status=control.status();
@@ -353,7 +465,9 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             }
             run->approved=false;control.revoke();run->stopRdp();run->closeSocket();
             __weak FHComputersController* recipient=weak;const auto epoch=generation;
-            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];strong->_status.text=NSLocalizedString(@"disconnected",nil);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}});
+            const bool left=run->leaving;
+            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];strong->_status.text=NSLocalizedString(@"disconnected",nil);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];
+                if(left){[strong disconnect];[strong endLeaving];}}});
         }catch(...) {run->approved=false;run->stopRdp();run->closeSocket();__weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;const bool failedSession=sessionPhase;const bool missingTrust=trustFailure;
             std::string reason;try{throw;}catch(const std::exception& error){reason=error.what();}catch(...){reason="unknown error";}
             if(!task->canceled)SessionLog::shared().write(std::string(missingTrust?"pairing is missing: ":failedSession?"the session ended by an error: ":"the link to the computer failed: ")+reason);

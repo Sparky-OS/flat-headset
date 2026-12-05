@@ -116,7 +116,43 @@ struct RdpSession::Native {
     }
     static PVIRTUALCHANNELENTRY headsetProvider(LPCSTR name,LPCSTR subsystem,LPCSTR type,DWORD flags) {
         if(name && std::string(name)=="headsetvideo")return reinterpret_cast<PVIRTUALCHANNELENTRY>(headsetEntry);
+        if(name && std::string(name)=="stereopose")return reinterpret_cast<PVIRTUALCHANNELENTRY>(poseEntry);
         return freerdp_channels_load_static_addin_entry(name,subsystem,type,flags);
+    }
+    // iStereoVR's pose channel, as the Android arm's plugin registers it ("com.freerdp.channels.stereopose" carrying
+    // Sparky.StereoDroid.Pose.1). FreeRDP 3.28.0 has no per-plugin concurrency limit (it came with 3.32.2), so the plain
+    // generic entry is used; the Android arm's overlay asks for freerdp_generic_DVCPluginEntryWithOptions with
+    // MULTI_INSTANCE, which FreeRDP has from 3.33.0 (commit 5b3adfff3).
+    // Data is handed over at once and never answered here: the pose worker writes, outside this callback.
+    struct PosePlugin {GENERIC_DYNVC_PLUGIN base;rdpContext* context;};
+    struct PoseCallback {GENERIC_CHANNEL_CALLBACK base;};
+    static RdpSession* poseOwner(IWTSVirtualChannelCallback* iface) {
+        auto* callback=reinterpret_cast<PoseCallback*>(iface);
+        auto* plugin=reinterpret_cast<PosePlugin*>(callback->base.plugin);
+        return plugin && plugin->context?reinterpret_cast<Context*>(plugin->context)->owner:nullptr;
+    }
+    static UINT poseOpened(IWTSVirtualChannelCallback* iface) {
+        auto* o=poseOwner(iface);auto* channel=reinterpret_cast<PoseCallback*>(iface)->base.channel;
+        if(!o || !o->pose_ || !channel)return CHANNEL_RC_OK;
+        o->pose_->opened(channel,[channel](const std::vector<std::uint8_t>& m){
+            return channel->Write(channel,static_cast<ULONG>(m.size()),const_cast<BYTE*>(m.data()),nullptr)==CHANNEL_RC_OK;});
+        return CHANNEL_RC_OK;
+    }
+    static UINT poseReceived(IWTSVirtualChannelCallback* iface,wStream* stream) {
+        auto* o=poseOwner(iface);
+        if(o && o->pose_)o->pose_->received(reinterpret_cast<PoseCallback*>(iface)->base.channel,static_cast<const BYTE*>(Stream_ConstPointer(stream)),Stream_GetRemainingLength(stream));
+        return CHANNEL_RC_OK;
+    }
+    static UINT poseClosed(IWTSVirtualChannelCallback* iface) {
+        auto* o=poseOwner(iface);
+        if(o && o->pose_)o->pose_->closed(reinterpret_cast<PoseCallback*>(iface)->base.channel);
+        free(iface);return CHANNEL_RC_OK;
+    }
+    static UINT poseInitialize(GENERIC_DYNVC_PLUGIN* base,rdpContext* context,rdpSettings*){reinterpret_cast<PosePlugin*>(base)->context=context;return CHANNEL_RC_OK;}
+    static UINT poseEntry(IDRDYNVC_ENTRY_POINTS* entry) {
+        static IWTSVirtualChannelCallback callbacks=[]{IWTSVirtualChannelCallback c{};c.OnDataReceived=poseReceived;c.OnOpen=poseOpened;c.OnClose=poseClosed;return c;}();
+        return freerdp_generic_DVCPluginEntry(entry,"com.freerdp.channels.stereopose",pose::ChannelName,
+            sizeof(PosePlugin),sizeof(PoseCallback),&callbacks,poseInitialize,nullptr);
     }
     rdpContext* context=nullptr;
     static RdpSession* owner(freerdp* f){return reinterpret_cast<Context*>(f->context)->owner;}
@@ -134,6 +170,9 @@ struct RdpSession::Native {
            PubSub_SubscribeChannelConnected(f->context->pubSub,channelConnected)<0)return FALSE;
         const char* headset[]={"headsetvideo"};
         if(freerdp_register_addin_provider(headsetProvider,0)!=CHANNEL_RC_OK || !freerdp_client_add_dynamic_channel(f->context->settings,1,headset))return FALSE;
+        // The pose channel is offered only by iStereoVR's session: the flat mode never carries head tracking.
+        const char* stereopose[]={"stereopose"};
+        if(o->pose_ && !freerdp_client_add_dynamic_channel(f->context->settings,1,stereopose))return FALSE;
         return freerdp_client_load_addins(f->context->channels,f->context->settings);
     }
     static BOOL resize(rdpContext* c) {
@@ -167,6 +206,7 @@ struct RdpSession::Native {
         f->context->update->DesktopResize=resize;
         f->context->update->BeginPaint=beginPaint;f->context->update->EndPaint=endPaint;
         o->headset_->connected(milliseconds());
+        if(o->pose_)o->pose_->connected(true);
         return TRUE;
     }
     static void postDisconnect(freerdp* f) {
@@ -177,14 +217,16 @@ struct RdpSession::Native {
     }
     ~Native(){if(context)freerdp_client_context_free(context);}
 };
-RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant,bool hevcChosen,HeadsetVideo::DecoderFactory decoders):native_(new Native),grant_(std::move(grant)) {
+RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant,HeadsetVideo::Codec codec,HeadsetVideo::DecoderFactory decoders,std::shared_ptr<PoseLink> pose)
+    :native_(new Native),grant_(std::move(grant)),pose_(std::move(pose)) {
     if(!grant_ || !grant_->valid())throw std::runtime_error("No paired session grant");
     static const bool captured=captureCoreLog();(void)captured;
     frames_=std::make_shared<Frames>(grant_->width_,grant_->height_);
     decoderChoice_=std::make_shared<DecoderChoice>(frames_);
     if(!decoders)decoders=makeVideoToolboxHevcDecoder;
-    headset_=std::make_shared<HeadsetVideo>(hevcChosen,frames_,grant_->width_,grant_->height_,std::move(decoders));
-    SessionLog::shared().write(std::string("headset video: ")+(hevcChosen?"HEVC chosen":"H.264 chosen (the default)"));
+    headset_=std::make_shared<HeadsetVideo>(codec,frames_,grant_->width_,grant_->height_,std::move(decoders));
+    SessionLog::shared().write(std::string("headset video: ")+HeadsetVideo::codecName(codec)+" chosen"+(codec==HeadsetVideo::Codec::Automatic?" (the default: HEVC when the computer offers it and this phone decodes it in hardware)":""));
+    if(pose_)SessionLog::shared().write("head tracking: iStereoVR session, the pose channel is offered");
     RDP_CLIENT_ENTRY_POINTS entry{};entry.Size=sizeof(entry);entry.Version=RDP_CLIENT_INTERFACE_VERSION;
     entry.ContextSize=sizeof(Native::Context);
     native_->context=freerdp_client_context_new(&entry);
@@ -277,6 +319,7 @@ void RdpSession::run() {
     const auto error=freerdp_get_last_error(c);
     const bool disconnected=freerdp_disconnect(f);
     headset_->close();
+    if(pose_){if(!stopped_ && grant_->valid())pose_->connected(false);pose_->stop();}
     if(stopped_ || !grant_->valid())status_=State::Stopped;
     else if(codecFailed_){failure_=Failure::Codec;status_=State::Failed;}
     else if(status_!=State::CertificateRejected) {

@@ -304,3 +304,91 @@ int UIApplicationMain(int, char**, NSString*, NSString*);
 @interface NSString (FHProfileSyntax)
 + (instancetype)stringWithUTF8String:(const char*)string;
 @end
+
+// iStereoVR, the Home button's clean stop, the per-eye overlays and the Catch settings (row 762i part 2).
+@class UIEvent, UIGestureRecognizer, UIWindowScene;
+@interface UIEvent : NSObject @end
+@interface UIFont : NSObject
++ (UIFont*)systemFontOfSize:(CGFloat)size;
+@end
+@interface UIColor (FHTrackedSyntax)
+@property(class,readonly) UIColor* clearColor;
+@end
+@interface UILabel (FHTrackedSyntax)
+@property(strong) UIFont* font;
+@property BOOL adjustsFontSizeToFitWidth;
+@property CGFloat minimumScaleFactor;
+@end
+@interface UIGestureRecognizer : NSObject @end
+@interface UITapGestureRecognizer : UIGestureRecognizer
+- (instancetype)initWithTarget:(id)target action:(SEL)action;
+@end
+@interface UIView (FHTrackedSyntax)
+@property(copy) NSArray<UIGestureRecognizer*>* gestureRecognizers;
+- (void)addGestureRecognizer:(UIGestureRecognizer*)recognizer;
+- (void)layoutSubviews;
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event;
+- (void)insertSubview:(UIView*)view belowSubview:(UIView*)sibling;
+@end
+@interface UIViewController (FHTrackedSyntax)
+@property(readonly) BOOL isViewLoaded;
+@end
+@interface UINavigationController (FHTrackedSyntax)
+@property(copy) NSArray<UIViewController*>* viewControllers;
+- (NSArray<UIViewController*>*)popToViewController:(UIViewController*)controller animated:(BOOL)animated;
+@end
+@interface NSArray<ObjectType> (FHTrackedSyntax)
+@property(readonly) ObjectType lastObject;
+@end
+using UITableViewStyle = NSInteger;
+enum { UITableViewStylePlain };
+@interface UITableViewController (FHTrackedSyntax)
+- (instancetype)initWithStyle:(UITableViewStyle)style;
+@end
+using UIInterfaceOrientation = NSInteger;
+enum { UIInterfaceOrientationLandscapeLeft = 4, UIInterfaceOrientationLandscapeRight = 3 };
+@interface UIWindowScene : NSObject
+@property(readonly) UIInterfaceOrientation interfaceOrientation;
+@end
+@interface UIWindow (FHTrackedSyntax)
+@property(readonly) UIWindowScene* windowScene;
+@end
+using UIBackgroundTaskIdentifier = NSUInteger;
+extern const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid;
+@interface UIApplication (FHTrackedSyntax)
+- (UIBackgroundTaskIdentifier)beginBackgroundTaskWithName:(NSString*)name expirationHandler:(void (^)(void))handler;
+- (void)endBackgroundTask:(UIBackgroundTaskIdentifier)identifier;
+@end
+extern NSString* UIApplicationWillResignActiveNotification;
+@interface UIApplicationShortcutItem : NSObject
+@property(readonly) NSString* type;
+@end
+extern NSString* UIApplicationLaunchOptionsShortcutItemKey;
+@interface NSString (FHTrackedSyntax)
+- (NSString*)stringByAppendingPathComponent:(NSString*)component;
+@end
+@interface NSFileManager : NSObject
+@property(class,readonly) NSFileManager* defaultManager;
+- (BOOL)fileExistsAtPath:(NSString*)path;
+@end
+@interface NSData (FHTrackedSyntax)
++ (instancetype)dataWithContentsOfFile:(NSString*)path;
+@end
+@interface NSUserDefaults (FHTrackedSyntax)
+- (id)objectForKey:(NSString*)key;
+- (void)removeObjectForKey:(NSString*)key;
+@end
+@interface NSDate : NSObject
+@property(class,readonly) NSDate* date;
+@end
+@interface NSLocale : NSObject
++ (instancetype)localeWithLocaleIdentifier:(NSString*)identifier;
+@end
+@interface NSDateFormatter : NSObject
+@property(copy) NSString* dateFormat;
+@property(strong) NSLocale* locale;
+- (NSString*)stringFromDate:(NSDate*)date;
+@end
+constexpr uint64_t NSEC_PER_SEC = 1000000000ULL;
+uint64_t dispatch_time(uint64_t, int64_t);
+void dispatch_after(uint64_t, dispatch_queue_t, void (^)(void));
