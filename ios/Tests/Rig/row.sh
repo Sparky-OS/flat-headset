@@ -49,7 +49,14 @@ pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
 trap cleanup EXIT
 [ "${FH_RIG_CLOCK:-0}" = 1 ] && { "$bin/rig-clock" "$out/clock.log" 10 & pids+=($!); }
-pipewire > "$out/pipewire.log" 2>&1 & pids+=($!)
+# FH_RIG_PIPEWIRE_DEBUG: the PipeWire daemon's own log levels (PIPEWIRE_DEBUG, for example 2,pw.link:4,mod.client-node:4),
+# given to the daemon alone so that the programs under test keep their timing.
+if [ -n "${FH_RIG_PIPEWIRE_DEBUG:-}" ]; then
+  case "$FH_RIG_PIPEWIRE_DEBUG" in *[!A-Za-z0-9.,:*_-]*) echo "FH_RIG_PIPEWIRE_DEBUG takes PipeWire's level list" >&2; exit 2 ;; esac
+  PIPEWIRE_DEBUG=$FH_RIG_PIPEWIRE_DEBUG pipewire > "$out/pipewire.log" 2>&1 & pids+=($!)
+else
+  pipewire > "$out/pipewire.log" 2>&1 & pids+=($!)
+fi
 wireplumber > "$out/wireplumber.log" 2>&1 & pids+=($!)
 # KWin writes its performance file into its working folder, so it starts in the row's folder.
 (cd "$out" && KWIN_LOG_PERFORMANCE_DATA=${FH_RIG_KWIN_PERF:-0} exec "${FH_RIG_KWIN:-kwin_wayland}" --no-lockscreen --virtual --socket is762i \
