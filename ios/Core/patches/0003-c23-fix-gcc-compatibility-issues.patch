@@ -1,0 +1,116 @@
+Description: [c23] fix gcc compatibility issues
+ Do not mix [[attr]] and __attribute__(attr) syntax: under C23 (GCC 16
+ compiles -std=gnu2x) WINPR_LOCAL stayed __attribute__((visibility("hidden")))
+ while WINPR_ATTR_MALLOC became [[gnu::malloc(...)]], and GCC refuses a
+ standard attribute after a GNU one: "winpr/libwinpr/utils.h:33: expected
+ identifier or '(' before 'WCHAR'". Upstream's own fix, carried unchanged, so
+ the receiver core's host tests build with GCC 16 as with clang (row 1034).
+Origin: upstream, https://github.com/FreeRDP/FreeRDP/commit/5f89037488aa6288e613564c0f653b6f81008bb2
+Author: Armin Novak
+Applied-Upstream: FreeRDP master (2026-08-31); not in a release up to 3.31.0
+---
+diff --git a/winpr/include/winpr/platform.h b/winpr/include/winpr/platform.h
+index 2292067c2c2c..439143bd93e2 100644
+--- a/winpr/include/winpr/platform.h
++++ b/winpr/include/winpr/platform.h
+@@ -90,9 +90,17 @@
+ 
+ #if defined(WINPR_DEFINE_ATTR_NODISCARD)
+ #if defined(__cplusplus) && (__cplusplus >= 201703L)
++#if defined(__GNUC__) && !defined(__clang__)
++#define WINPR_ATTR_NODISCARD [[gnu::warn_unused_result]]
++#else
+ #define WINPR_ATTR_NODISCARD [[nodiscard]]
++#endif
+ #elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)
++#if defined(__GNUC__) && !defined(__clang__)
++#define WINPR_ATTR_NODISCARD [[gnu::warn_unused_result]]
++#else
+ #define WINPR_ATTR_NODISCARD [[nodiscard]]
++#endif
+ #elif defined(__clang__)
+ #define WINPR_ATTR_NODISCARD __attribute__((warn_unused_result))
+ #elif defined(__GNUC__) && (__GNUC__ >= 7)
+@@ -100,15 +108,6 @@
+ #else
+ #define WINPR_ATTR_NODISCARD
+ #endif
+-
+-/* GCC does not like [[nodiscard]] on function pointers.
+- * it does not complain when using attribute syntax thoug...
+- */
+-#if defined(__GNUC__) && !defined(__clang__)
+-#undef WINPR_ATTR_NODISCARD
+-#define WINPR_ATTR_NODISCARD __attribute__((warn_unused_result))
+-#endif
+-
+ #else
+ #define WINPR_ATTR_NODISCARD
+ #endif
+@@ -572,17 +571,19 @@ WINPR_PRAGMA_DIAG_POP
+ #endif
+ 
+ #if defined(__cplusplus) && (__cplusplus >= 201703L)
+-#define WINPR_NORETURN(obj) [[noreturn]] obj
++#define WINPR_DECLSPEC_NORETURN [[noreturn]]
+ #elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)
+-#define WINPR_NORETURN(obj) [[noreturn]] obj
++#define WINPR_DECLSPEC_NORETURN [[noreturn]]
+ #elif defined(WIN32) && !defined(__CYGWIN__)
+-#define WINPR_NORETURN(obj) __declspec(noreturn) obj
++#define WINPR_DECLSPEC_NORETURN __declspec(noreturn)
+ #elif defined(__GNUC__)
+-#define WINPR_NORETURN(obj) __attribute__((__noreturn__)) obj
++#define WINPR_DECLSPEC_NORETURN __attribute__((__noreturn__))
+ #else
+-#define WINPR_NORETURN(obj) obj
++#define WINPR_DECLSPEC_NORETURN
+ #endif
+ 
++#define WINPR_NORETURN(obj) WINPR_DECLSPEC_NORETURN obj
++
+ #define INLINE inline
+ 
+ #ifdef WINPR_DLL
+@@ -666,17 +667,19 @@ WINPR_PRAGMA_DIAG_POP
+ 
+ #if defined(EXPORT_ALL_SYMBOLS)
+ #define WINPR_LOCAL WINPR_API
+-#else
+-#if defined _WIN32 || defined __CYGWIN__
++#elif defined _WIN32 || defined __CYGWIN__
+ #define WINPR_LOCAL
++#elif defined(__GNUC__) && (__GNUC__ >= 4)
++#if defined(__cplusplus) && (__cplusplus >= 201703L)
++#define WINPR_LOCAL [[gnu::visibility("hidden")]]
++#elif defined(__STDC_VERSION__) && (__STDC_VERSION__ >= 202311L)
++#define WINPR_LOCAL [[gnu::visibility("hidden")]]
+ #else
+-#if defined(__GNUC__) && (__GNUC__ >= 4)
+ #define WINPR_LOCAL __attribute__((visibility("hidden")))
++#endif
+ #else
+ #define WINPR_LOCAL
+ #endif
+-#endif
+-#endif
+ 
+ // WARNING: *do not* use thread-local storage for new code because it is not portable
+ // It is only used for VirtualChannelInit, and all FreeRDP channels use VirtualChannelInitEx
+diff --git a/winpr/include/winpr/spec.h b/winpr/include/winpr/spec.h
+index 29bea1a767b3..5e3c85d2d2e7 100644
+--- a/winpr/include/winpr/spec.h
++++ b/winpr/include/winpr/spec.h
+@@ -108,11 +108,7 @@ WINPR_PRAGMA_DIAG_IGNORED_RESERVED_IDENTIFIER
+ #endif
+ 
+ #ifndef DECLSPEC_NORETURN
+-#if (defined(__GNUC__) || defined(_MSC_VER) || defined(__clang__))
+-#define DECLSPEC_NORETURN __declspec(noreturn)
+-#else
+-#define DECLSPEC_NORETURN
+-#endif
++#define DECLSPEC_NORETURN WINPR_DECLSPEC_NORETURN
+ #endif /* DECLSPEC_NORETURN */
+ 
+ /**
