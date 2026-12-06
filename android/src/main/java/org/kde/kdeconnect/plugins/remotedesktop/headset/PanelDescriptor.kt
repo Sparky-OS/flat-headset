@@ -38,6 +38,9 @@ object PanelDescriptor {
             put("widthMm", if (dpiX > 0 && dpiY > 0) (width * 25.4 / dpiX).roundToInt() else 0)
             put("heightMm", if (dpiX > 0 && dpiY > 0) (height * 25.4 / dpiY).roundToInt() else 0)
             put("splitEye", true)
+            // This app takes a picture of any size up to its panel, fitted by one factor per eye, on HEVC and H.264
+            // (row 1034); an older KRdp ignores the key, KRdp +stereo3d17 bounds the stream by the panel.
+            put(HeadsetPictureSize.DESCRIPTOR_ANY_SIZE, true)
             put("lensProfile", when {
                 FittedLensCorrection.enabled(activity, noLenses) -> FittedLensCorrection.PROFILE
                 noLenses -> "none"

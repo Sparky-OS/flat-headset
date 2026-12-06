@@ -96,8 +96,8 @@ struct RdpSession::Native {
         const bool kept=o->headset_->receive(data,size,reply);
         if(!kept && size>=HeadsetVideo::HeaderSize) {
             // The computer is told to stop the HEVC stream, then the session ends and the person is told why.
-            reply.assign(data,data+HeadsetVideo::HeaderSize);
-            for(int i=0;i<4;++i){reply[4+i]=static_cast<std::uint8_t>(i==0?5:0);reply[24+i]=0;reply[28+i]=0;}
+            // After an any-size offer the stop carries the reason and what this phone takes (HeadsetVideo::failedStop).
+            o->headset_->failedStop(data,reply);
         }
         headsetWrite(o,reply);
         if(!kept)o->headsetFailed();

@@ -188,6 +188,9 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
         announcedWidth = w; announcedHeight = h; width = w; height = h
     }
 
+    /** The reason of the last refusal or failure, UTF-8 into INTO for the channel's stop; 0 when there is none. */
+    fun stopReason(into: ByteArray): Int = failure?.let { HeadsetPictureSize.stopReason(it, into) } ?: 0
+
     @Synchronized override fun close() {
         active = false
         runCatching { codec?.stop() }

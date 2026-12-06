@@ -22,8 +22,24 @@ HeadsetVideo::HeadsetVideo(Codec codec,std::shared_ptr<Frames> frames,std::uint3
 bool HeadsetVideo::decline(const std::uint8_t* data,const std::string& reason,std::vector<std::uint8_t>& reply) {
     state_=State::Declined;decoder_.reset();declinedPending_=true;declinedReason_=reason;
     SessionLog::shared().write("headset video: Automatic: HEVC cannot be used on this phone ("+reason+"); the computer is told to stop it, H.264 is shown and the person is told");
-    answer(data,5,0,reply);
+    stop(data,reason,reply);
     return true;
+}
+void HeadsetVideo::stop(const std::uint8_t* data,const std::string& reason,std::vector<std::uint8_t>& reply) const {
+    answer(data,5,0,reply);
+    if(!anySizeOffer_ || reason.empty())return;
+    // What this phone takes: VideoToolbox has no query for the largest picture it decodes, so the panel the pictures are
+    // fitted to and the last size it decoded in this session are said.
+    std::string text=reason+"; this phone's panel is "+std::to_string(width_)+"x"+std::to_string(height_)+
+        (shownWidth_?", it decoded "+std::to_string(shownWidth_)+"x"+std::to_string(shownHeight_)+" in this session":"");
+    std::size_t cut=std::min(text.size(),MaxStopReason);
+    while(cut && cut<text.size() && (static_cast<unsigned char>(text[cut])&0xC0)==0x80)--cut; // whole UTF-8 characters
+    reply.insert(reply.end(),text.begin(),text.begin()+static_cast<std::ptrdiff_t>(cut));
+    put(reply,7,static_cast<std::uint32_t>(cut));
+}
+void HeadsetVideo::failedStop(const std::uint8_t* data,std::vector<std::uint8_t>& reply) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop(data,failure_,reply);
 }
 bool HeadsetVideo::declinedNotice(std::string& reason) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -94,7 +110,7 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     }
     if(state_==State::WaitingForOffer) {
         if(kind!=1)return fail("an HEVC frame came before the computer's offer");
-        offered_=true;
+        offered_=true;anySizeOffer_=(flags&OfferAnySize)!=0;
         if(sequence!=0 || size!=HeaderSize)return fail("the computer's HEVC offer is malformed");
         // A picture of another size than the panel is taken and fitted, eye by eye (PictureFit.hpp); one that cannot be
         // split into two eyes is refused with both sizes named.

@@ -34,4 +34,21 @@ class HeadsetPictureSizeTest {
     @Test fun aRefusedSizeSaysWhatThePhoneTakes() {
         assertEquals("this phone's HEVC decoder takes up to 4096x2304", HeadsetPictureSize.takes(4096, 2304))
     }
+
+    @Test fun aStopCarriesTheReasonCutOnAWholeCharacter() {
+        val into = ByteArray(HeadsetPictureSize.MAX_STOP_REASON)
+        val reason = "No HEVC Main decoder for 3840x2160 at 60000 mHz; " + HeadsetPictureSize.takes(1920, 1088)
+        val n = HeadsetPictureSize.stopReason(reason, into)
+        assertEquals(reason, String(into, 0, n, Charsets.UTF_8))
+        // 1022 bytes, then a two-byte character that ends exactly at the limit: kept whole.
+        val fits = "x".repeat(1022) + "é" + "y".repeat(50)
+        assertEquals(1024, HeadsetPictureSize.stopReason(fits, into))
+        assertEquals("x".repeat(1022) + "é", String(into, 0, 1024, Charsets.UTF_8))
+        // A two-byte character across the limit is left out whole.
+        val across = "x".repeat(1023) + "é"
+        assertEquals(1023, HeadsetPictureSize.stopReason(across, into))
+        assertEquals(0, HeadsetPictureSize.stopReason("", into))
+        // Never more than the buffer the native side gives.
+        assertEquals(8, HeadsetPictureSize.stopReason("a longer reason", ByteArray(8)))
+    }
 }

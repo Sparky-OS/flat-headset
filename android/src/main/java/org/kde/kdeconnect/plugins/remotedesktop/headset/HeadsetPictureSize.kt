@@ -29,4 +29,22 @@ object HeadsetPictureSize {
 
     /** What the phone's decoder takes, for a size it refuses: "takes up to WxH at R frames a second". */
     fun takes(maxWidth: Int, maxHeight: Int): String = "this phone's HEVC decoder takes up to ${maxWidth}x$maxHeight"
+
+    /** The descriptor's sign that this app takes a picture of any size up to its panel, on every codec (KRdp +stereo3d17). */
+    const val DESCRIPTOR_ANY_SIZE = "anySize"
+
+    /** The most bytes of reason a stop (kind 5) carries after the header, to a computer whose offer had [OFFER_ANY_SIZE]. */
+    const val MAX_STOP_REASON = 1024
+
+    /**
+     * REASON as UTF-8 into INTO, cut at [MAX_STOP_REASON] bytes (or INTO's size) on a whole character; returns the
+     * bytes written. The native side sends them after the stop's header, only to a computer that offered any size.
+     */
+    fun stopReason(reason: String, into: ByteArray): Int {
+        val bytes = reason.toByteArray(Charsets.UTF_8)
+        var length = minOf(bytes.size, into.size, MAX_STOP_REASON)
+        while (length in 1 until bytes.size && (bytes[length].toInt() and 0xC0) == 0x80) length--
+        bytes.copyInto(into, 0, 0, length)
+        return length
+    }
 }

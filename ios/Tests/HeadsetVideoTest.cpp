@@ -114,6 +114,44 @@ void rules() {
         auto f2=message(3,W*4,H,R,2,1,100);std::string reason;
         check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==5 && word(reply,2)==W*4 && v.state()==HeadsetVideo::State::Declined,"Automatic: a size the decoder refuses stops HEVC and names the size to the computer");
         check(v.declinedNotice(reason) && reason.find("256x32")!=std::string::npos && reason.find("refused to open")!=std::string::npos,"Automatic: the person is told the size and the decoder's reason");
+        // The computer offered any size, so its stop carries the reason and what this phone takes after the header.
+        const std::string said(reply.begin()+36,reply.end());
+        check(word(reply,7)==reply.size()-36 && said.find("256x32")!=std::string::npos && said.find("refused to open")!=std::string::npos &&
+              said.find("this phone's panel is 64x32")!=std::string::npos && said.find("it decoded 64x32 in this session")!=std::string::npos,
+              "after an any-size offer the stop says what was asked, why, and what this phone takes ("+said+")");
+    }
+    {   // The same refusal from a computer that did not offer any size (KRdp +stereo3d16): the stop is the header alone.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(true,true,W*4));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        auto f1=message(3,W,H,R,1,1,100);v.receive(f1.data(),f1.size(),reply);
+        auto f2=message(3,W*4,H,R,2,1,100);
+        check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==5 && reply.size()==36 && word(reply,7)==0,"an older computer's stop is the header alone, as it reads it");
+    }
+    {   // HEVC chosen, an offer that does not split into two eyes: the session ends; after an any-size offer the
+        // computer's stop names the offer and the panel, after an older one it is the header alone.
+        for(const std::uint32_t flags:{HeadsetVideo::OfferAnySize,0u}) {
+            auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+            auto offer=message(1,W+1,H,R,0,flags,0);
+            check(!v.receive(offer.data(),offer.size(),reply) && reply.empty(),"an offer this panel cannot show fails the session");
+            v.failedStop(offer.data(),reply);
+            const std::string said(reply.size()>36?std::string(reply.begin()+36,reply.end()):std::string());
+            if(flags)check(word(reply,1)==5 && word(reply,7)==said.size() && said.find("offered HEVC at 65x32")!=std::string::npos && said.find("this phone's panel is 64x32")!=std::string::npos,
+                           "the failed session's stop says why to a computer that offered any size ("+said+")");
+            else check(word(reply,1)==5 && reply.size()==36,"the failed session's stop is the header alone for an older computer");
+        }
+    }
+    {   // A long reason is cut at MaxStopReason bytes, on a whole UTF-8 character.
+        auto frames=std::make_shared<Frames>(W,H);std::string longer(2000,'x');longer[1022]='\xc3';longer[1023]='\xa9';longer[1024]='\xc3';longer[1025]='\xa9';
+        HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,[longer]{struct D:FakeDecoder{std::string why;bool open(std::uint32_t,std::uint32_t,std::uint32_t,std::string& r)override{r=why;return false;}};
+            auto d=std::make_unique<D>();d->why=longer;return std::unique_ptr<HevcDecoder>(std::move(d));});confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,HeadsetVideo::OfferAnySize,0);
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==5,"a decoder that cannot open declines the any-size offer");
+        check(reply.size()-36<=HeadsetVideo::MaxStopReason && word(reply,7)==reply.size()-36 && reply.size()-36==1024 && reply[36+1022]==0xc3 && reply[36+1023]==0xa9,
+              "the reason is cut at 1024 bytes after a whole character ("+std::to_string(reply.size()-36)+")");
+        std::string shorter(2000,'x');shorter[1023]='\xc3';shorter[1024]='\xa9';
+        HeadsetVideo w(HeadsetVideo::Codec::Automatic,frames,W,H,[shorter]{struct D:FakeDecoder{std::string why;bool open(std::uint32_t,std::uint32_t,std::uint32_t,std::string& r)override{r=why;return false;}};
+            auto d=std::make_unique<D>();d->why=shorter;return std::unique_ptr<HevcDecoder>(std::move(d));});confirm(w);
+        check(w.receive(offer.data(),offer.size(),reply) && reply.size()-36==1023,"a character across the limit is left out whole");
     }
     {   // A server before KRdp +stereo3d17 (no OfferAnySize): its encoder's new size arrives in a key frame under the old header.
         // The picture is taken as decoded and fitted, and acknowledged with the header the server sent.
