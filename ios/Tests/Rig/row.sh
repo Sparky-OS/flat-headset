@@ -58,7 +58,13 @@ for _ in $(seq 1 80); do [ -S "$XDG_RUNTIME_DIR/is762i" ] && break; sleep .25; d
 test -S "$XDG_RUNTIME_DIR/is762i"
 export WAYLAND_DISPLAY=is762i QT_QPA_PLATFORM=wayland
 script=
-for _ in $(seq 1 40); do script=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$rig/place.js" is762iplace 2>/dev/null) && break; sleep .25; done
+place=$rig/place.js
+if [ -n "${FH_RIG_PLACE_CLASSES:-}" ]; then
+  case "$FH_RIG_PLACE_CLASSES" in *[!A-Za-z0-9._,-]*) echo "FH_RIG_PLACE_CLASSES takes window classes separated by commas" >&2; exit 2 ;; esac
+  place=$XDG_RUNTIME_DIR/place.js
+  sed "s/^const classes = \[\"rig-picture\"\];/const classes = [\"rig-picture\", \"${FH_RIG_PLACE_CLASSES//,/\", \"}\"];/" "$rig/place.js" > "$place"
+fi
+for _ in $(seq 1 40); do script=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$place" is762iplace 2>/dev/null) && break; sleep .25; done
 test -n "$script"
 qdbus6 org.kde.KWin "/Scripting/Script$script" org.kde.kwin.Script.run
 case "$codec" in h264|hevc|automatic) ;; *) echo "unknown codec $codec" >&2; exit 2 ;; esac
