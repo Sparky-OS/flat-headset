@@ -304,7 +304,7 @@ void recorded(const char* path,std::uint32_t panelScaleNumerator=1,std::uint32_t
 }
 int main(int argc,char** argv) {
     rules();
-    if(argc>1){recorded(argv[1]);recorded(argv[1],2,1);recorded(argv[1],1,2);}else check(false,"the recorded channel's path is given");
+    if(argc>1){recorded(argv[1]);recorded(argv[1],2,1);recorded(argv[1],1,2);recorded(argv[1],3,4);recorded(argv[1],4,3);}else check(false,"the recorded channel's path is given");
     // The stored choice (row 1077): nothing stored is Automatic; the earlier "hevc" key keeps its meaning; "codec" wins.
     {
         using C=HeadsetVideo::Codec;bool known=false;

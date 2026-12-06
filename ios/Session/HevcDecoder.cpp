@@ -128,9 +128,12 @@ private:
             sws_setColorspaceDetails(eyeScale_,sws_getCoefficients(matrix),full,sws_getCoefficients(SWS_CS_DEFAULT),1,0,1<<16,1<<16);
             eyeMatrix_=matrix;eyeFull_=full;
         }
-        const std::size_t pixels=static_cast<std::size_t>(outWidth_)*outHeight_;
-        bgra.resize(pixels*4);
-        for(std::size_t i=0;i<pixels;++i){bgra[i*4]=0;bgra[i*4+1]=0;bgra[i*4+2]=0;bgra[i*4+3]=255;}
+        // Black around the eyes: one row made, then copied (a per-pixel loop cost more than the scaling itself).
+        const std::size_t row=static_cast<std::size_t>(outWidth_)*4;
+        bgra.resize(row*outHeight_);
+        static const std::uint8_t black[4]={0,0,0,255};
+        for(std::size_t x=0;x<row;x+=4)std::memcpy(bgra.data()+x,black,4);
+        for(int y=1;y<outHeight_;++y)std::memcpy(bgra.data()+row*y,bgra.data(),row);
         for(int eye=0;eye<2;++eye) {
             // The eye's columns in each plane: its first column moved by the plane's own step and chroma shift.
             const std::uint8_t* source[4]={};
