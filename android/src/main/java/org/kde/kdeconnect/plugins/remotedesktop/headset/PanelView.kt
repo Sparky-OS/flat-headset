@@ -92,12 +92,20 @@ class PanelView(context: Context, private val noLenses: Boolean, private val pro
 
     fun nativeSizeMatches(width: Int, height: Int) = width == panelWidth && height == panelHeight
 
+    /** The decoder's pictures are W x H from the next one on; the panel fits them (fitFrame). */
+    fun decoderSize(width: Int, height: Int) = queueEvent {
+        decoderWidth = width; decoderHeight = height
+        decoderImage?.setDefaultBufferSize(width, height)
+    }
+
+    /** The decoder's surface for pictures of W x H, any size that splits into two eyes (row 1034); fitted on the panel. */
     fun decoderSurface(width: Int, height: Int): android.view.Surface? {
         val ready = java.util.concurrent.CountDownLatch(1)
         var result: android.view.Surface? = null
         queueEvent {
-            if (width == panelWidth && height == panelHeight) {
+            if (HeadsetPictureSize.fits(width, height)) {
                 decoderWidth = width; decoderHeight = height
+                decoderImage?.setDefaultBufferSize(width, height)
                 if (decoderOutput == null) {
                     val ids = IntArray(1)
                     GLES20.glGenTextures(1, ids, 0); decoderTexture = ids[0]

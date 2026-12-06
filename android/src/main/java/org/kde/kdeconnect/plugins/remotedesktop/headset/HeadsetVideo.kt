@@ -21,8 +21,15 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
     private var codec: MediaCodec? = null
     private var software = false
     private var planeBuffers = emptyList<ByteBuffer>()
+    private var capabilities: MediaCodecInfo.VideoCapabilities? = null
+    private var codecCapabilities: MediaCodecInfo.CodecCapabilities? = null
+    private var decoderName = ""
+    // The size the computer's headers announce, and the size the decoder shows (an older KRdp changes the second alone).
+    private var announcedWidth = 0
+    private var announcedHeight = 0
     private var width = 0
     private var height = 0
+    private var keyFrame = false
     private var rate = 0
     private var sequence = 0
     @Volatile var active = false
@@ -44,39 +51,48 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
             require(input.int == 2 && size == packet.size - 36)
             if (kind == 1) {
                 require(enabled() && codec == null && seq == 0 && size == 0)
-                require(w > 0 && h > 0 && hz in 1000..240000)
-                val selected = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.firstOrNull { info ->
+                require(hz in 1000..240000)
+                // Any picture that splits into two eyes is taken and fitted to the panel (row 1034): a link format's
+                // 2560x720 on a 1920x1080 phone, or a transmission smaller than the panel.
+                require(HeadsetPictureSize.fits(w, h)) { "The computer offered HEVC at ${w}x$h, which does not split into two eyes" }
+                val hevc = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->
                     !info.isEncoder && info.supportedTypes.any { it.equals("video/hevc", true) } &&
-                        info.getCapabilitiesForType("video/hevc").let { caps ->
-                            caps.profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain } &&
-                                caps.videoCapabilities?.areSizeAndRateSupported(w, h, hz / 1000.0) == true
-                        }
-                } ?: error("No HEVC Main decoder for ${w}x$h at $hz mHz")
+                        info.getCapabilitiesForType("video/hevc").profileLevels.any { it.profile == MediaCodecInfo.CodecProfileLevel.HEVCProfileMain }
+                }
+                val selected = hevc.firstOrNull { info ->
+                    info.getCapabilitiesForType("video/hevc").videoCapabilities?.areSizeAndRateSupported(w, h, hz / 1000.0) == true
+                } ?: error("No HEVC Main decoder for ${w}x$h at $hz mHz" + (hevc.firstOrNull()?.getCapabilitiesForType("video/hevc")?.videoCapabilities?.let {
+                    "; " + HeadsetPictureSize.takes(it.supportedWidths.upper, it.supportedHeights.upper)
+                } ?: ""))
                 software = HeadsetCodec.isSoftware(selected.name,
                     Build.VERSION.SDK_INT >= 29 && selected.isSoftwareOnly)
                 val caps = selected.getCapabilitiesForType("video/hevc")
-                val format = MediaFormat.createVideoFormat("video/hevc", w, h).apply {
-                    setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8 * 1024 * 1024)
-                    if (software) setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
-                    setFloat(MediaFormat.KEY_FRAME_RATE, hz / 1000f)
-                    if (Build.VERSION.SDK_INT >= 30 && caps.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)) {
-                        setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+                capabilities = caps.videoCapabilities
+                codecCapabilities = caps
+                decoderName = selected.name
+                codec = MediaCodec.createByCodecName(selected.name)
+                rate = hz
+                configure(w, h)
+                Log.i("HeadsetVideo", "HEVC ready ${selected.name} ${w}x$h at $hz mHz software=$software")
+                return HeadsetPictureSize.readyAnswer(flags)
+            }
+            require(kind == 3 && hz == rate && seq == sequence + 1) { "HEVC packet rate or sequence changed" }
+            require(sequence > 0 || flags and 1 != 0)
+            keyFrame = flags and 1 != 0
+            if (w != announcedWidth || h != announcedHeight) {
+                // A new size from KRdp +stereo3d17: at a key frame the decoder is configured again for it and the
+                // picture goes on, fitted; a size this phone's decoder does not take is told with what it takes.
+                HeadsetPictureSize.refusal(announcedWidth, announcedHeight, w, h, keyFrame)?.let { error(it) }
+                capabilities?.let { caps ->
+                    require(caps.areSizeAndRateSupported(w, h, rate / 1000.0)) {
+                        "The computer sent HEVC at ${w}x$h; " + HeadsetPictureSize.takes(caps.supportedWidths.upper, caps.supportedHeights.upper)
                     }
                 }
-                require(panel.nativeSizeMatches(w, h)) { "Offer does not match the native panel" }
-                val surface = if (software) null else panel.decoderSurface(w, h) ?: error("Native panel surface unavailable")
-                planeBuffers = if (software) listOf(ByteBuffer.allocateDirect(w * h),
-                    ByteBuffer.allocateDirect((w + 1) / 2 * ((h + 1) / 2)),
-                    ByteBuffer.allocateDirect((w + 1) / 2 * ((h + 1) / 2))) else emptyList()
-                codec = MediaCodec.createByCodecName(selected.name)
-                codec!!.configure(format, surface, null, 0)
-                codec!!.start()
-                width = w; height = h; rate = hz
-                Log.i("HeadsetVideo", "HEVC ready ${selected.name} ${w}x$h at $hz mHz software=$software")
-                return 1
+                val old = "${width}x$height"
+                codec?.stop()
+                configure(w, h)
+                Log.i("HeadsetVideo", "HEVC picture is ${w}x$h from frame $seq (it was $old), $decoderName configured again")
             }
-            require(kind == 3 && w == width && h == height && hz == rate && seq == sequence + 1) { "HEVC packet geometry, rate or sequence changed" }
-            require(sequence > 0 || flags and 1 != 0)
             val decoder = codec ?: error("HEVC not configured")
             val index = decoder.dequeueInputBuffer(100000)
             require(index >= 0) { "Input buffer timeout" }
@@ -97,8 +113,16 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
                         if (outputFormat.containsKey(first) && outputFormat.containsKey(last))
                             outputFormat.getInteger(last) - outputFormat.getInteger(first) + 1
                         else outputFormat.getInteger(dimension)
-                    require(cropSize("crop-left", "crop-right", MediaFormat.KEY_WIDTH) == width &&
-                        cropSize("crop-top", "crop-bottom", MediaFormat.KEY_HEIGHT) == height) { "Decoder changed visible geometry" }
+                    val cw = cropSize("crop-left", "crop-right", MediaFormat.KEY_WIDTH)
+                    val ch = cropSize("crop-top", "crop-bottom", MediaFormat.KEY_HEIGHT)
+                    if (cw != width || ch != height) {
+                        // An older KRdp keeps announcing its offered size while its encoder changes size at a key
+                        // frame: the decoder reports the new picture, which is taken and fitted as decoded.
+                        require(keyFrame && HeadsetPictureSize.fits(cw, ch)) { "Decoder changed visible geometry to ${cw}x$ch" }
+                        Log.i("HeadsetVideo", "HEVC decoder's picture is ${cw}x$ch from frame $seq (it was ${width}x$height)")
+                        width = cw; height = ch
+                        if (software) planeBuffers = planes(cw, ch) else panel.decoderSize(cw, ch)
+                    }
                 } else if (output >= 0) {
                     val presented = CountDownLatch(1)
                     panel.expectDecoderFrame(received) { presented.countDown() }
@@ -141,6 +165,27 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
             onFailure(reason)
             return -1
         }
+    }
+
+    private fun planes(w: Int, h: Int) = listOf(ByteBuffer.allocateDirect(w * h),
+        ByteBuffer.allocateDirect((w + 1) / 2 * ((h + 1) / 2)), ByteBuffer.allocateDirect((w + 1) / 2 * ((h + 1) / 2)))
+
+    /** Configures the decoder (made, or stopped) for a picture of W x H on the panel's surface. */
+    private fun configure(w: Int, h: Int) {
+        val caps = codecCapabilities
+        val format = MediaFormat.createVideoFormat("video/hevc", w, h).apply {
+            setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 8 * 1024 * 1024)
+            if (software) setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
+            setFloat(MediaFormat.KEY_FRAME_RATE, rate / 1000f)
+            if (Build.VERSION.SDK_INT >= 30 && caps?.isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency) == true) {
+                setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            }
+        }
+        val surface = if (software) null else panel.decoderSurface(w, h) ?: error("Panel surface unavailable for ${w}x$h")
+        planeBuffers = if (software) planes(w, h) else emptyList()
+        codec!!.configure(format, surface, null, 0)
+        codec!!.start()
+        announcedWidth = w; announcedHeight = h; width = w; height = h
     }
 
     @Synchronized override fun close() {

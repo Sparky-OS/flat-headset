@@ -25,11 +25,13 @@ class HeadsetVideoFailureTest {
         ReflectionHelpers.setField(it, "codec", decoder)
         ReflectionHelpers.setField(it, "width", 640)
         ReflectionHelpers.setField(it, "height", 480)
+        ReflectionHelpers.setField(it, "announcedWidth", 640)
+        ReflectionHelpers.setField(it, "announcedHeight", 480)
         ReflectionHelpers.setField(it, "rate", 60000)
     }
 
-    private fun packet(width: Int = 640): ByteArray = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN).apply {
-        listOf(1, 3, width, 480, 60000, 1, 1, 1, 2).forEach { putInt(it) }
+    private fun packet(width: Int = 640, sequence: Int = 1, flags: Int = 1): ByteArray = ByteBuffer.allocate(37).order(ByteOrder.LITTLE_ENDIAN).apply {
+        listOf(1, 3, width, 480, 60000, sequence, flags, 1, 2).forEach { putInt(it) }
         put(0)
     }.array()
 
@@ -45,8 +47,16 @@ class HeadsetVideoFailureTest {
         assertEquals(-1, receiver(decoder).receive(packet()))
     }
 
+    // A new picture size is taken only at a key frame (row 1034); outside one the session stops with the reason.
     @Test fun geometryRejectionStopsTheSessionInsteadOfRequestingH264() {
-        assertEquals(-1, receiver(mockk(relaxed = true)).receive(packet(320)))
+        val video = receiver(mockk(relaxed = true)).also { ReflectionHelpers.setField(it, "sequence", 1) }
+        assertEquals(-1, video.receive(packet(320, sequence = 2, flags = 0)))
+        assertEquals("The computer changed the HEVC picture to 320x480 outside a key frame", video.failure)
+    }
+    @Test fun aPictureThatDoesNotSplitIntoTwoEyesIsRefused() {
+        val video = receiver(mockk(relaxed = true))
+        assertEquals(-1, video.receive(packet(641)))
+        assertEquals("The computer sent HEVC at 641x480, which does not split into two eyes", video.failure)
     }
     @Test fun defaultH264DeclinesTheOptionalHevcChannel() {
         val context = RuntimeEnvironment.getApplication()
