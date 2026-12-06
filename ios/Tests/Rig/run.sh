@@ -22,6 +22,8 @@
 #   FH_RIG_KWIN         a kwin_wayland without file capabilities (default: the image's copy in /opt/sd762/fixtures/kwin-bin)
 #   FH_RIG_RENDER_NODE  the render node for KWin and the encoders, for example /dev/dri/renderD128 (required: without one
 #                       KWin composites with QPainter and refuses every screencast, "Unsupported compositing type")
+#   FH_RIG_CDI          optional CDI device name for the card, for example nvidia.com/gpu=0: the row gets the card, its render
+#                       node and its driver libraries through CDI, and FH_RIG_RENDER_NODE names that card's node (renderD129)
 #   FH_RIG_TRACKED      1: the iStereoVR row (native link only): KRdp's panel service, the tracked descriptor, poses
 #   FH_RIG_MOTION       host path of the motion file for the tracked row (ios/Tests/head-motion.rec)
 #   FH_RIG_LOG_RULES    optional QT_LOGGING_RULES for every program of the row (default: KRdp and KPipeWire debug)
@@ -48,7 +50,9 @@ fi
 if [ -n "${FH_RIG_CONTENT:-}" ]; then
   tracked+=(--mount "type=bind,src=$FH_RIG_CONTENT,dst=/rig-content.png,readonly" -e FH_RIG_CONTENT=/rig-content.png -e FH_RIG_PAN="${FH_RIG_PAN:-4}")
 fi
-if [ -n "${FH_RIG_RENDER_NODE:-}" ]; then
+if [ -n "${FH_RIG_CDI:-}" ]; then
+  device=(--device "$FH_RIG_CDI" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")
+elif [ -n "${FH_RIG_RENDER_NODE:-}" ]; then
   device=(--device "$FH_RIG_RENDER_NODE" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")
 fi
 docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" "${tracked[@]}" \
