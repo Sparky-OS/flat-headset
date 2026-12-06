@@ -83,7 +83,13 @@ if [ "${FH_RIG_TRACKED:-0}" = 1 ]; then
   "$bin/rig-acquire" "$out/panel-request.json" "$out/acquire-reply.json" > "$out/acquire.log" 2>&1 & pids+=($!)
   for _ in $(seq 1 120); do [ -f "$out/acquire-reply.json" ] && break; sleep .25; done
   WAYLAND_DEBUG=0 "$bin/rig-picture" "$out/picture-frames.log" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
-  wait "$receiver"; echo "$?" > "$out/receiver-exit"
+  # FH_RIG_HOLD_AFTER: seconds the session stays up after the receiver ended (a phone that left while the desktop goes on);
+# the receiver's exit is then recorded whatever it is, since the row's own script stops it
+case "${FH_RIG_HOLD_AFTER:-0}" in
+  0) wait "$receiver"; echo "$?" > "$out/receiver-exit" ;;
+  *[!0-9]*) echo "FH_RIG_HOLD_AFTER takes whole seconds" >&2; exit 2 ;;
+  *) rc=0; wait "$receiver" || rc=$?; echo "$rc" > "$out/receiver-exit"; sleep "$FH_RIG_HOLD_AFTER" ;;
+esac
   cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
   printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
   kill -TERM "$server" 2>/dev/null || true; sleep 1
@@ -107,7 +113,13 @@ cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 if [ -n "${FH_RIG_AT_SCRIPT:-}" ]; then
   (sleep "${FH_RIG_AT:-10}"; bash "$FH_RIG_AT_SCRIPT" "$out") > "$out/at-script.log" 2>&1 & pids+=($!)
 fi
-wait "$receiver"; echo "$?" > "$out/receiver-exit"
+# FH_RIG_HOLD_AFTER: seconds the session stays up after the receiver ended (a phone that left while the desktop goes on);
+# the receiver's exit is then recorded whatever it is, since the row's own script stops it
+case "${FH_RIG_HOLD_AFTER:-0}" in
+  0) wait "$receiver"; echo "$?" > "$out/receiver-exit" ;;
+  *[!0-9]*) echo "FH_RIG_HOLD_AFTER takes whole seconds" >&2; exit 2 ;;
+  *) rc=0; wait "$receiver" || rc=$?; echo "$rc" > "$out/receiver-exit"; sleep "$FH_RIG_HOLD_AFTER" ;;
+esac
 cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
 printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
 kill -TERM "$server" 2>/dev/null || true; sleep 1
