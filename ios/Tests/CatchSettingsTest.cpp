@@ -16,7 +16,7 @@ int main() {
     // Built in: the same samples as before the fit became a value (1 + 0.13 r², whole picture).
     {
         const auto defaults=parseCatchSettings("{}");
-        check(defaults.fromFile && defaults.fit.k1==0.13f && defaults.fit.k2==0 && defaults.fit.pictureWidth==1 && defaults.fit.pictureHeight==1,"absent members keep the built-in fit");
+        check(defaults.fromFile && defaults.fit.k1==0.13f && defaults.fit.k2==0 && defaults.fit.pictureWidth==1 && defaults.fit.pictureHeight==1 && defaults.fit.picturesApart==0,"absent members keep the built-in fit");
         for(float y:{0.5f,100.5f,540.5f,1079.5f})for(float x:{0.5f,300.5f,959.5f,960.5f,1919.5f}) {
             const float ew=960,cx=480,cy=540,dx=std::floor(x)-(x>=ew?ew:0)-cx,dy=std::floor(y)-cy;
             const float r2=4*(dx*dx+dy*dy)/(ew*ew+1080.0f*1080.0f),scale=1+0.13f*r2;
@@ -42,11 +42,35 @@ int main() {
             check(left.visible==right.visible && std::fabs(right.x-left.x-960)<1e-3f && right.y==left.y,"the same fit in both eyes");
         }
     }
+    // picturesApart: each eye's picture stands outward of its eye's centre by that part of the eye's width (48 px for
+    // 0.05 on a 960 px eye), the left one to the left and the right one to the right, at the same size, and the
+    // curve stays where the lens is: the panel point that showed a picture point now shows the one 48 px inward.
+    {
+        const auto apart=parseCatchSettings(R"({"fit":{"k1":0,"picturesApart":0.05}})");
+        const auto centred=parseCatchSettings(R"({"fit":{"k1":0}})");
+        check(apart.fit.picturesApart==0.05f,"picturesApart read");
+        for(float y:{100.5f,540.5f,1000.5f})for(float x:{200.5f,480.5f,700.5f}) {
+            const auto l0=fittedSample(x,y,1920,1080,centred.fit),l1=fittedSample(x,y,1920,1080,apart.fit);
+            const auto r0=fittedSample(x+960,y,1920,1080,centred.fit),r1=fittedSample(x+960,y,1920,1080,apart.fit);
+            check(std::fabs(l1.x-l0.x-48)<1e-3f && l1.y==l0.y && std::fabs(r1.x-r0.x+48)<1e-3f && r1.y==r0.y,"picturesApart 0.05 moves each picture 48 px outward at "+std::to_string(x)+","+std::to_string(y));
+        }
+        // The black between the pictures grows by twice that, the black at the panel's outer edges shrinks by it.
+        auto firstColumn=[](FHFit fit,bool rightEye){for(int x=0;x<960;++x)if(fittedSample(x+0.5f+(rightEye?960:0),540.5f,1920,1080,fit).visible)return x;return -1;};
+        auto lastColumn=[](FHFit fit,bool rightEye){for(int x=959;x>=0;--x)if(fittedSample(x+0.5f+(rightEye?960:0),540.5f,1920,1080,fit).visible)return x;return -1;};
+        const auto small=parseCatchSettings(R"({"fit":{"k1":0,"pictureWidth":0.8}})"),smallApart=parseCatchSettings(R"({"fit":{"k1":0,"pictureWidth":0.8,"picturesApart":0.05}})");
+        const int gap0=(959-lastColumn(small.fit,false))+firstColumn(small.fit,true),gap1=(959-lastColumn(smallApart.fit,false))+firstColumn(smallApart.fit,true);
+        check(gap1-gap0>=95 && gap1-gap0<=97 && firstColumn(small.fit,false)-firstColumn(smallApart.fit,false)==48,"the middle grows by 96 px and the outer border shrinks by 48 ("+std::to_string(gap0)+" to "+std::to_string(gap1)+")");
+        // With the curve the same panel point keeps its curve factor: the lens has not moved.
+        const auto curvedApart=parseCatchSettings(R"({"fit":{"picturesApart":0.05}})");
+        const auto a=fittedSample(100.5f,540.5f,1920,1080,FHFitBuiltIn),b=fittedSample(100.5f,540.5f,1920,1080,curvedApart.fit);
+        check(std::fabs(b.x-a.x-48)<1e-3f,"the curve is centred on the eye's half, not on the moved picture");
+    }
     // Refused, each with its reason.
     for(const auto& [text,reason]:std::vector<std::pair<std::string,std::string>>{
             {"","not JSON"},{"[]","not a JSON object"},{R"({"fit":{"k3":1}})","fit.k3"},{R"({"lens":{}})","unknown member lens"},
             {R"({"fit":{"k1":"0.1"}})","fit.k1 is not a number"},{R"({"fit":{"pictureWidth":0}})","pictureWidth must be above zero"},
             {R"({"fit":{"pictureHeight":-1}})","pictureHeight must be above zero"},{R"({"fit":{"k2":1e300}})","fit.k2 is not a finite number"},
+            {R"({"fit":{"picturesApart":0.3}})","fit.picturesApart must be from -0.25 to 0.25"},{R"({"fit":{"picturesApart":"0.1"}})","fit.picturesApart is not a number"},
             {R"({"testPicture":1})","testPicture is not true or false"},{R"({"fit":[]})","fit is not a JSON object"}}) {
         std::string got;try{parseCatchSettings(text);}catch(const std::invalid_argument& error){got=error.what();}
         check(got.find(reason)!=std::string::npos,"refused "+text+": "+got);
@@ -54,10 +78,10 @@ int main() {
     // The log line at every Catch.
     {
         CatchSettings builtIn;const auto line=describeCatch(builtIn,"shinecon-fit-d",true);
-        check(line=="Catch: viewer shinecon-fit-d; fit k1 0.13, k2 0, picture 1 by 1 of each eye (built in); test picture off","log line: "+line);
-        auto file=parseCatchSettings(R"({"fit":{"pictureHeight":0.8},"testPicture":true,"recordMotion":true})");
+        check(line=="Catch: viewer shinecon-fit-d; fit k1 0.13, k2 0, picture 1 by 1 of each eye, 0 of its width outward (built in); test picture off","log line: "+line);
+        auto file=parseCatchSettings(R"({"fit":{"pictureHeight":0.8,"picturesApart":0.02},"testPicture":true,"recordMotion":true})");
         const auto other=describeCatch(file,"cardboard-default",false);
-        check(other.find("picture 1 by 0.8")!=std::string::npos && other.find("(hidden Catch settings)")!=std::string::npos &&
+        check(other.find("picture 1 by 0.8 of each eye, 0.02 of its width outward")!=std::string::npos && other.find("(hidden Catch settings)")!=std::string::npos &&
               other.find("not applied")!=std::string::npos && other.find("test picture on")!=std::string::npos && other.find("motion recorded")!=std::string::npos,"log line: "+other);
     }
     // The test picture: grid, circles and edges at the same place in both eyes (only the L and R marks and the tint differ).
