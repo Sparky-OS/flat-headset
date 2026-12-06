@@ -21,6 +21,8 @@ export HOME="$out/home" XDG_RUNTIME_DIR="$out/run" LANG=C.UTF-8 KWIN_DISABLE_VUL
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
 export QT_LOGGING_RULES=${FH_RIG_LOG_RULES:-'org.kde.krdp*=true;kpipewire*=true;kwin_*.debug=false'}
 [ -n "${FH_RIG_RENDER_NODE:-}" ] && export KWIN_RENDER_NODES="$FH_RIG_RENDER_NODE"
+# FH_RIG_TIMESTAMPS=1: every Qt message carries the time since boot (the clock of receiver-frames.log and the steps).
+[ "${FH_RIG_TIMESTAMPS:-0}" = 1 ] && export QT_MESSAGE_PATTERN='[%{time boot}] %{category}: %{message}'
 case "$link" in
   native) decoded=1920x1080 ;; sbs-720) decoded=2560x720 ;; tb-720) decoded=1280x1440 ;;
   tb-half-720|sbs-half-720) decoded=1280x720 ;; *) echo "unknown link $link" >&2; exit 2 ;;

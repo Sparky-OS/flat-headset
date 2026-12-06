@@ -129,6 +129,7 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
         EyeFit fit;
         if(!fitEye(width,height,width_,height_,fit))return fail("the computer sent HEVC at "+named+" for a panel of "+std::to_string(width_)+"x"+std::to_string(height_));
         std::string reason;
+        const auto opening=std::chrono::steady_clock::now();
         auto decoder=decoders_?decoders_():nullptr;
         if(!decoder || !decoder->open(width,height,rate_,reason)) {
             if(!decoder)reason="no HEVC decoder";
@@ -138,7 +139,8 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
         decoder->setOutput(width_,height_);
         decoder_=std::move(decoder);
         SessionLog::shared().write("headset video: the picture is "+named+" from frame "+std::to_string(sequence)+" (it was "+std::to_string(pictureWidth_)+"x"+
-            std::to_string(pictureHeight_)+"), fitted to the panel of "+std::to_string(width_)+"x"+std::to_string(height_));
+            std::to_string(pictureHeight_)+"), fitted to the panel of "+std::to_string(width_)+"x"+std::to_string(height_)+"; the decoder opened again in "+
+            std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-opening).count()/1000.0).substr(0,6)+" ms");
         pictureWidth_=width;pictureHeight_=height;
     }
     const auto started=std::chrono::steady_clock::now();

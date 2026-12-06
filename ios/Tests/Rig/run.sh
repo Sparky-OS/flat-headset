@@ -33,6 +33,7 @@
 #   FH_RIG_PICTURE_LOG_RULES  optional QT_LOGGING_RULES for the picture alone (for example qt.qpa.wayland*=true)
 #   FH_RIG_AT_SCRIPT    optional host path of a script run inside the row FH_RIG_AT seconds (default 10) into the session,
 #                       with the row folder as its argument (Display Settings' tools against the panel, a mode change)
+#   FH_RIG_TIMESTAMPS   1: every Qt message of KWin, KRdp and KPipeWire carries the time since boot
 #   FH_RIG_RECEIVER_PANEL  optional WxH: the receiver's own panel when it differs from the picture KRdp sends
 #   FH_RIG_KRDP         optional host folder of a KRdp build (its bin/ holds krdpserver and libKRdp): the row runs that
 #                       krdpserver with its libraries first, instead of the image's installed KRdp
@@ -70,7 +71,7 @@ docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
   -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
   -e FH_RIG_DUMP_EVERY="${FH_RIG_DUMP_EVERY:-0}" -e FH_RIG_DUMP_MAX="${FH_RIG_DUMP_MAX:-40}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
-  ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
+  ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} -e FH_RIG_TIMESTAMPS="${FH_RIG_TIMESTAMPS:-0}" -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
   ${FH_RIG_PICTURE_LOG_RULES:+-e "FH_RIG_PICTURE_LOG_RULES=$FH_RIG_PICTURE_LOG_RULES"} \
   "$image" bash -c 'nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?' row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")
