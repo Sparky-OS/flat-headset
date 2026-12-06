@@ -7,6 +7,11 @@ hevc-picture: KRdp streamed HEVC on org.sparky.Headset.Video1 and the receiver d
 tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the receiver's pose channel reached KRdp, and
   the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
   within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin.
+Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
+rig picture painted that no taken picture shows within FREEZE_LIMIT seconds (the picture painted on, the phone did not
+follow). A picture that stops painting (a still screen) paints no frame and is not counted.
+Usage: check.py ROW EXPECT [MINIMUM] [SECONDS]: MINIMUM pictures a second the receiver must take (5), SECONDS the row's
+length (30), which bounds the frames the receiver was meant to show.
 Exit 0 when the row meets the expectation, 1 when it does not.
 """
 import json
@@ -18,6 +23,8 @@ from pathlib import Path
 row = Path(sys.argv[1])
 expect = sys.argv[2]
 minimum = float(sys.argv[3]) if len(sys.argv) > 3 else 5.0  # pictures per second the receiver must take
+seconds = float(sys.argv[4]) if len(sys.argv) > 4 else 30.0  # the row's length
+FREEZE_LIMIT = 1.5  # seconds; above the station's journal waits (under 1 s, trap 14), far below a frozen picture
 
 
 def text(name):
@@ -54,6 +61,37 @@ server_lines = server.splitlines()
 fallbacks = [i for i, line in enumerate(server_lines) if 'Headset video: H.264 fallback' in line]
 hevc_packets = [i for i, line in enumerate(server_lines) if re.search(r'hevc_(?:vaapi|nvenc) @ \S+\] Output packet', line)]
 fallback_during_stream = bool(fallbacks) and (not hevc_packets or fallbacks[0] < hevc_packets[-1])
+# With time stamps on KRdp's lines (FH_RIG_TIMESTAMPS=1, the same clock as the receiver's takes) a fallback is during the
+# stream when the receiver took pictures after it; NVENC logs no packet lines, so the session's own end counted before.
+def stamp(line):
+    m = re.match(r'\[\s*(\d+\.\d+)\]', line)
+    return float(m.group(1)) if m else None
+if fallbacks and taken and stamp(server_lines[fallbacks[0]]) is not None:
+    fallback_during_stream = stamp(server_lines[fallbacks[0]]) < int(taken[-1][3]) / 1e9 - 0.5
+# A frozen picture or an ended session: for each frame painted while the receiver was meant to show it, the time until a
+# taken picture shows that frame or a later one (numbers are 12 bits, unwrapped); none: the time to the window's end.
+frozen_seconds = None
+if taken and painted:
+    shown, previous, best = [], None, -1
+    for _, left, right, time in taken:
+        if left != right or int(left) < 0:
+            continue
+        n = int(left)
+        if previous is not None:
+            n += 4096 * round((previous - n) / 4096)
+        previous = n
+        best = max(best, n)
+        shown.append((int(time) / 1e9, best))
+    start = int(taken[0][3]) / 1e9
+    end = min(int(painted[-1][1]) / 1e9, start + seconds - 1.0)
+    frozen_seconds, k = 0.0, 0
+    for number, time in sorted((int(n), int(t) / 1e9) for n, t in painted):
+        if time < start or time > end - FREEZE_LIMIT:
+            continue
+        while k < len(shown) and shown[k][1] < number:
+            k += 1
+        frozen_seconds = max(frozen_seconds, (shown[k][0] if k < len(shown) else end) - time)
+    frozen_seconds = round(frozen_seconds, 3)
 distinct = {left for _, left, right, _ in taken if left == right and int(left) >= 0}
 result = {
     'row': row.name,
@@ -85,11 +123,12 @@ result = {
     'cpuSeconds': {'krdp': round(cpu.get('server', 0) / ticks, 1), 'kwin': round(cpu.get('kwin', 0) / ticks, 1),
                    'picture': round(cpu.get('picture', 0) / ticks, 1), 'receiver': round(summary.get('cpuSeconds', 0), 1)},
     'stationLoad': {'start': load_start, 'end': load_end},
+    'frozenSeconds': frozen_seconds,
 }
 # Both eyes equal is not enough: blocks read in the wrong place give the background's number in both eyes.
 # Every taken picture is a newer painted frame, so its number changes from picture to picture.
 enough = (duration > 0 and len(taken) / duration >= minimum and summary.get('eyesMatched', 0) >= 0.95 * len(taken)
-          and len(distinct) >= 0.9 * len(taken))
+          and len(distinct) >= 0.9 * len(taken) and frozen_seconds is not None and frozen_seconds <= FREEZE_LIMIT)
 if expect == 'h264-picture':
     passed = enough and not result['liveHevc'] and result['receiverHevcFrames'] == 0
 elif expect == 'hevc-picture':
