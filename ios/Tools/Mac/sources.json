@@ -2,7 +2,7 @@
   "repositories": {
     "kdeconnect-ios": "57d3725b5f76f71c5758dd10a0648d4d356fa476",
     "cardboard": "70da600d210dd88a631834f1d051e0a7dda79bc3",
-    "flat-headset": "a29a4db5650cb2ab451ca8608ed294c5656f0473"
+    "flat-headset": "02d8861f0bcb538c8b32051ceec25b70565b9ac2"
   },
   "ios-deploy": {
     "commit": "ed7de7792d28a5110242748649047a95c95ea917",
