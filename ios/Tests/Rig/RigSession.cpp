@@ -267,7 +267,9 @@ int main(int argc,char** argv) {
             // A side-by-side picture of another size than the panel (row 1034): each eye stands fitted in its half
             // (PictureFit.hpp), so the blocks are read at the eye's painted height scaled by the fit, from its corner.
             if(headset && !topBottom) {
-                const auto picture=headset->pictureSize();EyeFit fit;
+                auto picture=headset->pictureSize();EyeFit fit;
+                // The H.264 path: the desktop the session fits (RdpSession::desktopSize), as the HEVC path's picture size.
+                if(!picture.first){const auto d=session.desktopSize();picture={static_cast<std::uint32_t>(d>>32),static_cast<std::uint32_t>(d&0xffffffffu)};}
                 if(picture.first && (picture.first!=static_cast<std::uint32_t>(width) || picture.second!=static_cast<std::uint32_t>(height)) &&
                    fitEye(picture.first,picture.second,width,height,fit)){painted=static_cast<int>(picture.second);sx*=fit.scale;sy=fit.scale;fx=fit.x;fy=fit.y;}
             }

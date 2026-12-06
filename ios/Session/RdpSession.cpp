@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RdpSession.hpp"
+#include "EyeScaler.hpp"
 #include "GdiFrames.hpp"
 #include "PictureFit.hpp"
 #include "SessionLog.hpp"
@@ -62,6 +63,8 @@ std::int64_t milliseconds(){return std::chrono::duration_cast<std::chrono::milli
 struct RdpSession::Native {
     struct Context {rdpClientContext client;RdpSession* owner;};
     IWTSVirtualChannel* headsetChannel=nullptr; // Used only on FreeRDP's dynamic channel thread.
+    // The H.264 path's fit of a desktop of another size (row 1034); used only on FreeRDP's update thread.
+    EyeScaler eyeScaler;std::vector<std::uint8_t> fitted;bool fitFailedTold=false;
     static void headsetWrite(RdpSession* o,const std::vector<std::uint8_t>& reply) {
         auto* channel=o->native_->headsetChannel;
         if(reply.empty() || !channel)return;
@@ -190,6 +193,7 @@ struct RdpSession::Native {
         }
         if(width!=static_cast<UINT32>(o->grant_->width_) || height!=static_cast<UINT32>(o->grant_->height_))
             SessionLog::shared().write("desktop of "+desktop+" fitted to the panel of "+panel+": each eye "+std::to_string(fit.width)+"x"+std::to_string(fit.height)+" at "+std::to_string(fit.x)+","+std::to_string(fit.y));
+        o->desktopSize_=(static_cast<std::uint64_t>(width)<<32)|height;
         if(c->gdi && (static_cast<UINT32>(c->gdi->width)!=width || static_cast<UINT32>(c->gdi->height)!=height))return gdi_resize(c->gdi,width,height);
         return TRUE;
     }
@@ -197,7 +201,14 @@ struct RdpSession::Native {
     static BOOL endPaint(rdpContext* c) {
         auto* o=reinterpret_cast<Context*>(c)->owner;
         if(o->stopped_ || !o->grant_->valid())return FALSE;
-        return endGdiPaint(c->gdi,*o->frames_);
+        auto& n=*o->native_;
+        const auto panelWidth=static_cast<std::uint32_t>(o->grant_->width_),panelHeight=static_cast<std::uint32_t>(o->grant_->height_);
+        return endGdiPaint(c->gdi,*o->frames_,panelWidth,panelHeight,[&](const std::uint8_t* pixels,std::size_t stride,std::uint32_t width,std::uint32_t height)
+            -> const std::vector<std::uint8_t>* {
+            if(n.eyeScaler.fit(pixels,stride,width,height,panelWidth,panelHeight,n.fitted))return &n.fitted;
+            if(!n.fitFailedTold){n.fitFailedTold=true;SessionLog::shared().write("desktop of "+std::to_string(width)+"x"+std::to_string(height)+" could not be fitted to the panel");}
+            return nullptr;
+        });
     }
     static BOOL softwarePermission(void* user,H264_SOFTWARE_REASON reason) {
         auto* o=static_cast<RdpSession*>(user);

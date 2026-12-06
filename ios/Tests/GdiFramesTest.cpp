@@ -34,6 +34,20 @@ int main() {
         auto fitted=other.take();assert(fitted && fitted->width==4 && fitted->height==8);
         for(unsigned y=0;y<8;++y)for(unsigned x=0;x<4;++x){const auto* pixel=fitted->pixels.data()+(y*4+x)*4;assert(pixel[0]==((y==3 || y==4)?(x<2?10:200):0) && pixel[3]==255);}
     }
+    // Row 1034, continuation 8: with a fit given, a desktop of the panel's size is published as it is and the fit is not
+    // called; one of another size is published as the fit returns it; a fit that cannot fit fails the paint.
+    {
+        int calls=0;std::vector<std::uint8_t> fittedPicture(4*8*4,77);
+        auto fit=[&](const std::uint8_t*,std::size_t stride,std::uint32_t w,std::uint32_t h)->const std::vector<std::uint8_t>*{++calls;assert(stride==g->stride && w==8 && h==4);return &fittedPicture;};
+        assert(gdi_InvalidateRegion(g->primary->hdc,0,0,8,4));assert(endGdiPaint(g,frames,8,4,fit) && calls==0);
+        assert(frames.take());
+        assert(gdi_InvalidateRegion(g->primary->hdc,0,0,8,4));assert(endGdiPaint(g,other,4,8,fit) && calls==1);
+        auto f=other.take();assert(f && f->width==4 && f->height==8 && f->pixels==fittedPicture);
+        assert(gdi_InvalidateRegion(g->primary->hdc,0,0,8,4));
+        assert(!endGdiPaint(g,other,4,8,[](const std::uint8_t*,std::size_t,std::uint32_t,std::uint32_t)->const std::vector<std::uint8_t>*{return nullptr;}));
+        assert(beginGdiPaint(g) && endGdiPaint(g,other,4,8,fit) && calls==1); // nothing painted, nothing fitted
+        assert(gdi_InvalidateRegion(g->primary->hdc,0,0,8,4));
+    }
     frames.close();assert(!endGdiPaint(g,frames) && !frames.take());
     gdi_free(context->instance);freerdp_client_context_free(context);
     std::cout<<"PASS: real FreeRDP GDI BGRA surface through production paint handoff, forty eye pairs, dirty-region reset, empty paint, wrong extent and closed receiver; no connection\n";
