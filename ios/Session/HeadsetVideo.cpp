@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "HeadsetVideo.hpp"
 #include "SessionLog.hpp"
+#include "PictureFit.hpp"
 #include <algorithm>
 namespace flatheadset {
 namespace {
@@ -21,8 +22,24 @@ HeadsetVideo::HeadsetVideo(Codec codec,std::shared_ptr<Frames> frames,std::uint3
 bool HeadsetVideo::decline(const std::uint8_t* data,const std::string& reason,std::vector<std::uint8_t>& reply) {
     state_=State::Declined;decoder_.reset();declinedPending_=true;declinedReason_=reason;
     SessionLog::shared().write("headset video: Automatic: HEVC cannot be used on this phone ("+reason+"); the computer is told to stop it, H.264 is shown and the person is told");
-    answer(data,5,0,reply);
+    stop(data,reason,reply);
     return true;
+}
+void HeadsetVideo::stop(const std::uint8_t* data,const std::string& reason,std::vector<std::uint8_t>& reply) const {
+    answer(data,5,0,reply);
+    if(!anySizeOffer_ || reason.empty())return;
+    // What this phone takes: VideoToolbox has no query for the largest picture it decodes, so the panel the pictures are
+    // fitted to and the last size it decoded in this session are said.
+    std::string text=reason+"; this phone's panel is "+std::to_string(width_)+"x"+std::to_string(height_)+
+        (shownWidth_?", it decoded "+std::to_string(shownWidth_)+"x"+std::to_string(shownHeight_)+" in this session":"");
+    std::size_t cut=std::min(text.size(),MaxStopReason);
+    while(cut && cut<text.size() && (static_cast<unsigned char>(text[cut])&0xC0)==0x80)--cut; // whole UTF-8 characters
+    reply.insert(reply.end(),text.begin(),text.begin()+static_cast<std::ptrdiff_t>(cut));
+    put(reply,7,static_cast<std::uint32_t>(cut));
+}
+void HeadsetVideo::failedStop(const std::uint8_t* data,std::vector<std::uint8_t>& reply) const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    stop(data,failure_,reply);
 }
 bool HeadsetVideo::declinedNotice(std::string& reason) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -39,6 +56,9 @@ HeadsetVideo::State HeadsetVideo::state() const {std::lock_guard<std::mutex> loc
 std::string HeadsetVideo::failure() const {std::lock_guard<std::mutex> lock(mutex_);return failure_;}
 HeadsetVideo::Timing HeadsetVideo::timing() const {std::lock_guard<std::mutex> lock(mutex_);return timing_;}
 std::string HeadsetVideo::decoderName() const {std::lock_guard<std::mutex> lock(mutex_);return decoder_?decoder_->name():std::string();}
+std::pair<std::uint32_t,std::uint32_t> HeadsetVideo::pictureSize() const {
+    std::lock_guard<std::mutex> lock(mutex_);return shownWidth_?std::make_pair(shownWidth_,shownHeight_):std::make_pair(pictureWidth_,pictureHeight_);
+}
 void HeadsetVideo::close() {std::lock_guard<std::mutex> lock(mutex_);if(state_!=State::Failed)state_=State::Closed;decoder_.reset();}
 void HeadsetVideo::graphicsConfirmed(std::vector<std::uint8_t>& reply) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -90,32 +110,65 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     }
     if(state_==State::WaitingForOffer) {
         if(kind!=1)return fail("an HEVC frame came before the computer's offer");
-        offered_=true;
+        offered_=true;anySizeOffer_=(flags&OfferAnySize)!=0;
         if(sequence!=0 || size!=HeaderSize)return fail("the computer's HEVC offer is malformed");
-        if(width!=width_ || height!=height_ || rate<1000 || rate>240000)
+        // A picture of another size than the panel is taken and fitted, eye by eye (PictureFit.hpp); one that cannot be
+        // split into two eyes is refused with both sizes named.
+        EyeFit fit;
+        if(!fitEye(width,height,width_,height_,fit) || rate<1000 || rate>240000)
             return fail("the computer offered HEVC at "+std::to_string(width)+"x"+std::to_string(height)+" and "+std::to_string(rate)+" mHz for a panel of "+
                         std::to_string(width_)+"x"+std::to_string(height_));
         std::string reason;
         auto decoder=decoders_?decoders_():nullptr;
         if(!decoder)return codec_==Codec::Automatic?decline(data,"no HEVC decoder",reply):fail("no HEVC decoder");
         if(!decoder->open(width,height,rate,reason))return codec_==Codec::Automatic?decline(data,reason,reply):fail(reason);
-        decoder_=std::move(decoder);rate_=rate;sequence_=0;state_=State::Streaming;
+        decoder->setOutput(width_,height_);
+        decoder_=std::move(decoder);rate_=rate;sequence_=0;pictureWidth_=width;pictureHeight_=height;state_=State::Streaming;
+        const std::uint32_t ready=(flags&OfferAnySize)?ReadyAnySize:Ready;
         SessionLog::shared().write("headset video: HEVC Main "+std::to_string(width)+"x"+std::to_string(height)+" at "+std::to_string(rate)+" mHz, decoded by "+decoder_->name()+
+            (width!=width_ || height!=height_?", fitted to the panel of "+std::to_string(width_)+"x"+std::to_string(height_):std::string())+
+            (ready==ReadyAnySize?"; pictures of another size are taken":"")+
             (graphicsConfirmed_?"":"; ready once the desktop's graphics pipeline is confirmed"));
-        if(graphicsConfirmed_)answer(data,2,1,reply);else answer(data,2,1,pendingReady_);
+        if(graphicsConfirmed_)answer(data,2,ready,reply);else answer(data,2,ready,pendingReady_);
         return true;
     }
     // Streaming.
     if(kind!=3)return fail(kind==1?"a second HEVC offer came during the stream":"an unknown headset video message ("+std::to_string(kind)+")");
-    if(width!=width_ || height!=height_ || rate!=rate_ || sequence!=sequence_+1 || size==HeaderSize)
-        return fail("an HEVC frame changed its size, rate or order");
+    if(rate!=rate_ || sequence!=sequence_+1 || size==HeaderSize)
+        return fail("an HEVC frame changed its rate or order");
     if(sequence_==0 && !(flags&1))return fail("the first HEVC frame is not a key frame");
+    if(width!=pictureWidth_ || height!=pictureHeight_) {
+        // A new picture size starts at a key frame: the decoder opens again at that size and the picture goes on,
+        // fitted to the panel. A size that cannot be shown is told with both sizes, as the offer's is.
+        const std::string named=std::to_string(width)+"x"+std::to_string(height);
+        if(!(flags&1))return fail("an HEVC frame changed its size to "+named+" outside a key frame");
+        EyeFit fit;
+        if(!fitEye(width,height,width_,height_,fit))return fail("the computer sent HEVC at "+named+" for a panel of "+std::to_string(width_)+"x"+std::to_string(height_));
+        std::string reason;
+        const auto opening=std::chrono::steady_clock::now();
+        auto decoder=decoders_?decoders_():nullptr;
+        if(!decoder || !decoder->open(width,height,rate_,reason)) {
+            if(!decoder)reason="no HEVC decoder";
+            reason="the decoder could not take the new picture size "+named+" ("+reason+")";
+            return codec_==Codec::Automatic?decline(data,reason,reply):fail(reason);
+        }
+        decoder->setOutput(width_,height_);
+        decoder_=std::move(decoder);
+        SessionLog::shared().write("headset video: the picture is "+named+" from frame "+std::to_string(sequence)+" (it was "+std::to_string(pictureWidth_)+"x"+
+            std::to_string(pictureHeight_)+"), fitted to the panel of "+std::to_string(width_)+"x"+std::to_string(height_)+"; the decoder opened again in "+
+            std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-opening).count()/1000.0).substr(0,6)+" ms");
+        pictureWidth_=width;pictureHeight_=height;
+    }
     const auto started=std::chrono::steady_clock::now();
     std::string reason;
     auto* decoder=decoder_.get();
     lock.unlock(); // The session may read the state while the frame decodes; only this channel's thread writes it.
     if(!decoder->decode(data+HeaderSize,size-HeaderSize,flags&1,picture_,reason)) {
         lock.lock();
+        // The first picture of a size the decoder did not take: told with the size asked and the size it took before.
+        if(width!=shownWidth_ || height!=shownHeight_)
+            reason="the decoder could not decode HEVC at "+std::to_string(width)+"x"+std::to_string(height)+" ("+reason+")"+
+                   (shownWidth_?"; it decoded "+std::to_string(shownWidth_)+"x"+std::to_string(shownHeight_)+" before":"");
         return codec_==Codec::Automatic && state_==State::Streaming?decline(data,reason,reply):fail(reason);
     }
     std::uint64_t published=0;
@@ -129,6 +182,13 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     if(!taken)return fail("the decoded HEVC picture was not presented in time");
     if(state_!=State::Streaming)return state_!=State::Failed;
     sequence_=sequence;
+    // The picture as decoded: a server before KRdp +stereo3d17 changes the size in the stream without a new header.
+    const auto shown=decoder->pictureSize();
+    if(shown.first!=shownWidth_ || shown.second!=shownHeight_) {
+        if(shownWidth_)SessionLog::shared().write("headset video: the decoder's picture is "+std::to_string(shown.first)+"x"+std::to_string(shown.second)+" from frame "+
+            std::to_string(sequence)+" (it was "+std::to_string(shownWidth_)+"x"+std::to_string(shownHeight_)+"), fitted to the panel of "+std::to_string(width_)+"x"+std::to_string(height_));
+        shownWidth_=shown.first;shownHeight_=shown.second;
+    }
     const double spent=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
     ++timing_.frames;timing_.sumMilliseconds+=spent;timing_.maxMilliseconds=std::max(timing_.maxMilliseconds,spent);
     if(sequence<=3 || sequence%300==0)SessionLog::shared().write("headset video: HEVC frame "+std::to_string(sequence)+" decoded and presented in "+std::to_string(static_cast<int>(spent))+" ms");

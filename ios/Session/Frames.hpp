@@ -26,6 +26,7 @@ public:
     void close();
     bool active() const;
 private:
+    bool publishFitted(const uint8_t* pixels,size_t size,size_t stride,uint32_t width,uint32_t height,uint64_t* published) noexcept;
     const uint32_t width_,height_;
     mutable std::mutex mutex_;
     bool active_=true, paused_=false;

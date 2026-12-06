@@ -107,6 +107,11 @@ if(NOT APPLE)
   # Static archives in dependency order (FFMPEG_LIBRARIES lists libswscale after libavutil).
   target_link_libraries(headset-video-test PRIVATE "${AVCODEC_LIBRARIES}" "${SWSCALE_LIBRARIES}" "${AVUTIL_LIBRARIES}" Threads::Threads m)
   add_test(NAME headset-video COMMAND headset-video-test "${CMAKE_CURRENT_SOURCE_DIR}/../Tests/headset-video.rec")
+  # The H.264 path's fit of a desktop of another size (row 1034): each eye into its half, area or linear, fixed point.
+  add_executable(eye-scaler-test ../Tests/EyeScalerTest.cpp)
+  target_compile_features(eye-scaler-test PRIVATE cxx_std_17)
+  target_compile_options(eye-scaler-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+  add_test(NAME eye-scaler COMMAND eye-scaler-test)
   add_executable(gdi-frames-test ../Session/Frames.cpp ../Tests/GdiFramesTest.cpp)
   target_compile_features(gdi-frames-test PRIVATE cxx_std_17)
   target_compile_options(gdi-frames-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

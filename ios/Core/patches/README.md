@@ -30,3 +30,6 @@ Use a freshly extracted pinned source tree when replacing an earlier revision of
 The core archive includes this directory beside sources.json, so its provenance includes the local change.
 FreeRDP's default branch and VideoToolbox commits/pull requests were checked on 2026-11-20; they do not supply this receiver's per-session user choice.
 FreeRDP authors and license remain in the source and packaged FreeRDP license.
+
+`0003-c23-fix-gcc-compatibility-issues.patch` is FreeRDP's own commit 5f89037488aa6288e613564c0f653b6f81008bb2 by Armin Novak ("[c23] fix gcc compatibility issues", master since 2026-08-31, in no release up to 3.31.0), carried unchanged.
+Under C23, which GCC 16 compiles as `-std=gnu2x`, 3.28.0's `WINPR_LOCAL` stayed `__attribute__((visibility("hidden")))` while `WINPR_ATTR_MALLOC` became `[[gnu::malloc(...)]]`, and GCC refuses a standard attribute after a GNU one (`winpr/libwinpr/utils.h:33: expected identifier or '(' before 'WCHAR'`), so the host core could be built with clang only.

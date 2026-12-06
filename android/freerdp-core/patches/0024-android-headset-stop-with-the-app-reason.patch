@@ -1,0 +1,114 @@
+Description: send the app's refusal as the headset channel's stop, with its reason
+ When the app refuses an HEVC offer or frame (its decoder cannot take the
+ picture), the glue set a channel error and the computer saw only the channel
+ go away. Now the computer gets the channel's own stop message (kind 5); after
+ an offer that carried OfferAnySize (2, KRdp +stereo3d17) its payload is the
+ app's reason, UTF-8, at most 1024 bytes: what was asked and what this phone's
+ decoder takes. An older computer, whose offer has no such flag, gets the
+ header alone, as it reads it. A malformed message from the computer and the
+ computer's own stop of a selected HEVC stream still end the channel as before
+ (row 1034, continuation 8).
+Author: Daniel Campos Ramos
+Origin: other, Sparky-OS flat-headset row 1034, on the FreeRDP project's Android client
+Forwarded: not-needed
+Last-Update: 2026-12-06
+
+--- a/client/Android/Studio/freeRDPCore/src/main/cpp/android_headset.c
++++ b/client/Android/Studio/freeRDPCore/src/main/cpp/android_headset.c
+@@ -10,7 +10,9 @@
+ #define HEADSET_HEADER 36
+ #define HEADSET_LIMIT (8 * 1024 * 1024)
+ typedef struct { GENERIC_DYNVC_PLUGIN base; rdpContext* context; } HeadsetPlugin;
+-typedef struct { GENERIC_CHANNEL_CALLBACK base; BOOL failed; UINT32 sequence; } HeadsetCallback;
++#define HEADSET_OFFER_ANY_SIZE 2
++#define HEADSET_STOP_REASON 1024
++typedef struct { GENERIC_CHANNEL_CALLBACK base; BOOL failed; UINT32 sequence; UINT32 offerFlags; } HeadsetCallback;
+ 
+ static UINT32 headset_word(const BYTE* p) {
+     return p[0] | ((UINT32)p[1] << 8) | ((UINT32)p[2] << 16) | ((UINT32)p[3] << 24);
+@@ -31,6 +33,25 @@
+     if (attached) jni_detach_thread();
+     return result;
+ }
++// The app's reason for its last failure, UTF-8, at most HEADSET_STOP_REASON bytes into TEXT; 0 when it has none.
++static size_t headset_reason(HeadsetCallback* callback, BYTE* text) {
++    HeadsetPlugin* plugin = (HeadsetPlugin*)callback->base.plugin;
++    JNIEnv* env = NULL;
++    const jboolean attached = jni_attach_thread(&env);
++    if (!env) return 0;
++    size_t length = 0;
++    jbyteArray data = (*env)->NewByteArray(env, HEADSET_STOP_REASON);
++    if (data) {
++        const int result = freerdp_callback_int_result("OnHeadsetRefusal", "(J[B)I", (jlong)plugin->context->instance, data);
++        if (result > 0 && result <= HEADSET_STOP_REASON) {
++            (*env)->GetByteArrayRegion(env, data, 0, result, (jbyte*)text);
++            length = (size_t)result;
++        }
++        (*env)->DeleteLocalRef(env, data);
++    }
++    if (attached) jni_detach_thread();
++    return length;
++}
+ static UINT headset_received(IWTSVirtualChannelCallback* iface, wStream* stream) {
+     HeadsetCallback* c = (HeadsetCallback*)iface;
+     const BYTE* p = Stream_Pointer(stream);
+@@ -44,7 +65,23 @@
+     // Deliver a host rejection to the selected decoder; do not silently resume AVC.
+     BOOL valid = (kind == 1 && seq == 0 && size == HEADSET_HEADER && c->sequence == 0)
+         || (kind == 3 && seq == c->sequence + 1 && size > HEADSET_HEADER);
++    if (kind == 1 && valid) c->offerFlags = headset_word(p + 24);
+     const int result = headset_java(c, p, size);
++    if (result < 0 && valid) {
++        // The app refused this offer or frame (its decoder cannot take the picture) and tells the person. The computer
++        // gets the channel's stop with the app's reason after the header when its offer carried OfferAnySize (KRdp
++        // +stereo3d17); an older computer gets the header alone, as it reads it. The session's own RDP goes on.
++        BYTE reply[HEADSET_HEADER + HEADSET_STOP_REASON];
++        memcpy(reply, p, HEADSET_HEADER);
++        const size_t reason = (c->offerFlags & HEADSET_OFFER_ANY_SIZE) ? headset_reason(c, reply + HEADSET_HEADER) : 0;
++        headset_put(reply + 4, 5);
++        headset_put(reply + 24, 0);
++        headset_put(reply + 28, (UINT32)reason);
++        c->failed = TRUE;
++        if (c->base.channel->Write(c->base.channel, (ULONG)(HEADSET_HEADER + reason), reply, NULL) != CHANNEL_RC_OK)
++            headset_java(c, NULL, 0);
++        return CHANNEL_RC_OK;
++    }
+     if (result < 0 || (!valid && kind != 5)) {
+         HeadsetPlugin* plugin = (HeadsetPlugin*)c->base.plugin;
+         c->failed = TRUE;
+--- a/client/Android/Studio/freeRDPCore/src/main/java/com/freerdp/freerdpcore/presentation/SessionActivity.java
++++ b/client/Android/Studio/freeRDPCore/src/main/java/com/freerdp/freerdpcore/presentation/SessionActivity.java
+@@ -786,6 +786,8 @@
+ 
+ 	@Override public int OnHeadsetPacket(byte[] packet) { return onHeadsetPacket(packet); }
+ 	protected int onHeadsetPacket(byte[] packet) { return 0; }
++	@Override public int OnHeadsetRefusal(byte[] text) { return onHeadsetRefusal(text); }
++	protected int onHeadsetRefusal(byte[] text) { return 0; }
+ 
+ 	protected void onDesktopFrame(Bitmap frame)
+ 	{
+--- a/client/Android/Studio/freeRDPCore/src/main/java/com/freerdp/freerdpcore/services/LibFreeRDP.java
++++ b/client/Android/Studio/freeRDPCore/src/main/java/com/freerdp/freerdpcore/services/LibFreeRDP.java
+@@ -717,6 +717,14 @@
+ 		return s.getUIEventListener().OnHeadsetPacket(packet);
+ 	}
+ 
++	// The app's reason for refusing the headset video's last message, UTF-8 into TEXT; returns its length.
++	private static int OnHeadsetRefusal(long inst, byte[] text)
++	{
++		SessionState s = GlobalApp.getSession(inst);
++		if (s == null || s.getUIEventListener() == null) return 0;
++		return s.getUIEventListener().OnHeadsetRefusal(text);
++	}
++
+ 	private static void OnGraphicsUpdate(long inst, int x, int y, int width, int height)
+ 	{
+ 		SessionState s = GlobalApp.getSession(inst);
+@@ -895,6 +903,7 @@
+ 		boolean OnExperimentalFeature(int feature);
+ 
+ 		default int OnHeadsetPacket(byte[] packet) { return 0; }
++		default int OnHeadsetRefusal(byte[] text) { return 0; }
+ 
+ 		void OnGraphicsUpdate(int x, int y, int width, int height);
+ 

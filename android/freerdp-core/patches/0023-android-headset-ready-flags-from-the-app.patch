@@ -1,0 +1,28 @@
+Description: answer the headset video offer with the app's own ready flags
+ The app answers an offer that carries OfferAnySize (2) with ReadyAnySize (3):
+ it takes HEVC pictures whose size is not the panel's, and a new size within
+ the session at a key frame (row 1034). The glue counted only 1 as accepted
+ and always wrote 1, so a 3 would have stopped the channel. Frames are still
+ acknowledged only when the app returns 1.
+Author: Daniel Campos Ramos
+Origin: other, Sparky-OS flat-headset row 1034, on the FreeRDP project's Android client
+Forwarded: not-needed
+Last-Update: 2026-12-06
+
+--- a/client/Android/Studio/freeRDPCore/src/main/cpp/android_headset.c
++++ b/client/Android/Studio/freeRDPCore/src/main/cpp/android_headset.c
+@@ -53,10 +53,12 @@
+         return ERROR_INTERNAL_ERROR;
+     }
+     if (kind == 5) { c->failed = TRUE; return CHANNEL_RC_OK; }
+-    const int accepted = result == 1;
++    // An offer is answered with the app's ready flags: 1 (Ready) or 3 (ReadyAnySize, KRdp +stereo3d17: pictures of
++    // another size are taken); a frame is acknowledged when the app returns 1.
++    const int accepted = result == 1 || (kind == 1 && result == 3);
+     BYTE reply[HEADSET_HEADER]; memcpy(reply, p, sizeof(reply));
+     headset_put(reply + 4, accepted ? (kind == 1 ? 2 : 4) : 5);
+-    headset_put(reply + 24, accepted && kind == 1 ? 1 : 0);
++    headset_put(reply + 24, accepted && kind == 1 ? (UINT32)result : 0);
+     headset_put(reply + 28, 0);
+     if (!accepted) { c->failed = TRUE; headset_java(c, NULL, 0); }
+     else c->sequence = seq;

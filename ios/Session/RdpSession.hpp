@@ -27,6 +27,9 @@ public:
     std::shared_ptr<Frames> frames() const {return frames_;}
     std::shared_ptr<DecoderChoice> decoderChoice() const {return decoderChoice_;}
     std::shared_ptr<HeadsetVideo> headsetVideo() const {return headset_;}
+    // The desktop's size on the graphics pipeline (H.264), width in the high 32 bits; 0 before the first. A size other than
+    // the panel's is fitted to it, each eye by one factor (row 1034).
+    std::uint64_t desktopSize() const {return desktopSize_.load();}
     std::shared_ptr<PoseLink> pose() const {return pose_;}
     // Why HEVC could not be used, in the words the person reads; empty unless the failure is Codec.
     std::string codecFailure() const;
@@ -58,6 +61,7 @@ private:
     std::atomic<Failure> failure_{Failure::None};
     std::atomic<std::uint32_t> error_{0};
     std::atomic<bool> sizeRefused_{false};
+    std::atomic<std::uint64_t> desktopSize_{0};
     void run();
 };
 }

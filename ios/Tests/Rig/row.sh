@@ -21,16 +21,23 @@ export HOME="$out/home" XDG_RUNTIME_DIR="$out/run" LANG=C.UTF-8 KWIN_DISABLE_VUL
 export KWIN_WAYLAND_NO_PERMISSION_CHECKS=1
 export QT_LOGGING_RULES=${FH_RIG_LOG_RULES:-'org.kde.krdp*=true;kpipewire*=true;kwin_*.debug=false'}
 [ -n "${FH_RIG_RENDER_NODE:-}" ] && export KWIN_RENDER_NODES="$FH_RIG_RENDER_NODE"
+# FH_RIG_TIMESTAMPS=1: every Qt message carries the time since boot (the clock of receiver-frames.log and the steps).
+[ "${FH_RIG_TIMESTAMPS:-0}" = 1 ] && export QT_MESSAGE_PATTERN='[%{time boot}] %{category}: %{message}'
 case "$link" in
   native) decoded=1920x1080 ;; sbs-720) decoded=2560x720 ;; tb-720) decoded=1280x1440 ;;
   tb-half-720|sbs-half-720) decoded=1280x720 ;; *) echo "unknown link $link" >&2; exit 2 ;;
 esac
+# FH_RIG_RECEIVER_PANEL=WxH: the receiver's own panel (its grant) differs from what KRdp sends, as a phone's panel
+# differs from a link format's picture (a 2560x720 sbs-720 picture on a 1920x1080 phone) or from a smaller transmission.
+decoded=${FH_RIG_RECEIVER_PANEL:-$decoded}
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$out/key.pem" -out "$out/cert.pem" -subj /CN=is762i-rig -days 1 > "$out/certificate.log" 2>&1
 head -c 18 /dev/urandom | base64 > "$out/password"; chmod 600 "$out/password"
 python3 -I - "$out/panel.json" "$link" <<'PANEL'
-import json, sys
+import json, os, sys
 panel = dict(version=1, identity='is762i-panel', name='Flat Headset rig', width=1920, height=1080, refreshMilliHz=60000,
              scale=1, widthMm=0, heightMm=0, splitEye=True, lensProfile='none')
+if os.environ.get('FH_RIG_ANY_SIZE') == '1':
+    panel['anySize'] = True
 if sys.argv[2] != 'native':
     panel.update(version=2, linkFormat=sys.argv[2])
 json.dump(panel, open(sys.argv[1], 'w'))

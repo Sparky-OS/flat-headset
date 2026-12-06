@@ -5,6 +5,11 @@
 # rdpsnd-common, which it does not install, so find_package cannot load it.
 cmake_minimum_required(VERSION 3.28)
 project(FlatHeadsetRig LANGUAGES C CXX)
+# The app ships optimised; a rig row measures the session code as it ships. Without a build type the session was compiled
+# at -O0, and a per-pixel loop on FreeRDP's thread looked like the app's limit (row 1034, continuation 8).
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
 set(FH_CORE_BUILD "" CACHE PATH "The build root given to build_core.sh host")
 set(prefix "${FH_CORE_BUILD}/install")
 set(sound "${FH_CORE_BUILD}/freerdp/freerdp/channels/rdpsnd/common/librdpsnd-common.a")

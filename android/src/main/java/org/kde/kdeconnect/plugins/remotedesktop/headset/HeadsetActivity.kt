@@ -97,6 +97,7 @@ class HeadsetActivity : SessionActivity() {
     }
 
     override fun onHeadsetPacket(packet: ByteArray): Int = video?.receive(packet) ?: 0
+    override fun onHeadsetRefusal(text: ByteArray): Int = video?.stopReason(text) ?: 0
 
     override fun onDesktopFrame(frame: Bitmap) {
         if (failureResult != null || video?.active == true ||

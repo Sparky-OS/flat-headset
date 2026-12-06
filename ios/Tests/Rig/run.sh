@@ -33,6 +33,18 @@
 #   FH_RIG_PICTURE_LOG_RULES  optional QT_LOGGING_RULES for the picture alone (for example qt.qpa.wayland*=true)
 #   FH_RIG_AT_SCRIPT    optional host path of a script run inside the row FH_RIG_AT seconds (default 10) into the session,
 #                       with the row folder as its argument (Display Settings' tools against the panel, a mode change)
+#   FH_RIG_TIMESTAMPS   1: every Qt message of KWin, KRdp and KPipeWire carries the time since boot
+#   FH_RIG_RECEIVER_PANEL  optional WxH: the receiver's own panel when it differs from the picture KRdp sends
+#   FH_RIG_ANY_SIZE=1   the panel descriptor carries "anySize": true, as the apps of flat-headset order1034 send it (kdeconnect
+#                       echoes the app's descriptor; the rig writes its own), so KRdp +17 asks no size and KWin sends its
+#                       transmission size; unset, the rig stands in for an older app
+#   FH_RIG_DECODER_REFUSES optional WxH: the receiver's decoder refuses to open a picture larger than WxH (a phone whose
+#                       decoder takes less), for the refusal and the stop that tells the computer why
+#   FH_RIG_MEMORY=1     every file the row writes while it runs goes to a tmpfs of the container (/outm), copied to
+#                       the row folder after the row ends: no row file waits on a disk's journal (row 1034, continuation 7)
+#   FH_RIG_WRITE_DIR    the same with a host folder instead of the tmpfs (the control: the row's files on that disk)
+#   FH_RIG_SOURCE_PICTURES optional WxH[,WxH]: output pictures KWin may fit into the stream (row 1034); the receiver
+#                       also reads the frame number where each would stand
 #   FH_RIG_KRDP         optional host folder of a KRdp build (its bin/ holds krdpserver and libKRdp): the row runs that
 #                       krdpserver with its libraries first, instead of the image's installed KRdp
 set -euo pipefail
@@ -64,14 +76,19 @@ if [ -n "${FH_RIG_CDI:-}" ]; then
 elif [ -n "${FH_RIG_RENDER_NODE:-}" ]; then
   device=(--device "$FH_RIG_RENDER_NODE" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")
 fi
+memory=() command='nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?'
+if [ "${FH_RIG_MEMORY:-0}" = 1 ] || [ -n "${FH_RIG_WRITE_DIR:-}" ]; then
+  if [ -n "${FH_RIG_WRITE_DIR:-}" ]; then mkdir -p "$FH_RIG_WRITE_DIR/$row"; memory=(--mount "type=bind,src=$FH_RIG_WRITE_DIR/$row,dst=/outm"); else memory=(--tmpfs /outm:rw,exec,size=1g,mode=1777); fi
+  command='cp -a /out/. /outm/; nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /outm "$2" "$3" "$4"; rc=$?; cp -a /outm/. /out/; exit $rc'
+fi
 docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 4 --user "$(id -u):$(id -g)" "${device[@]}" "${tracked[@]}" \
   --mount "type=bind,src=$rig,dst=/rig,readonly" --mount "type=bind,src=$FH_RIG_BIN,dst=/rig-bin,readonly" \
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
   -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
   -e FH_RIG_DUMP_EVERY="${FH_RIG_DUMP_EVERY:-0}" -e FH_RIG_DUMP_MAX="${FH_RIG_DUMP_MAX:-40}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
-  -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
+  ${FH_RIG_ANY_SIZE:+-e "FH_RIG_ANY_SIZE=$FH_RIG_ANY_SIZE"} ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} ${FH_RIG_DECODER_REFUSES:+-e "FH_RIG_DECODER_REFUSES=$FH_RIG_DECODER_REFUSES"} ${FH_RIG_SOURCE_PICTURES:+-e "FH_RIG_SOURCE_PICTURES=$FH_RIG_SOURCE_PICTURES"} -e FH_RIG_TIMESTAMPS="${FH_RIG_TIMESTAMPS:-0}" -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
   ${FH_RIG_PICTURE_LOG_RULES:+-e "FH_RIG_PICTURE_LOG_RULES=$FH_RIG_PICTURE_LOG_RULES"} \
-  "$image" bash -c 'nice -n 10 timeout "$1" dbus-run-session -- bash /rig/row.sh /out "$2" "$3" "$4"; exit $?' row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
+  "${memory[@]}" "$image" bash -c "$command" row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")
 status=$(docker wait "$name")
 docker logs "$name" > "$FH_RIG_OUT/$row/container.log" 2>&1 || true

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RdpSession.hpp"
+#include "EyeScaler.hpp"
 #include "GdiFrames.hpp"
+#include "PictureFit.hpp"
 #include "SessionLog.hpp"
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
@@ -61,6 +63,8 @@ std::int64_t milliseconds(){return std::chrono::duration_cast<std::chrono::milli
 struct RdpSession::Native {
     struct Context {rdpClientContext client;RdpSession* owner;};
     IWTSVirtualChannel* headsetChannel=nullptr; // Used only on FreeRDP's dynamic channel thread.
+    // The H.264 path's fit of a desktop of another size (row 1034); used only on FreeRDP's update thread.
+    EyeScaler eyeScaler;std::vector<std::uint8_t> fitted;bool fitFailedTold=false;
     static void headsetWrite(RdpSession* o,const std::vector<std::uint8_t>& reply) {
         auto* channel=o->native_->headsetChannel;
         if(reply.empty() || !channel)return;
@@ -95,8 +99,8 @@ struct RdpSession::Native {
         const bool kept=o->headset_->receive(data,size,reply);
         if(!kept && size>=HeadsetVideo::HeaderSize) {
             // The computer is told to stop the HEVC stream, then the session ends and the person is told why.
-            reply.assign(data,data+HeadsetVideo::HeaderSize);
-            for(int i=0;i<4;++i){reply[4+i]=static_cast<std::uint8_t>(i==0?5:0);reply[24+i]=0;reply[28+i]=0;}
+            // After an any-size offer the stop carries the reason and what this phone takes (HeadsetVideo::failedStop).
+            o->headset_->failedStop(data,reply);
         }
         headsetWrite(o,reply);
         if(!kept)o->headsetFailed();
@@ -177,18 +181,34 @@ struct RdpSession::Native {
     }
     static BOOL resize(rdpContext* c) {
         auto* o=reinterpret_cast<Context*>(c)->owner;
-        // Native-panel v1 is an exact full-panel pair, never a resized eye.
+        // A desktop of the panel's size is shown as it is; one of another size (a server whose stream follows a mode
+        // change, row 1034) is fitted, each eye by one factor in its half (Frames::publish), as the HEVC path does.
         const UINT32 width=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopWidth),height=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopHeight);
-        if(width==static_cast<UINT32>(o->grant_->width_) && height==static_cast<UINT32>(o->grant_->height_))return TRUE;
-        o->sizeRefused_=true;
-        SessionLog::shared().write("desktop of "+std::to_string(width)+"x"+std::to_string(height)+" refused: the panel is "+std::to_string(o->grant_->width_)+"x"+std::to_string(o->grant_->height_));
-        return FALSE;
+        const std::string panel=std::to_string(o->grant_->width_)+"x"+std::to_string(o->grant_->height_),desktop=std::to_string(width)+"x"+std::to_string(height);
+        EyeFit fit;
+        if(!fitEye(width,height,static_cast<std::uint32_t>(o->grant_->width_),static_cast<std::uint32_t>(o->grant_->height_),fit)) {
+            o->sizeRefused_=true;
+            SessionLog::shared().write("desktop of "+desktop+" refused: it does not split into two eyes (the panel is "+panel+")");
+            return FALSE;
+        }
+        if(width!=static_cast<UINT32>(o->grant_->width_) || height!=static_cast<UINT32>(o->grant_->height_))
+            SessionLog::shared().write("desktop of "+desktop+" fitted to the panel of "+panel+": each eye "+std::to_string(fit.width)+"x"+std::to_string(fit.height)+" at "+std::to_string(fit.x)+","+std::to_string(fit.y));
+        o->desktopSize_=(static_cast<std::uint64_t>(width)<<32)|height;
+        if(c->gdi && (static_cast<UINT32>(c->gdi->width)!=width || static_cast<UINT32>(c->gdi->height)!=height))return gdi_resize(c->gdi,width,height);
+        return TRUE;
     }
     static BOOL beginPaint(rdpContext* c) {return beginGdiPaint(c->gdi);}
     static BOOL endPaint(rdpContext* c) {
         auto* o=reinterpret_cast<Context*>(c)->owner;
         if(o->stopped_ || !o->grant_->valid())return FALSE;
-        return endGdiPaint(c->gdi,*o->frames_);
+        auto& n=*o->native_;
+        const auto panelWidth=static_cast<std::uint32_t>(o->grant_->width_),panelHeight=static_cast<std::uint32_t>(o->grant_->height_);
+        return endGdiPaint(c->gdi,*o->frames_,panelWidth,panelHeight,[&](const std::uint8_t* pixels,std::size_t stride,std::uint32_t width,std::uint32_t height)
+            -> const std::vector<std::uint8_t>* {
+            if(n.eyeScaler.fit(pixels,stride,width,height,panelWidth,panelHeight,n.fitted))return &n.fitted;
+            if(!n.fitFailedTold){n.fitFailedTold=true;SessionLog::shared().write("desktop of "+std::to_string(width)+"x"+std::to_string(height)+" could not be fitted to the panel");}
+            return nullptr;
+        });
     }
     static BOOL softwarePermission(void* user,H264_SOFTWARE_REASON reason) {
         auto* o=static_cast<RdpSession*>(user);

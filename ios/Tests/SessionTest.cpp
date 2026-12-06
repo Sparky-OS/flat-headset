@@ -47,6 +47,10 @@ int main() {
         rejects([&]{SessionControl bad(peer.id,peerPin,localPin,"untrusted.example",{1920,1080,60000});});
         rejects([&]{RdpSession bad(nullptr);});
     }
+    {   // The descriptor says this app takes a picture of any size up to its panel (row 1034; KRdp's PanelDescriptor "anySize").
+        auto c=controller();auto q=begin(*c);
+        assert(q["body"]["panel"].contains("anySize") && q["body"]["panel"]["anySize"]==true && q["body"]["panel"]["splitEye"]==true);
+    }
     for(const auto* field:{"protocol","security","certificateHash","certificateFingerprint","username","password","panel","port","status"}) {
         auto c=controller();auto r=response(begin(*c));r["body"].erase(field);c->receive(r,2);assert(!c->takeGrant());assert(c->status()==SessionStatus::Invalid);
     }

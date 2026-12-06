@@ -2,8 +2,11 @@
 // The receiver's own session code against a real KRdp in the rig: a paired grant made the way the KDE Connect
 // reply makes it, then RdpSession for a fixed time. Every picture the receiver hands to its presentation queue
 // is read back: its sequence, the rig picture's frame number in each eye, and the monotonic time it was taken.
+#include "../../Session/PictureFit.hpp"
 #include "../../Session/RdpSession.hpp"
 #include "../MotionFixture.hpp"
+#include <algorithm>
+#include <vector>
 #include <atomic>
 #include <cstring>
 #include <mutex>
@@ -59,6 +62,23 @@ int frameNumber(const Frame& f,int ex,int ey,int painted,double sx,double sy) {
         number|=std::min(7,std::max(0,level))<<(3*i);
     }
     return number;
+}
+// Row 1034: the output's pictures KWin may fit into a stream of the size its consumer asked for (FH_RIG_SOURCE_PICTURES,
+// WxH[,WxH]); each eye stands in its half by one factor, centred, as KWin's fitEyes places it (outputscreencastsource.cpp).
+struct SourcePlacement{int x=0,y=0,painted=0;double scale=1;};
+std::vector<SourcePlacement> sourcePlacements(int fw,int fh) {
+    std::vector<SourcePlacement> result;const char* list=std::getenv("FH_RIG_SOURCE_PICTURES");if(!list || fw<2 || fw%2 || fh<1)return result;
+    std::string text(list);std::size_t at=0;
+    while(at<text.size()) {
+        const std::size_t end=std::min(text.find(',',at),text.size());const std::string item=text.substr(at,end-at);at=end+1;
+        const std::size_t x=item.find('x');if(x==std::string::npos)continue;
+        const int sw=std::atoi(item.substr(0,x).c_str()),sh=std::atoi(item.substr(x+1).c_str());if(sw<2 || sh<1)continue;
+        const int half=fw/2;const double s=std::min(static_cast<double>(half)/(sw/2),static_cast<double>(fh)/sh);
+        int w=std::clamp(static_cast<int>(std::lround(sw/2*s)),1,half),h=std::clamp(static_cast<int>(std::lround(sh*s)),1,fh);
+        w-=(half-w)%2;h-=(fh-h)%2;if(w<1 || h<1)continue;
+        result.push_back({(half-w)/2,(fh-h)/2,sh,s});
+    }
+    return result;
 }
 }
 namespace {
@@ -169,7 +189,28 @@ int main(int argc,char** argv) {
         });
         link->setResumed(true);
     }
-    RdpSession session(std::move(grant),codec,hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory(),link);
+    // FH_RIG_DECODER_REFUSES=WxH: the rig's decoder stands in for a phone whose decoder takes pictures up to WxH and
+    // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run (row 1034).
+    HeadsetVideo::DecoderFactory decoders=hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory();
+    if(const char* refuses=std::getenv("FH_RIG_DECODER_REFUSES"); hevc && refuses) {
+        unsigned maxWidth=0,maxHeight=0;
+        if(std::sscanf(refuses,"%ux%u",&maxWidth,&maxHeight)!=2 || !maxWidth || !maxHeight){std::cerr<<"FH_RIG_DECODER_REFUSES is WxH\n";return 2;}
+        struct Limited : HevcDecoder {
+            std::unique_ptr<HevcDecoder> inner;std::uint32_t maxWidth,maxHeight;
+            bool open(std::uint32_t w,std::uint32_t h,std::uint32_t rate,std::string& reason) override {
+                if(w>maxWidth || h>maxHeight){reason="this phone's HEVC decoder takes up to "+std::to_string(maxWidth)+"x"+std::to_string(maxHeight)+" (the rig's stand-in)";return false;}
+                return inner->open(w,h,rate,reason);
+            }
+            void setOutput(std::uint32_t w,std::uint32_t h) override {inner->setOutput(w,h);}
+            bool decode(const std::uint8_t* d,std::size_t n,bool k,std::vector<std::uint8_t>& b,std::string& r) override {return inner->decode(d,n,k,b,r);}
+            std::string name() const override {return inner->name();}
+            std::pair<std::uint32_t,std::uint32_t> pictureSize() const override {return inner->pictureSize();}
+        };
+        decoders=[maxWidth,maxHeight]{auto d=std::make_unique<Limited>();d->inner=makeSoftwareHevcDecoderForTests();d->maxWidth=maxWidth;d->maxHeight=maxHeight;
+            return std::unique_ptr<HevcDecoder>(std::move(d));};
+        std::cout<<"receiver: the decoder stands in for one that takes up to "<<maxWidth<<"x"<<maxHeight<<"\n";
+    }
+    RdpSession session(std::move(grant),codec,decoders,link);
     auto frames=session.frames();auto choice=session.decoderChoice();auto headset=session.headsetVideo();
     // The red of KRdp's ordering trap: the ready reply goes with the offer, before the graphics pipeline confirms
     // its capabilities (as the Android arm sends it). Marked through the class's own call, nothing else changes.
@@ -205,6 +246,7 @@ int main(int argc,char** argv) {
     std::atomic<bool> feeding{tracked};std::thread feeder;
     if(tracked)feeder=std::thread([&]{while(feeding){sensor->feed(*link,phoneClock());std::this_thread::sleep_for(std::chrono::milliseconds(1));}});
     bool recentered=false;
+    int lastRead=-1;long fittedReads=0;
     while(monotonic()<until) {
         // Half way, the person recenters (the band's tap): KRdp starts a new origin.
         if(tracked && !recentered && monotonic()>started+(until-started)/2){recentered=true;link->requestRecenter();SessionLog::shared().write("rig: recenter requested");}
@@ -213,16 +255,37 @@ int main(int argc,char** argv) {
         // The host has no VideoToolbox: H.264 reaches FreeRDP's FFmpeg software decoder only after the person allows it.
         // The rig allows it once, as the person's "Continue with software decoding" does.
         if(choice->state()==DecoderChoice::State::Waiting && choice->useSoftware()){choseSoftware=true;SessionLog::shared().write("rig: software H.264 decoding allowed for this host session");}
+        
         if(auto frame=frames->take()) {
             const long long now=monotonic();
             if(firstFrame<0)firstFrame=now;
             ++taken;if(lastSequence && frame->sequence>lastSequence+1)skipped+=frame->sequence-lastSequence-1;lastSequence=frame->sequence;
             const bool topBottom=layout=="tb-720" || layout=="tb-half-720";
             const int ew=topBottom?width:width/2,eh=topBottom?height/2:height;
-            const double sx=layout=="sbs-half-720"?0.5:1.0,sy=layout=="tb-half-720"?0.5:1.0;
-            const int painted=static_cast<int>(std::lround(eh/sy));
-            const int left=frameNumber(*frame,0,0,painted,sx,sy);
-            const int right=frameNumber(*frame,topBottom?0:ew,topBottom?eh:0,painted,sx,sy);
+            double sx=layout=="sbs-half-720"?0.5:1.0,sy=layout=="tb-half-720"?0.5:1.0;
+            int painted=static_cast<int>(std::lround(eh/sy)),fx=0,fy=0;
+            // A side-by-side picture of another size than the panel (row 1034): each eye stands fitted in its half
+            // (PictureFit.hpp), so the blocks are read at the eye's painted height scaled by the fit, from its corner.
+            if(headset && !topBottom) {
+                auto picture=headset->pictureSize();EyeFit fit;
+                // The H.264 path: the desktop the session fits (RdpSession::desktopSize), as the HEVC path's picture size.
+                if(!picture.first){const auto d=session.desktopSize();picture={static_cast<std::uint32_t>(d>>32),static_cast<std::uint32_t>(d&0xffffffffu)};}
+                if(picture.first && (picture.first!=static_cast<std::uint32_t>(width) || picture.second!=static_cast<std::uint32_t>(height)) &&
+                   fitEye(picture.first,picture.second,width,height,fit)){painted=static_cast<int>(picture.second);sx*=fit.scale;sy=fit.scale;fx=fit.x;fy=fit.y;}
+            }
+            int left=frameNumber(*frame,fx,fy,painted,sx,sy);
+            int right=frameNumber(*frame,topBottom?0:ew+fx,topBottom?eh:fy,painted,sx,sy);
+            // Row 1034: a placement of a fitted output picture wins when its number follows the last one read.
+            if(!topBottom && !(left==right && left>=0 && (lastRead<0 || ((left-lastRead)%4096+4096)%4096<=8))) {
+                const auto distance=[&](int v){return lastRead<0?0:((v-lastRead)%4096+4096)%4096;};
+                bool fitted=false;
+                for(const auto& p:sourcePlacements(width,height)) {
+                    const int l=frameNumber(*frame,p.x,p.y,p.painted,sx*p.scale,p.scale),r=frameNumber(*frame,ew+p.x,p.y,p.painted,sx*p.scale,p.scale);
+                    if(l==r && l>=0 && distance(l)<=8){left=l;right=r;fitted=true;break;}
+                }
+                if(fitted)++fittedReads;
+            }
+            if(left==right && left>=0)lastRead=left;
             if(left==right && left>=0)++matched;else ++unread;
             // The view's dark background near the left eye's top right corner, to compare the two codecs' colours.
             {const std::size_t x=(topBottom?frame->width:frame->width/2)-10;const std::size_t at=(static_cast<std::size_t>(10)*frame->width+x)*4;
@@ -288,5 +351,6 @@ int main(int argc,char** argv) {
         for(std::size_t i=0;i+3<k.pixels.size();i+=4){const char rgb[3]={static_cast<char>(k.pixels[i+2]),static_cast<char>(k.pixels[i+1]),static_cast<char>(k.pixels[i])};ppm.write(rgb,3);}
     }
     std::cout<<"receiver: "<<taken<<" pictures taken, "<<matched<<" with the same frame number in both eyes\n";
+    if(std::getenv("FH_RIG_SOURCE_PICTURES"))std::cout<<"receiver: "<<fittedReads<<" pictures read where KWin fits "<<std::getenv("FH_RIG_SOURCE_PICTURES")<<" into the stream\n";
     return 0;
 }

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <utility>
 namespace flatheadset {
 // The receiver's side of KRdp's headset video channel, org.sparky.Headset.Video1: HEVC Main access units on
 // the paired RDP session, as the Android receiver speaks it. Every message starts with nine little-endian
@@ -20,6 +21,13 @@ class HeadsetVideo {
 public:
     static constexpr std::size_t HeaderSize=36;
     static constexpr std::size_t MaxPayload=8*1024*1024;
+    // The offer's flag: the computer may send pictures of another size, each new size from a key frame, every frame's
+    // header carrying its picture's size (KRdp's HeadsetPicture.h). The ready answer says this app takes them.
+    static constexpr std::uint32_t OfferAnySize=2,Ready=1,ReadyAnySize=3;
+    // A stop (kind 5) to a computer whose offer carried OfferAnySize carries its reason after the header: UTF-8, at most
+    // MaxStopReason bytes, what was asked and what this phone takes (KRdp +stereo3d17 logs it). An older computer gets
+    // the header alone, as it reads it.
+    static constexpr std::size_t MaxStopReason=1024;
     static constexpr std::int64_t OfferDeadlineMs=5000;
     enum class Codec { Automatic, Hevc, H264 };
     // Declined: Automatic only, HEVC was offered and this phone could not use it; H.264 shows and the person is told.
@@ -58,12 +66,17 @@ public:
     // True once, when Automatic declined an offer or stopped a stream this phone could not decode in hardware;
     // REASON is the decoder's sentence for the person.
     bool declinedNotice(std::string& reason);
+    // After receive() returned false: the stop the computer is sent for that message (DATA's header), with the failure's
+    // reason after an any-size offer.
+    void failedStop(const std::uint8_t* data,std::vector<std::uint8_t>& reply) const;
     void close();
     State state() const;
     std::string failure() const;
     bool hevcChosen() const {return codec_==Codec::Hevc;}
     Codec codec() const {return codec_;}
     std::string decoderName() const;
+    // The size of the pictures the computer sends now (0x0 before the offer); the panel shows them fitted.
+    std::pair<std::uint32_t,std::uint32_t> pictureSize() const;
     // Pictures decoded and acknowledged; their decode and presentation times, for the log and the rig.
     struct Timing { std::uint64_t frames=0; double sumMilliseconds=0, maxMilliseconds=0; };
     Timing timing() const;
@@ -80,15 +93,17 @@ private:
     mutable std::mutex mutex_;
     State state_;
     std::string failure_;
-    std::uint32_t rate_=0,sequence_=0;
+    std::uint32_t rate_=0,sequence_=0,pictureWidth_=0,pictureHeight_=0,shownWidth_=0,shownHeight_=0;
     std::int64_t deadline_=-1;
-    bool offered_=false,graphicsConfirmed_=false,declinedPending_=false;
+    bool offered_=false,graphicsConfirmed_=false,declinedPending_=false,anySizeOffer_=false;
     std::string declinedReason_;
     std::vector<std::uint8_t> pendingReady_;
     std::vector<std::uint8_t> picture_;
     Timing timing_;
     std::function<void(const std::uint8_t*,std::size_t)> recorder_;
     bool fail(const std::string& reason);
+    // The stop message for DATA's header, with REASON and what this phone takes after an any-size offer.
+    void stop(const std::uint8_t* data,const std::string& reason,std::vector<std::uint8_t>& reply) const;
     // Automatic: HEVC cannot be used here; tell the computer to stop it (REPLY) and the person once.
     bool decline(const std::uint8_t* data,const std::string& reason,std::vector<std::uint8_t>& reply);
 };

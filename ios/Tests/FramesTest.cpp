@@ -21,6 +21,14 @@ int main() {
     for(size_t y=0;y<4;++y)for(size_t x=0;x<8;++x) {
         const auto* p=first->pixels.data()+y*32+x*4;assert(p[0]==(x<4?10:200) && p[1]==y && p[2]==x && p[3]==255);
     }
+    // Row 1034: a 16x4 desktop (eyes of 8x4) on the 8x4 panel: each eye halved into its 4x4 half, rows 1 and 2, black around.
+    {
+        Frames fitted(8,4);std::vector<uint8_t> wide(64*4,0);
+        for(size_t y=0;y<4;++y)for(size_t x=0;x<16;++x){auto* p=wide.data()+y*64+x*4;p[0]=x<8?60:120;p[3]=255;}
+        assert(!fitted.publish(wide.data(),wide.size(),64,15,4));
+        assert(fitted.publish(wide.data(),wide.size(),64,16,4));auto picture=fitted.take();assert(picture && picture->width==8 && picture->height==4);
+        for(size_t y=0;y<4;++y)for(size_t x=0;x<8;++x){const auto* p=picture->pixels.data()+y*32+x*4;assert(p[0]==((y==1 || y==2)?(x<4?60:120):0) && p[3]==255);}
+    }
     std::fill(pixels.begin(),pixels.end(),3);assert(first->pixels[0]==10 && !frames.take());
     for(int i=0;i<50;++i){std::fill(pixels.begin(),pixels.end(),static_cast<uint8_t>(i));assert(frames.publish(pixels.data(),pixels.size(),40,8,4));}
     auto latest=frames.take();assert(latest->sequence==51 && latest->pixels[0]==49 && !frames.take());assert(first->pixels[0]==10);

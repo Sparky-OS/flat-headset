@@ -40,7 +40,10 @@ SessionControl::SessionControl(std::string id,std::string pin,std::string local,
        size.refreshMilliHz<=0 || size.refreshMilliHz>1000000 ||
        (size.lensProfile!="none" && size.lensProfile!="shinecon-fit-d" && size.lensProfile!="cardboard-default"))throw std::runtime_error("Invalid paired panel");
     panel_={{"version",1},{"identity",localPin_},{"name",size.tracked?"iStereoVR":"Flat Headset"},{"width",size.width},{"height",size.height},
-            {"refreshMilliHz",size.refreshMilliHz},{"scale",1.0},{"widthMm",0},{"heightMm",0},{"splitEye",true},{"lensProfile",size.lensProfile}};
+            {"refreshMilliHz",size.refreshMilliHz},{"scale",1.0},{"widthMm",0},{"heightMm",0},{"splitEye",true},{"lensProfile",size.lensProfile},
+            // This app takes a picture of any size up to its panel on HEVC and H.264, each eye fitted by one factor
+            // (row 1034); an older KRdp ignores the key, KRdp +stereo3d17 bounds the stream by the panel.
+            {"anySize",true}};
     if(size.tracked)panel_["tracking"]="orientation";
 }
 SessionControl::~SessionControl(){invalidate();}
