@@ -2,6 +2,7 @@
 // Row 1079: the hidden Catch settings change the fit's curve and the picture's size in each eye without a new build;
 // the built-in values are today's mapping exactly; a faulty file refuses the Catch with its reason; the test picture
 // is the same in both eyes; the log line names the viewer and the fit.
+#include <tuple>
 #include "../Sources/CatchSettings.hpp"
 #include "../Sources/Pattern.hpp"
 #include <cmath>
@@ -64,6 +65,31 @@ int main() {
         const auto curvedApart=parseCatchSettings(R"({"fit":{"picturesApart":0.05}})");
         const auto a=fittedSample(100.5f,540.5f,1920,1080,FHFitBuiltIn),b=fittedSample(100.5f,540.5f,1920,1080,curvedApart.fit);
         check(std::fabs(b.x-a.x-48)<1e-3f,"the curve is centred on the eye's half, not on the moved picture");
+    }
+    // The screen's own fit: Apple's 5.5 inch panel has its entry, any other screen keeps the first fit; the hidden
+    // settings change members of the screen's fit, never of another screen's.
+    {
+        const FHFit plus=builtInFit(1920,1080,401.0f);
+        check(plus.k1==0.13f && plus.k2==0 && plus.pictureWidth==0.952f && plus.pictureHeight==0.952f && plus.picturesApart==0.05225f,"the 5.5 inch Apple panel's fit");
+        for(auto [w,h,dpi]:{std::tuple<int,int,float>{2340,1080,409.0f},{1920,1080,326.0f},{1334,750,326.0f},{2436,1125,458.0f},{1920,1080,0.0f}}) {
+            const FHFit other=builtInFit(w,h,dpi);
+            check(other.k1==FHFitBuiltIn.k1 && other.pictureWidth==1 && other.pictureHeight==1 && other.picturesApart==0,"another screen keeps the first fit");
+        }
+        // What the person at the viewer confirmed, measured on the 1920x1080 panel's centre row and centre column.
+        auto visible=[&](int x,int y){return fittedSample(x+0.5f,y+0.5f,1920,1080,plus).visible;};
+        int outer=0;while(outer<960 && !visible(outer,540))++outer;
+        int inner=0;while(inner<960 && !visible(959-inner,540))++inner;
+        int rightInner=0;while(rightInner<960 && !visible(960+rightInner,540))++rightInner;
+        int rightOuter=0;while(rightOuter<960 && !visible(1919-rightOuter,540))++rightOuter;
+        const int column=480-static_cast<int>(plus.picturesApart*960);
+        int above=0;while(above<1080 && !visible(column,above))++above;
+        int below=0;while(below<1080 && !visible(column,1079-below))++below;
+        check(outer==0 && rightOuter==0 && inner+rightInner==176 && above==55 && below==55,"the confirmed fit: outer "+std::to_string(outer)+" and "+std::to_string(rightOuter)+
+            ", middle "+std::to_string(inner+rightInner)+", above "+std::to_string(above)+", below "+std::to_string(below));
+        const auto onPlus=parseCatchSettings(R"({"testPicture":true})",plus);
+        check(onPlus.fit.pictureWidth==0.952f && onPlus.fit.picturesApart==0.05225f && onPlus.testPicture,"absent members keep the screen's fit");
+        const auto changed=parseCatchSettings(R"({"fit":{"picturesApart":0.04}})",plus);
+        check(changed.fit.picturesApart==0.04f && changed.fit.pictureHeight==0.952f,"a member of the file replaces that member only");
     }
     // Refused, each with its reason.
     for(const auto& [text,reason]:std::vector<std::pair<std::string,std::string>>{

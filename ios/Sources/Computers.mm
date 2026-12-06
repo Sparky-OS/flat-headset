@@ -262,13 +262,13 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
 // Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
 - (void)catchDesktop {
     if(!(_run && _run->approved && !_run->canceled)){_status.text=sessionText(SessionStatus::Untrusted);return;}
-    CatchSettings settings;
+    CatchSettings settings;settings.fit=[FHViewerSettings builtInFitForScreen:self.view.window.screen];
     NSString* path=documentsFile(@(CatchSettingsName));
     if(path && [NSFileManager.defaultManager fileExistsAtPath:path]) {
         NSData* data=[NSData dataWithContentsOfFile:path];
         try {
             if(!data)throw std::invalid_argument("the file cannot be read");
-            settings=parseCatchSettings(std::string(static_cast<const char*>(data.bytes),data.length));
+            settings=parseCatchSettings(std::string(static_cast<const char*>(data.bytes),data.length),settings.fit);
         }catch(const std::exception& error) {
             SessionLog::shared().write(std::string("Catch refused: the hidden Catch settings are faulty: ")+error.what());
             _status.text=failureMessage([NSString stringWithFormat:NSLocalizedString(@"catch_settings_invalid",nil),text(error.what())],std::string());

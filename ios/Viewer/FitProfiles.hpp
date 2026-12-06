@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "Sampling.h"
+namespace flatheadset {
+// The fitted viewer's values for the screen in use. A fit is found with a person looking through the viewer and holds
+// for that viewer on a screen of that size; a screen without an entry keeps the first fit (FHFitBuiltIn, found in
+// October 2026 on a 2340x1080 Android phone).
+//
+// Apple's 5.5 inch panel, 1920x1080 at 401 ppi (iPhone7,1 to iPhone10,5, the Plus models), in the VR Shinecon: found
+// on 2026-12-06 on an iPhone 8 Plus (row 1079). The curve of the first fit holds; the picture is 0.952 of each eye in
+// both directions and stands 0.05225 of the eye's width outward: no black at each eye's own outer side, 55 px above
+// and below, 176 px between the two pictures.
+inline constexpr FHFit FHFitApplePlus{0.13f,0.0f,0.952f,0.952f,0.05225f};
+inline FHFit builtInFit(int panelLongSide,int panelShortSide,float dpi) {
+    if(panelLongSide==1920 && panelShortSide==1080 && dpi==401.0f)return FHFitApplePlus;
+    return FHFitBuiltIn;
+}
+}

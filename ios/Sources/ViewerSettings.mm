@@ -35,6 +35,13 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:alert animated:YES completion:nil];
 }
++ (FHFit)builtInFitForScreen:(UIScreen*)screen {
+    struct utsname system{};
+    const float dpi=uname(&system)==0?phoneDpi(system.machine):0;
+    const CGRect bounds=screen.nativeBounds;
+    return builtInFit(static_cast<int>(std::max(bounds.size.width,bounds.size.height)),
+        static_cast<int>(std::min(bounds.size.width,bounds.size.height)),dpi);
+}
 + (std::shared_ptr<const Viewer>)viewerForScreen:(UIScreen*)screen {
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
     return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],screen);

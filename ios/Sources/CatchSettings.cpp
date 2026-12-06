@@ -24,13 +24,13 @@ bool flag(const Json& object,const char* name) {
     return object.at(name).get<bool>();
 }
 }
-CatchSettings parseCatchSettings(const std::string& text) {
+CatchSettings parseCatchSettings(const std::string& text,FHFit builtIn) {
     Json root;
     try{root=Json::parse(text);}catch(const std::exception& error){refuse(std::string("not JSON: ")+error.what());}
     if(!root.is_object())refuse("the file is not a JSON object");
     for(const auto& item:root.items())
         if(item.key()!="fit" && item.key()!="testPicture" && item.key()!="recordMotion")refuse("unknown member "+item.key());
-    CatchSettings settings;settings.fromFile=true;
+    CatchSettings settings;settings.fit=builtIn;settings.fromFile=true;
     if(root.contains("fit")) {
         const auto& fit=root.at("fit");
         if(!fit.is_object())refuse("fit is not a JSON object");
