@@ -25,6 +25,9 @@ case "$link" in
   native) decoded=1920x1080 ;; sbs-720) decoded=2560x720 ;; tb-720) decoded=1280x1440 ;;
   tb-half-720|sbs-half-720) decoded=1280x720 ;; *) echo "unknown link $link" >&2; exit 2 ;;
 esac
+# FH_RIG_RECEIVER_PANEL=WxH: the receiver's own panel (its grant) differs from what KRdp sends, as a phone's panel
+# differs from a link format's picture (a 2560x720 sbs-720 picture on a 1920x1080 phone) or from a smaller transmission.
+decoded=${FH_RIG_RECEIVER_PANEL:-$decoded}
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$out/key.pem" -out "$out/cert.pem" -subj /CN=is762i-rig -days 1 > "$out/certificate.log" 2>&1
 head -c 18 /dev/urandom | base64 > "$out/password"; chmod 600 "$out/password"
 python3 -I - "$out/panel.json" "$link" <<'PANEL'
