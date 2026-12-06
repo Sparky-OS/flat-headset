@@ -20,15 +20,21 @@ std::vector<std::uint8_t> message(std::uint32_t kind,std::uint32_t w,std::uint32
     return m;
 }
 struct FakeDecoder : HevcDecoder {
-    bool openOk=true,decodeOk=true;std::uint32_t w=0,h=0;
-    bool open(std::uint32_t width,std::uint32_t height,std::uint32_t,std::string& reason) override {w=width;h=height;if(!openOk)reason="the stand-in decoder refused to open";return openOk;}
+    bool openOk=true,decodeOk=true;std::uint32_t w=0,h=0,ow=0,oh=0,refuseWidth=0,failDecodeWidth=0;
+    bool open(std::uint32_t width,std::uint32_t height,std::uint32_t,std::string& reason) override {
+        w=width;h=height;if(!openOk || width==refuseWidth){reason="the stand-in decoder refused to open";return false;}return true;
+    }
+    void setOutput(std::uint32_t width,std::uint32_t height) override {ow=width;oh=height;}
     bool decode(const std::uint8_t*,std::size_t,bool,std::vector<std::uint8_t>& bgra,std::string& reason) override {
-        if(!decodeOk){reason="the stand-in decoder failed";return false;}bgra.assign(static_cast<std::size_t>(w)*h*4,0x80);return true;
+        if(!decodeOk || w==failDecodeWidth){reason="the stand-in decoder failed";return false;}bgra.assign(static_cast<std::size_t>(ow?ow:w)*(oh?oh:h)*4,0x80);return true;
     }
     std::string name() const override {return "stand-in";}
 };
 void confirm(HeadsetVideo& v){std::vector<std::uint8_t> none;v.graphicsConfirmed(none);}
-HeadsetVideo::DecoderFactory fake(bool openOk=true,bool decodeOk=true){return [=]{auto d=std::make_unique<FakeDecoder>();d->openOk=openOk;d->decodeOk=decodeOk;return std::unique_ptr<HevcDecoder>(std::move(d));};}
+HeadsetVideo::DecoderFactory fake(bool openOk=true,bool decodeOk=true,std::uint32_t refuseWidth=0,std::uint32_t failDecodeWidth=0){
+    return [=]{auto d=std::make_unique<FakeDecoder>();d->openOk=openOk;d->decodeOk=decodeOk;d->refuseWidth=refuseWidth;d->failDecodeWidth=failDecodeWidth;
+        return std::unique_ptr<HevcDecoder>(std::move(d));};
+}
 // The presentation: takes every published picture, as the renderer does at each display refresh.
 struct Presenter {
     std::shared_ptr<Frames> frames;std::atomic<bool> run{true};std::atomic<int> taken{0};std::thread thread;
@@ -69,10 +75,48 @@ void rules() {
         auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
         auto f=message(3,W,H,R,1,0,100);check(!v.receive(f.data(),f.size(),reply) && v.failure().find("key frame")!=std::string::npos,"a first frame that is not a key frame fails");
     }
-    {   // An offer for another size fails with both sizes named; nothing falls back behind the person's back.
-        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+    {   // An offer at another size than the panel is taken and the picture fitted to the panel (row 1034); an older
+        // computer's offer has no OfferAnySize flag and gets the plain ready answer.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
         auto offer=message(1,W*2,H,R,0,0,0);
-        check(!v.receive(offer.data(),offer.size(),reply) && v.failure().find("128x32")!=std::string::npos && v.failure().find("64x32")!=std::string::npos,"a wrong-size offer names both sizes");
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==2 && word(reply,6)==HeadsetVideo::Ready && word(reply,2)==W*2,"an offer of another size is taken");
+        auto f=message(3,W*2,H,R,1,1,100);
+        check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && word(reply,2)==W*2 && p.taken==1,"its picture is presented at the panel's size and acknowledged with its own size");
+        check(v.pictureSize()==std::make_pair(W*2,H),"the picture size is the offered one");
+    }
+    {   // A picture that cannot be split into two eyes is refused with both sizes named; nothing falls back behind the person's back.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W*2+1,H,R,0,0,0);
+        check(!v.receive(offer.data(),offer.size(),reply) && v.failure().find("129x32")!=std::string::npos && v.failure().find("64x32")!=std::string::npos,"an offer with no two eyes names both sizes");
+    }
+    {   // The computer that sends pictures of any size: ready with ReadyAnySize, then a new size from a key frame goes on.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,HeadsetVideo::OfferAnySize,0);
+        check(v.receive(offer.data(),offer.size(),reply) && word(reply,6)==HeadsetVideo::ReadyAnySize,"an offer with OfferAnySize is answered ReadyAnySize");
+        auto f1=message(3,W,H,R,1,1,100);v.receive(f1.data(),f1.size(),reply);
+        auto f2=message(3,W*2,H,R,2,1,100);
+        check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==4 && word(reply,2)==W*2 && word(reply,5)==2,"a new size at a key frame is decoded and acknowledged with its size");
+        auto f3=message(3,W/2,H/2,R,3,1,100);
+        check(v.receive(f3.data(),f3.size(),reply) && word(reply,2)==W/2 && v.pictureSize()==std::make_pair(W/2,H/2),"a smaller size at the next key frame too");
+        check(p.taken==3 && v.state()==HeadsetVideo::State::Streaming,"three pictures presented at three sizes, the session goes on");
+        auto f4=message(3,W,H,R,4,0,100);
+        check(!v.receive(f4.data(),f4.size(),reply) && v.failure().find("outside a key frame")!=std::string::npos,"a new size outside a key frame fails with its reason");
+    }
+    {   // Automatic: a new size the decoder cannot open stops HEVC with the reason, H.264 shown and said, the session kept.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(true,true,W*4));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,HeadsetVideo::OfferAnySize,0);v.receive(offer.data(),offer.size(),reply);
+        auto f1=message(3,W,H,R,1,1,100);v.receive(f1.data(),f1.size(),reply);
+        auto f2=message(3,W*4,H,R,2,1,100);std::string reason;
+        check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==5 && word(reply,2)==W*4 && v.state()==HeadsetVideo::State::Declined,"Automatic: a size the decoder refuses stops HEVC and names the size to the computer");
+        check(v.declinedNotice(reason) && reason.find("256x32")!=std::string::npos && reason.find("refused to open")!=std::string::npos,"Automatic: the person is told the size and the decoder's reason");
+    }
+    {   // Automatic: a new size that opens but does not decode: told with the size asked and the size decoded before.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(true,true,0,W*2));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,HeadsetVideo::OfferAnySize,0);v.receive(offer.data(),offer.size(),reply);
+        auto f1=message(3,W,H,R,1,1,100);v.receive(f1.data(),f1.size(),reply);
+        auto f2=message(3,W*2,H,R,2,1,100);std::string reason;
+        check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==5 && word(reply,2)==W*2 && v.state()==HeadsetVideo::State::Declined,"Automatic: a size that does not decode stops HEVC, the session kept");
+        check(v.declinedNotice(reason) && reason.find("at 128x32")!=std::string::npos && reason.find("decoded 64x32 before")!=std::string::npos,"Automatic: told with both sizes ("+reason+")");
     }
     {   // A decoder that cannot open: its reason is the person's.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(false));confirm(v);std::vector<std::uint8_t> reply;
@@ -82,7 +126,7 @@ void rules() {
     {   // A decode failure during the stream ends it with the reason.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(true,false));confirm(v);std::vector<std::uint8_t> reply;
         auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
-        auto f=message(3,W,H,R,1,1,100);check(!v.receive(f.data(),f.size(),reply) && v.failure()=="the stand-in decoder failed","a decode failure is told");
+        auto f=message(3,W,H,R,1,1,100);check(!v.receive(f.data(),f.size(),reply) && v.failure().find("the stand-in decoder failed")!=std::string::npos && v.failure().find("at 64x32")!=std::string::npos,"a decode failure is told with the size asked");
     }
     {   // Malformed messages: a short one, a wrong end word, a payload size that disagrees.
         for(int variant=0;variant<3;++variant) {
@@ -200,7 +244,7 @@ bool backgroundColour(const Frame& f,int eye) {
     if(std::getenv("FH_SHOW_COLOUR"))std::printf("eye %d background r %d g %d b %d\n",eye,r,g,b);
     return std::abs(r-26)<=1 && std::abs(g-29)<=1 && std::abs(b-35)<=1;
 }
-void recorded(const char* path) {
+void recorded(const char* path,std::uint32_t panelScaleNumerator=1,std::uint32_t panelScaleDenominator=1) {
     std::ifstream in(path,std::ios::binary);
     check(static_cast<bool>(in),std::string("the recorded channel ")+path+" opens");
     if(!in)return;
@@ -212,7 +256,7 @@ void recorded(const char* path) {
         messages.push_back(std::move(m));}
     check(messages.size()>=2 && word(messages[0],1)==1,"the recording starts with the computer's offer");
     if(messages.size()<2)return;
-    const auto W=word(messages[0],2),H=word(messages[0],3);
+    const auto W=word(messages[0],2)*panelScaleNumerator/panelScaleDenominator,H=word(messages[0],3)*panelScaleNumerator/panelScaleDenominator;
     auto frames=std::make_shared<Frames>(W,H);
     HeadsetVideo v(true,frames,W,H,makeSoftwareHevcDecoderForTests);confirm(v);
     std::atomic<int> matched{0},unmatched{0},last{-1},backwards{0},colourOff{0};
@@ -237,7 +281,7 @@ void recorded(const char* path) {
 }
 int main(int argc,char** argv) {
     rules();
-    if(argc>1)recorded(argv[1]);else check(false,"the recorded channel's path is given");
+    if(argc>1){recorded(argv[1]);recorded(argv[1],2,1);recorded(argv[1],1,2);}else check(false,"the recorded channel's path is given");
     // The stored choice (row 1077): nothing stored is Automatic; the earlier "hevc" key keeps its meaning; "codec" wins.
     {
         using C=HeadsetVideo::Codec;bool known=false;

@@ -5,6 +5,7 @@
 #include <chrono>
 #include <functional>
 #include <mutex>
+#include <utility>
 namespace flatheadset {
 // The receiver's side of KRdp's headset video channel, org.sparky.Headset.Video1: HEVC Main access units on
 // the paired RDP session, as the Android receiver speaks it. Every message starts with nine little-endian
@@ -20,6 +21,9 @@ class HeadsetVideo {
 public:
     static constexpr std::size_t HeaderSize=36;
     static constexpr std::size_t MaxPayload=8*1024*1024;
+    // The offer's flag: the computer may send pictures of another size, each new size from a key frame, every frame's
+    // header carrying its picture's size (KRdp's HeadsetPicture.h). The ready answer says this app takes them.
+    static constexpr std::uint32_t OfferAnySize=2,Ready=1,ReadyAnySize=3;
     static constexpr std::int64_t OfferDeadlineMs=5000;
     enum class Codec { Automatic, Hevc, H264 };
     // Declined: Automatic only, HEVC was offered and this phone could not use it; H.264 shows and the person is told.
@@ -64,6 +68,8 @@ public:
     bool hevcChosen() const {return codec_==Codec::Hevc;}
     Codec codec() const {return codec_;}
     std::string decoderName() const;
+    // The size of the pictures the computer sends now (0x0 before the offer); the panel shows them fitted.
+    std::pair<std::uint32_t,std::uint32_t> pictureSize() const;
     // Pictures decoded and acknowledged; their decode and presentation times, for the log and the rig.
     struct Timing { std::uint64_t frames=0; double sumMilliseconds=0, maxMilliseconds=0; };
     Timing timing() const;
@@ -80,7 +86,7 @@ private:
     mutable std::mutex mutex_;
     State state_;
     std::string failure_;
-    std::uint32_t rate_=0,sequence_=0;
+    std::uint32_t rate_=0,sequence_=0,pictureWidth_=0,pictureHeight_=0,decodedWidth_=0,decodedHeight_=0;
     std::int64_t deadline_=-1;
     bool offered_=false,graphicsConfirmed_=false,declinedPending_=false;
     std::string declinedReason_;

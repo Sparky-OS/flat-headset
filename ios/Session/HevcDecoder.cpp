@@ -3,6 +3,7 @@
 #include <VideoToolbox/VideoToolbox.h>
 #endif
 #include "HevcDecoder.hpp"
+#include "PictureFit.hpp"
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavutil/error.h>
@@ -25,7 +26,7 @@ class FfmpegHevc final : public HevcDecoder {
 public:
     explicit FfmpegHevc(bool hardware):hardware_(hardware){}
     ~FfmpegHevc() override {
-        sws_freeContext(scale_);av_frame_free(&frame_);av_frame_free(&transferred_);av_packet_free(&packet_);
+        sws_freeContext(scale_);sws_freeContext(eyeScale_);av_frame_free(&frame_);av_frame_free(&transferred_);av_packet_free(&packet_);
         avcodec_free_context(&context_);av_buffer_unref(&device_);
     }
     std::string name() const override {return hardware_?"VideoToolbox":"FFmpeg software HEVC (host tests only)";}
@@ -52,9 +53,10 @@ public:
         if(hardware_){context_->hw_device_ctx=av_buffer_ref(device_);context_->get_format=videoToolboxOnly;}
         const int opened=avcodec_open2(context_,codec,nullptr);
         if(opened<0){reason="the HEVC decoder could not open ("+averror(opened)+")";return false;}
-        width_=static_cast<int>(width);height_=static_cast<int>(height);
+        width_=static_cast<int>(width);height_=static_cast<int>(height);outWidth_=width_;outHeight_=height_;
         return true;
     }
+    void setOutput(std::uint32_t width,std::uint32_t height) override {outWidth_=static_cast<int>(width);outHeight_=static_cast<int>(height);}
     bool decode(const std::uint8_t* data,std::size_t size,bool,std::vector<std::uint8_t>& bgra,std::string& reason) override {
         if(!context_){reason="the HEVC decoder is not open";return false;}
         if(!data || !size || size>static_cast<std::size_t>(INT32_MAX-AV_INPUT_BUFFER_PADDING_SIZE)){reason="an empty or oversized access unit";return false;}
@@ -90,6 +92,7 @@ public:
             default:break;
         }
         const int matrix=picture->colorspace==AVCOL_SPC_BT709?SWS_CS_ITU709:SWS_CS_DEFAULT;
+        if(outWidth_!=width_ || outHeight_!=height_)return fitted(picture,format,full,matrix,bgra,reason);
         SwsContext* const previous=scale_;
         scale_=sws_getCachedContext(scale_,width_,height_,format,width_,height_,AV_PIX_FMT_BGRA,SWS_POINT,nullptr,nullptr,nullptr);
         if(!scale_){reason="no colour conversion from "+std::string(av_get_pix_fmt_name(format)?av_get_pix_fmt_name(format):"an unknown format");return false;}
@@ -103,8 +106,42 @@ public:
         return true;
     }
 private:
+    // A picture of another size than the panel: each eye scaled once, straight from the decoded planes, into its place.
+    bool fitted(AVFrame* picture,AVPixelFormat format,int full,int matrix,std::vector<std::uint8_t>& bgra,std::string& reason) {
+        EyeFit fit;
+        if(!fitEye(static_cast<std::uint32_t>(width_),static_cast<std::uint32_t>(height_),static_cast<std::uint32_t>(outWidth_),static_cast<std::uint32_t>(outHeight_),fit)){
+            reason="a "+std::to_string(width_)+"x"+std::to_string(height_)+" picture cannot be fitted to the panel's two eyes";return false;
+        }
+        const AVPixFmtDescriptor* desc=av_pix_fmt_desc_get(format);
+        if(!desc){reason="an unknown picture format";return false;}
+        const int eyeWidth=width_/2;
+        SwsContext* const previous=eyeScale_;
+        eyeScale_=sws_getCachedContext(eyeScale_,eyeWidth,height_,format,fit.width,fit.height,AV_PIX_FMT_BGRA,SWS_BILINEAR,nullptr,nullptr,nullptr);
+        if(!eyeScale_){reason="no colour conversion from "+std::string(desc->name);return false;}
+        if(eyeScale_!=previous || matrix!=eyeMatrix_ || full!=eyeFull_) {
+            sws_setColorspaceDetails(eyeScale_,sws_getCoefficients(matrix),full,sws_getCoefficients(SWS_CS_DEFAULT),1,0,1<<16,1<<16);
+            eyeMatrix_=matrix;eyeFull_=full;
+        }
+        const std::size_t pixels=static_cast<std::size_t>(outWidth_)*outHeight_;
+        bgra.resize(pixels*4);
+        for(std::size_t i=0;i<pixels;++i){bgra[i*4]=0;bgra[i*4+1]=0;bgra[i*4+2]=0;bgra[i*4+3]=255;}
+        for(int eye=0;eye<2;++eye) {
+            // The eye's columns in each plane: its first column moved by the plane's own step and chroma shift.
+            const std::uint8_t* source[4]={};
+            for(int plane=0;plane<4 && picture->data[plane];++plane) {
+                int step=0,shift=0;
+                for(int c=0;c<desc->nb_components;++c)if(desc->comp[c].plane==plane){step=desc->comp[c].step;shift=(c==1||c==2)?desc->log2_chroma_w:0;break;}
+                source[plane]=picture->data[plane]+static_cast<std::ptrdiff_t>((eye*eyeWidth)>>shift)*step;
+            }
+            std::uint8_t* planes[4]={bgra.data()+(static_cast<std::size_t>(fit.y)*outWidth_+eye*(outWidth_/2)+fit.x)*4,nullptr,nullptr,nullptr};
+            int strides[4]={outWidth_*4,0,0,0};
+            if(sws_scale(eyeScale_,source,picture->linesize,0,height_,planes,strides)!=fit.height){reason="the colour conversion failed";return false;}
+        }
+        return true;
+    }
     const bool hardware_;
-    int width_=0,height_=0,matrix_=-1,full_=-1;
+    int width_=0,height_=0,outWidth_=0,outHeight_=0,matrix_=-1,full_=-1,eyeMatrix_=-1,eyeFull_=-1;
+    SwsContext* eyeScale_=nullptr;
     AVBufferRef* device_=nullptr;
     AVCodecContext* context_=nullptr;
     AVFrame* frame_=nullptr;

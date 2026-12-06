@@ -2,6 +2,7 @@
 // The receiver's own session code against a real KRdp in the rig: a paired grant made the way the KDE Connect
 // reply makes it, then RdpSession for a fixed time. Every picture the receiver hands to its presentation queue
 // is read back: its sequence, the rig picture's frame number in each eye, and the monotonic time it was taken.
+#include "../../Session/PictureFit.hpp"
 #include "../../Session/RdpSession.hpp"
 #include "../MotionFixture.hpp"
 #include <atomic>
@@ -219,10 +220,17 @@ int main(int argc,char** argv) {
             ++taken;if(lastSequence && frame->sequence>lastSequence+1)skipped+=frame->sequence-lastSequence-1;lastSequence=frame->sequence;
             const bool topBottom=layout=="tb-720" || layout=="tb-half-720";
             const int ew=topBottom?width:width/2,eh=topBottom?height/2:height;
-            const double sx=layout=="sbs-half-720"?0.5:1.0,sy=layout=="tb-half-720"?0.5:1.0;
-            const int painted=static_cast<int>(std::lround(eh/sy));
-            const int left=frameNumber(*frame,0,0,painted,sx,sy);
-            const int right=frameNumber(*frame,topBottom?0:ew,topBottom?eh:0,painted,sx,sy);
+            double sx=layout=="sbs-half-720"?0.5:1.0,sy=layout=="tb-half-720"?0.5:1.0;
+            int painted=static_cast<int>(std::lround(eh/sy)),fx=0,fy=0;
+            // A side-by-side picture of another size than the panel (row 1034): each eye stands fitted in its half
+            // (PictureFit.hpp), so the blocks are read at the eye's painted height scaled by the fit, from its corner.
+            if(headset && !topBottom) {
+                const auto picture=headset->pictureSize();EyeFit fit;
+                if(picture.first && (picture.first!=static_cast<std::uint32_t>(width) || picture.second!=static_cast<std::uint32_t>(height)) &&
+                   fitEye(picture.first,picture.second,width,height,fit)){painted=static_cast<int>(picture.second);sx*=fit.scale;sy=fit.scale;fx=fit.x;fy=fit.y;}
+            }
+            const int left=frameNumber(*frame,fx,fy,painted,sx,sy);
+            const int right=frameNumber(*frame,topBottom?0:ew+fx,topBottom?eh:fy,painted,sx,sy);
             if(left==right && left>=0)++matched;else ++unread;
             // The view's dark background near the left eye's top right corner, to compare the two codecs' colours.
             {const std::size_t x=(topBottom?frame->width:frame->width/2)-10;const std::size_t at=(static_cast<std::size_t>(10)*frame->width+x)*4;
