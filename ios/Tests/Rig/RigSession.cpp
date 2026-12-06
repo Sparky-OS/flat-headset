@@ -189,7 +189,28 @@ int main(int argc,char** argv) {
         });
         link->setResumed(true);
     }
-    RdpSession session(std::move(grant),codec,hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory(),link);
+    // FH_RIG_DECODER_REFUSES=WxH: the rig's decoder stands in for a phone whose decoder takes pictures up to WxH and
+    // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run (row 1034).
+    HeadsetVideo::DecoderFactory decoders=hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory();
+    if(const char* refuses=std::getenv("FH_RIG_DECODER_REFUSES"); hevc && refuses) {
+        unsigned maxWidth=0,maxHeight=0;
+        if(std::sscanf(refuses,"%ux%u",&maxWidth,&maxHeight)!=2 || !maxWidth || !maxHeight){std::cerr<<"FH_RIG_DECODER_REFUSES is WxH\n";return 2;}
+        struct Limited : HevcDecoder {
+            std::unique_ptr<HevcDecoder> inner;std::uint32_t maxWidth,maxHeight;
+            bool open(std::uint32_t w,std::uint32_t h,std::uint32_t rate,std::string& reason) override {
+                if(w>maxWidth || h>maxHeight){reason="this phone's HEVC decoder takes up to "+std::to_string(maxWidth)+"x"+std::to_string(maxHeight)+" (the rig's stand-in)";return false;}
+                return inner->open(w,h,rate,reason);
+            }
+            void setOutput(std::uint32_t w,std::uint32_t h) override {inner->setOutput(w,h);}
+            bool decode(const std::uint8_t* d,std::size_t n,bool k,std::vector<std::uint8_t>& b,std::string& r) override {return inner->decode(d,n,k,b,r);}
+            std::string name() const override {return inner->name();}
+            std::pair<std::uint32_t,std::uint32_t> pictureSize() const override {return inner->pictureSize();}
+        };
+        decoders=[maxWidth,maxHeight]{auto d=std::make_unique<Limited>();d->inner=makeSoftwareHevcDecoderForTests();d->maxWidth=maxWidth;d->maxHeight=maxHeight;
+            return std::unique_ptr<HevcDecoder>(std::move(d));};
+        std::cout<<"receiver: the decoder stands in for one that takes up to "<<maxWidth<<"x"<<maxHeight<<"\n";
+    }
+    RdpSession session(std::move(grant),codec,decoders,link);
     auto frames=session.frames();auto choice=session.decoderChoice();auto headset=session.headsetVideo();
     // The red of KRdp's ordering trap: the ready reply goes with the offer, before the graphics pipeline confirms
     // its capabilities (as the Android arm sends it). Marked through the class's own call, nothing else changes.
