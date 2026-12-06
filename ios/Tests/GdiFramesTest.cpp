@@ -28,7 +28,12 @@ int main() {
             assert(pixel[0]==(x<4?10:200) && pixel[1]==y && pixel[2]==i && pixel[3]==255);
         }
     }
-    Frames wrong(4,8);assert(!endGdiPaint(g,wrong));
+    // Row 1034: a desktop of another size than the panel is fitted, each eye by one factor in its half, not refused.
+    Frames other(4,8);assert(endGdiPaint(g,other));
+    {
+        auto fitted=other.take();assert(fitted && fitted->width==4 && fitted->height==8);
+        for(unsigned y=0;y<8;++y)for(unsigned x=0;x<4;++x){const auto* pixel=fitted->pixels.data()+(y*4+x)*4;assert(pixel[0]==((y==3 || y==4)?(x<2?10:200):0) && pixel[3]==255);}
+    }
     frames.close();assert(!endGdiPaint(g,frames) && !frames.take());
     gdi_free(context->instance);freerdp_client_context_free(context);
     std::cout<<"PASS: real FreeRDP GDI BGRA surface through production paint handoff, forty eye pairs, dirty-region reset, empty paint, wrong extent and closed receiver; no connection\n";

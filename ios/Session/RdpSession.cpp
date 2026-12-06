@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "RdpSession.hpp"
 #include "GdiFrames.hpp"
+#include "PictureFit.hpp"
 #include "SessionLog.hpp"
 #include <freerdp/client.h>
 #include <freerdp/client/channels.h>
@@ -177,12 +178,20 @@ struct RdpSession::Native {
     }
     static BOOL resize(rdpContext* c) {
         auto* o=reinterpret_cast<Context*>(c)->owner;
-        // Native-panel v1 is an exact full-panel pair, never a resized eye.
+        // A desktop of the panel's size is shown as it is; one of another size (a server whose stream follows a mode
+        // change, row 1034) is fitted, each eye by one factor in its half (Frames::publish), as the HEVC path does.
         const UINT32 width=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopWidth),height=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopHeight);
-        if(width==static_cast<UINT32>(o->grant_->width_) && height==static_cast<UINT32>(o->grant_->height_))return TRUE;
-        o->sizeRefused_=true;
-        SessionLog::shared().write("desktop of "+std::to_string(width)+"x"+std::to_string(height)+" refused: the panel is "+std::to_string(o->grant_->width_)+"x"+std::to_string(o->grant_->height_));
-        return FALSE;
+        const std::string panel=std::to_string(o->grant_->width_)+"x"+std::to_string(o->grant_->height_),desktop=std::to_string(width)+"x"+std::to_string(height);
+        EyeFit fit;
+        if(!fitEye(width,height,static_cast<std::uint32_t>(o->grant_->width_),static_cast<std::uint32_t>(o->grant_->height_),fit)) {
+            o->sizeRefused_=true;
+            SessionLog::shared().write("desktop of "+desktop+" refused: it does not split into two eyes (the panel is "+panel+")");
+            return FALSE;
+        }
+        if(width!=static_cast<UINT32>(o->grant_->width_) || height!=static_cast<UINT32>(o->grant_->height_))
+            SessionLog::shared().write("desktop of "+desktop+" fitted to the panel of "+panel+": each eye "+std::to_string(fit.width)+"x"+std::to_string(fit.height)+" at "+std::to_string(fit.x)+","+std::to_string(fit.y));
+        if(c->gdi && (static_cast<UINT32>(c->gdi->width)!=width || static_cast<UINT32>(c->gdi->height)!=height))return gdi_resize(c->gdi,width,height);
+        return TRUE;
     }
     static BOOL beginPaint(rdpContext* c) {return beginGdiPaint(c->gdi);}
     static BOOL endPaint(rdpContext* c) {
