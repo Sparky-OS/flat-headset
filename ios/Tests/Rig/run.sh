@@ -31,6 +31,8 @@
 #   FH_RIG_KWIN_PERF    1: KWin logs every presented frame to "kwin perf statistics Virtual-1.csv" in the row folder
 #   FH_RIG_PICTURE_DEBUG  1: the picture's Wayland requests and events (WAYLAND_DEBUG) go to picture.log
 #   FH_RIG_PICTURE_LOG_RULES  optional QT_LOGGING_RULES for the picture alone (for example qt.qpa.wayland*=true)
+#   FH_RIG_AT_SCRIPT    optional host path of a script run inside the row FH_RIG_AT seconds (default 10) into the session,
+#                       with the row folder as its argument (Display Settings' tools against the panel, a mode change)
 #   FH_RIG_KRDP         optional host folder of a KRdp build (its bin/ holds krdpserver and libKRdp): the row runs that
 #                       krdpserver with its libraries first, instead of the image's installed KRdp
 set -euo pipefail
@@ -53,6 +55,9 @@ if [ -n "${FH_RIG_KRDP:-}" ]; then
 fi
 if [ -n "${FH_RIG_CONTENT:-}" ]; then
   tracked+=(--mount "type=bind,src=$FH_RIG_CONTENT,dst=/rig-content.png,readonly" -e FH_RIG_CONTENT=/rig-content.png -e FH_RIG_PAN="${FH_RIG_PAN:-4}")
+fi
+if [ -n "${FH_RIG_AT_SCRIPT:-}" ]; then
+  tracked+=(--mount "type=bind,src=$FH_RIG_AT_SCRIPT,dst=/rig-at.sh,readonly" -e FH_RIG_AT_SCRIPT=/rig-at.sh -e FH_RIG_AT="${FH_RIG_AT:-10}")
 fi
 if [ -n "${FH_RIG_CDI:-}" ]; then
   device=(--device "$FH_RIG_CDI" --group-add "$(stat -c %g "$FH_RIG_RENDER_NODE")" -e "FH_RIG_RENDER_NODE=$FH_RIG_RENDER_NODE")

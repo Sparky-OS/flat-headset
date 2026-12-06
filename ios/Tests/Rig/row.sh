@@ -87,6 +87,11 @@ cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
   --record-messages="${FH_RIG_RECORD_MESSAGES:-0}" --ready-at-offer="${FH_RIG_READY_AT_OFFER:-0}" --dump-frame="${FH_RIG_DUMP_FRAME:-0}" \
   --dump-every="${FH_RIG_DUMP_EVERY:-0}" --dump-max="${FH_RIG_DUMP_MAX:-40}" \
   > "$out/receiver.log" 2>&1 & receiver=$!
+# FH_RIG_AT_SCRIPT: a script run inside the row FH_RIG_AT seconds (default 10) into the session, with the row folder as
+# its argument and the row's KWin, D-Bus session and PipeWire (for example Display Settings' tools against the panel).
+if [ -n "${FH_RIG_AT_SCRIPT:-}" ]; then
+  (sleep "${FH_RIG_AT:-10}"; bash "$FH_RIG_AT_SCRIPT" "$out") > "$out/at-script.log" 2>&1 & pids+=($!)
+fi
 wait "$receiver"; echo "$?" > "$out/receiver-exit"
 cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
 printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
