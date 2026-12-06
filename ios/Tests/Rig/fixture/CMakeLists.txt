@@ -10,3 +10,6 @@ target_link_libraries(rig-picture PRIVATE Qt6::Gui Qt6::OpenGL)
 add_executable(rig-acquire Acquire.cpp)
 target_compile_features(rig-acquire PRIVATE cxx_std_17)
 target_link_libraries(rig-acquire PRIVATE Qt6::DBus)
+# The second clock (Clock.cpp): only the C library, so the same program runs in the rig image and on the host.
+add_executable(rig-clock Clock.cpp)
+target_compile_features(rig-clock PRIVATE cxx_std_17)

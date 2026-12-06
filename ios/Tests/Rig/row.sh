@@ -6,6 +6,10 @@
 # FH_RIG_TRACKED=1: iStereoVR. KRdp runs as its panel service (krdpserver --panel-service, FH_RIG_KRDPSERVER names the
 # program), the receiver writes its tracked descriptor, rig-acquire asks the panel service for it over D-Bus as the
 # computer's KDE Connect plugin does and holds the lease, and the motion file FH_RIG_MOTION stands in for Core Motion.
+# A pause in the picture: FH_RIG_CLOCK=1 runs the second clock (rig-clock, clock.log, every 10 ms) in the same container;
+# FH_RIG_KWIN_PERF=1 has KWin write each presented frame to "kwin perf statistics Virtual-1.csv" (KWIN_LOG_PERFORMANCE_DATA);
+# FH_RIG_PICTURE_DEBUG=1 writes the picture's Wayland requests and events to picture.log, and FH_RIG_PICTURE_LOG_RULES
+# gives the picture alone its Qt logging rules (for example qt.qpa.wayland*=true).
 set -euo pipefail
 out=${1:?}; link=${2:?}; codec=${3:?}; seconds=${4:?}
 rig=$(cd "$(dirname "$0")" && pwd)
@@ -35,9 +39,12 @@ date -u +%FT%TZ > "$out/started"; cat /proc/loadavg > "$out/load-start"
 pids=()
 cleanup() { for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done; wait 2>/dev/null || true; }
 trap cleanup EXIT
+[ "${FH_RIG_CLOCK:-0}" = 1 ] && { "$bin/rig-clock" "$out/clock.log" 10 & pids+=($!); }
 pipewire > "$out/pipewire.log" 2>&1 & pids+=($!)
 wireplumber > "$out/wireplumber.log" 2>&1 & pids+=($!)
-"${FH_RIG_KWIN:-kwin_wayland}" --no-lockscreen --virtual --socket is762i --width 1920 --height 1080 > "$out/kwin.log" 2>&1 & kwin=$!; pids+=($kwin)
+# KWin writes its performance file into its working folder, so it starts in the row's folder.
+(cd "$out" && KWIN_LOG_PERFORMANCE_DATA=${FH_RIG_KWIN_PERF:-0} exec "${FH_RIG_KWIN:-kwin_wayland}" --no-lockscreen --virtual --socket is762i \
+  --width 1920 --height 1080 > "$out/kwin.log" 2>&1) & kwin=$!; pids+=($kwin)
 for _ in $(seq 1 80); do [ -S "$XDG_RUNTIME_DIR/is762i" ] && break; sleep .25; done
 test -S "$XDG_RUNTIME_DIR/is762i"
 export WAYLAND_DISPLAY=is762i QT_QPA_PLATFORM=wayland
@@ -72,13 +79,19 @@ fi
 for _ in $(seq 1 40); do (exec 3<>/dev/tcp/127.0.0.1/3391) 2>/dev/null && break; sleep .25; done
 content=()
 [ -n "${FH_RIG_CONTENT:-}" ] && content=("$FH_RIG_CONTENT" "${FH_RIG_PAN:-4}")
-WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} "$bin/rig-picture" "$out/picture-frames.log" "${content[@]}" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
+WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} QT_LOGGING_RULES=${FH_RIG_PICTURE_LOG_RULES:-$QT_LOGGING_RULES} \
+  "$bin/rig-picture" "$out/picture-frames.log" "${content[@]}" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
 cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 "$bin/rig-session" --port=3391 --user=bench --password-file="$out/password" --certificate="$out/cert.pem" \
   --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$link" --codec="$codec" --out="$out" \
   --record-messages="${FH_RIG_RECORD_MESSAGES:-0}" --ready-at-offer="${FH_RIG_READY_AT_OFFER:-0}" --dump-frame="${FH_RIG_DUMP_FRAME:-0}" \
   --dump-every="${FH_RIG_DUMP_EVERY:-0}" --dump-max="${FH_RIG_DUMP_MAX:-40}" \
   > "$out/receiver.log" 2>&1 & receiver=$!
+# FH_RIG_AT_SCRIPT: a script run inside the row FH_RIG_AT seconds (default 10) into the session, with the row folder as
+# its argument and the row's KWin, D-Bus session and PipeWire (for example Display Settings' tools against the panel).
+if [ -n "${FH_RIG_AT_SCRIPT:-}" ]; then
+  (sleep "${FH_RIG_AT:-10}"; bash "$FH_RIG_AT_SCRIPT" "$out") > "$out/at-script.log" 2>&1 & pids+=($!)
+fi
 wait "$receiver"; echo "$?" > "$out/receiver-exit"
 cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
 printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
