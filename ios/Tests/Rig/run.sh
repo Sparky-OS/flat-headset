@@ -45,6 +45,10 @@
 #   FH_RIG_WRITE_DIR    the same with a host folder instead of the tmpfs (the control: the row's files on that disk)
 #   FH_RIG_SOURCE_PICTURES optional WxH[,WxH]: output pictures KWin may fit into the stream (row 1034); the receiver
 #                       also reads the frame number where each would stand
+#   FH_RIG_TOOLS        optional host folder mounted read only at /rig-tools (FH_RIG_TOOLS=/rig-tools inside), for the
+#                       programs a script of FH_RIG_AT_SCRIPT runs (row 1034: Display Settings' page driven by fake input)
+#   FH_RIG_SPLIT_EYE=0  the panel descriptor without split eye: KWin makes a networked screen with one picture, as for a
+#                       Cast device (row 1034: the page shows no transmission resolution for it)
 #   FH_RIG_KRDP         optional host folder of a KRdp build (its bin/ holds krdpserver and libKRdp): the row runs that
 #                       krdpserver with its libraries first, instead of the image's installed KRdp
 set -euo pipefail
@@ -68,6 +72,9 @@ fi
 if [ -n "${FH_RIG_CONTENT:-}" ]; then
   tracked+=(--mount "type=bind,src=$FH_RIG_CONTENT,dst=/rig-content.png,readonly" -e FH_RIG_CONTENT=/rig-content.png -e FH_RIG_PAN="${FH_RIG_PAN:-4}")
 fi
+if [ -n "${FH_RIG_TOOLS:-}" ]; then
+  tracked+=(--mount "type=bind,src=$FH_RIG_TOOLS,dst=/rig-tools,readonly" -e FH_RIG_TOOLS=/rig-tools)
+fi
 if [ -n "${FH_RIG_AT_SCRIPT:-}" ]; then
   tracked+=(--mount "type=bind,src=$FH_RIG_AT_SCRIPT,dst=/rig-at.sh,readonly" -e FH_RIG_AT_SCRIPT=/rig-at.sh -e FH_RIG_AT="${FH_RIG_AT:-10}")
 fi
@@ -86,7 +93,7 @@ docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
   -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
   -e FH_RIG_DUMP_EVERY="${FH_RIG_DUMP_EVERY:-0}" -e FH_RIG_DUMP_MAX="${FH_RIG_DUMP_MAX:-40}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
-  ${FH_RIG_ANY_SIZE:+-e "FH_RIG_ANY_SIZE=$FH_RIG_ANY_SIZE"} ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} ${FH_RIG_DECODER_REFUSES:+-e "FH_RIG_DECODER_REFUSES=$FH_RIG_DECODER_REFUSES"} ${FH_RIG_SOURCE_PICTURES:+-e "FH_RIG_SOURCE_PICTURES=$FH_RIG_SOURCE_PICTURES"} -e FH_RIG_TIMESTAMPS="${FH_RIG_TIMESTAMPS:-0}" -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
+  ${FH_RIG_ANY_SIZE:+-e "FH_RIG_ANY_SIZE=$FH_RIG_ANY_SIZE"} ${FH_RIG_SPLIT_EYE:+-e "FH_RIG_SPLIT_EYE=$FH_RIG_SPLIT_EYE"} ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} ${FH_RIG_DECODER_REFUSES:+-e "FH_RIG_DECODER_REFUSES=$FH_RIG_DECODER_REFUSES"} ${FH_RIG_SOURCE_PICTURES:+-e "FH_RIG_SOURCE_PICTURES=$FH_RIG_SOURCE_PICTURES"} -e FH_RIG_TIMESTAMPS="${FH_RIG_TIMESTAMPS:-0}" -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
   ${FH_RIG_PICTURE_LOG_RULES:+-e "FH_RIG_PICTURE_LOG_RULES=$FH_RIG_PICTURE_LOG_RULES"} \
   "${memory[@]}" "$image" bash -c "$command" row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")
