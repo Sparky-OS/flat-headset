@@ -33,9 +33,11 @@ decoded=${FH_RIG_RECEIVER_PANEL:-$decoded}
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$out/key.pem" -out "$out/cert.pem" -subj /CN=is762i-rig -days 1 > "$out/certificate.log" 2>&1
 head -c 18 /dev/urandom | base64 > "$out/password"; chmod 600 "$out/password"
 python3 -I - "$out/panel.json" "$link" <<'PANEL'
-import json, sys
+import json, os, sys
 panel = dict(version=1, identity='is762i-panel', name='Flat Headset rig', width=1920, height=1080, refreshMilliHz=60000,
              scale=1, widthMm=0, heightMm=0, splitEye=True, lensProfile='none')
+if os.environ.get('FH_RIG_ANY_SIZE') == '1':
+    panel['anySize'] = True
 if sys.argv[2] != 'native':
     panel.update(version=2, linkFormat=sys.argv[2])
 json.dump(panel, open(sys.argv[1], 'w'))
