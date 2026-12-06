@@ -58,7 +58,13 @@ for _ in $(seq 1 80); do [ -S "$XDG_RUNTIME_DIR/is762i" ] && break; sleep .25; d
 test -S "$XDG_RUNTIME_DIR/is762i"
 export WAYLAND_DISPLAY=is762i QT_QPA_PLATFORM=wayland
 script=
-for _ in $(seq 1 40); do script=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$rig/place.js" is762iplace 2>/dev/null) && break; sleep .25; done
+place=$rig/place.js
+if [ -n "${FH_RIG_PLACE_CLASSES:-}" ]; then
+  case "$FH_RIG_PLACE_CLASSES" in *[!A-Za-z0-9._,-]*) echo "FH_RIG_PLACE_CLASSES takes window classes separated by commas" >&2; exit 2 ;; esac
+  place=$XDG_RUNTIME_DIR/place.js
+  sed "s/^const classes = \[\"rig-picture\"\];/const classes = [\"rig-picture\", \"${FH_RIG_PLACE_CLASSES//,/\", \"}\"];/" "$rig/place.js" > "$place"
+fi
+for _ in $(seq 1 40); do script=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$place" is762iplace 2>/dev/null) && break; sleep .25; done
 test -n "$script"
 qdbus6 org.kde.KWin "/Scripting/Script$script" org.kde.kwin.Script.run
 case "$codec" in h264|hevc|automatic) ;; *) echo "unknown codec $codec" >&2; exit 2 ;; esac
@@ -77,7 +83,13 @@ if [ "${FH_RIG_TRACKED:-0}" = 1 ]; then
   "$bin/rig-acquire" "$out/panel-request.json" "$out/acquire-reply.json" > "$out/acquire.log" 2>&1 & pids+=($!)
   for _ in $(seq 1 120); do [ -f "$out/acquire-reply.json" ] && break; sleep .25; done
   WAYLAND_DEBUG=0 "$bin/rig-picture" "$out/picture-frames.log" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
-  wait "$receiver"; echo "$?" > "$out/receiver-exit"
+  # FH_RIG_HOLD_AFTER: seconds the session stays up after the receiver ended (a phone that left while the desktop goes on);
+# the receiver's exit is then recorded whatever it is, since the row's own script stops it
+case "${FH_RIG_HOLD_AFTER:-0}" in
+  0) wait "$receiver"; echo "$?" > "$out/receiver-exit" ;;
+  *[!0-9]*) echo "FH_RIG_HOLD_AFTER takes whole seconds" >&2; exit 2 ;;
+  *) rc=0; wait "$receiver" || rc=$?; echo "$rc" > "$out/receiver-exit"; sleep "$FH_RIG_HOLD_AFTER" ;;
+esac
   cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
   printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
   kill -TERM "$server" 2>/dev/null || true; sleep 1
@@ -101,7 +113,13 @@ cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 if [ -n "${FH_RIG_AT_SCRIPT:-}" ]; then
   (sleep "${FH_RIG_AT:-10}"; bash "$FH_RIG_AT_SCRIPT" "$out") > "$out/at-script.log" 2>&1 & pids+=($!)
 fi
-wait "$receiver"; echo "$?" > "$out/receiver-exit"
+# FH_RIG_HOLD_AFTER: seconds the session stays up after the receiver ended (a phone that left while the desktop goes on);
+# the receiver's exit is then recorded whatever it is, since the row's own script stops it
+case "${FH_RIG_HOLD_AFTER:-0}" in
+  0) wait "$receiver"; echo "$?" > "$out/receiver-exit" ;;
+  *[!0-9]*) echo "FH_RIG_HOLD_AFTER takes whole seconds" >&2; exit 2 ;;
+  *) rc=0; wait "$receiver" || rc=$?; echo "$rc" > "$out/receiver-exit"; sleep "$FH_RIG_HOLD_AFTER" ;;
+esac
 cat /proc/loadavg > "$out/load-end"; date -u +%FT%TZ > "$out/ended"
 printf '{"server": %s, "kwin": %s, "picture": %s, "ticksPerSecond": %s}\n' "$(cputime $server)" "$(cputime $kwin)" "$(cputime $picture)" "$(getconf CLK_TCK)" > "$out/cpu-ticks.json"
 kill -TERM "$server" 2>/dev/null || true; sleep 1
