@@ -86,7 +86,7 @@ private:
     mutable std::mutex mutex_;
     State state_;
     std::string failure_;
-    std::uint32_t rate_=0,sequence_=0,pictureWidth_=0,pictureHeight_=0,decodedWidth_=0,decodedHeight_=0;
+    std::uint32_t rate_=0,sequence_=0,pictureWidth_=0,pictureHeight_=0,shownWidth_=0,shownHeight_=0;
     std::int64_t deadline_=-1;
     bool offered_=false,graphicsConfirmed_=false,declinedPending_=false;
     std::string declinedReason_;

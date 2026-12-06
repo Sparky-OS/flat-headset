@@ -20,19 +20,24 @@ std::vector<std::uint8_t> message(std::uint32_t kind,std::uint32_t w,std::uint32
     return m;
 }
 struct FakeDecoder : HevcDecoder {
-    bool openOk=true,decodeOk=true;std::uint32_t w=0,h=0,ow=0,oh=0,refuseWidth=0,failDecodeWidth=0;
+    bool openOk=true,decodeOk=true;std::uint32_t w=0,h=0,ow=0,oh=0,refuseWidth=0,failDecodeWidth=0,calls=0,changeAtCall=0,changeWidth=0;
     bool open(std::uint32_t width,std::uint32_t height,std::uint32_t,std::string& reason) override {
         w=width;h=height;if(!openOk || width==refuseWidth){reason="the stand-in decoder refused to open";return false;}return true;
     }
     void setOutput(std::uint32_t width,std::uint32_t height) override {ow=width;oh=height;}
-    bool decode(const std::uint8_t*,std::size_t,bool,std::vector<std::uint8_t>& bgra,std::string& reason) override {
+    // changeAtCall: that call's access unit carries new parameter sets of width changeWidth, as an encoder that
+    // changed its size under a server that does not announce it.
+    bool decode(const std::uint8_t*,std::size_t,bool keyFrame,std::vector<std::uint8_t>& bgra,std::string& reason) override {
+        if(++calls==changeAtCall){if(!keyFrame){reason="the decoder changed the picture size outside a key frame";return false;}w=changeWidth;}
         if(!decodeOk || w==failDecodeWidth){reason="the stand-in decoder failed";return false;}bgra.assign(static_cast<std::size_t>(ow?ow:w)*(oh?oh:h)*4,0x80);return true;
     }
     std::string name() const override {return "stand-in";}
+    std::pair<std::uint32_t,std::uint32_t> pictureSize() const override {return {w,h};}
 };
 void confirm(HeadsetVideo& v){std::vector<std::uint8_t> none;v.graphicsConfirmed(none);}
-HeadsetVideo::DecoderFactory fake(bool openOk=true,bool decodeOk=true,std::uint32_t refuseWidth=0,std::uint32_t failDecodeWidth=0){
+HeadsetVideo::DecoderFactory fake(bool openOk=true,bool decodeOk=true,std::uint32_t refuseWidth=0,std::uint32_t failDecodeWidth=0,std::uint32_t changeAtCall=0,std::uint32_t changeWidth=0){
     return [=]{auto d=std::make_unique<FakeDecoder>();d->openOk=openOk;d->decodeOk=decodeOk;d->refuseWidth=refuseWidth;d->failDecodeWidth=failDecodeWidth;
+        d->changeAtCall=changeAtCall;d->changeWidth=changeWidth;
         return std::unique_ptr<HevcDecoder>(std::move(d));};
 }
 // The presentation: takes every published picture, as the renderer does at each display refresh.
@@ -109,6 +114,24 @@ void rules() {
         auto f2=message(3,W*4,H,R,2,1,100);std::string reason;
         check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==5 && word(reply,2)==W*4 && v.state()==HeadsetVideo::State::Declined,"Automatic: a size the decoder refuses stops HEVC and names the size to the computer");
         check(v.declinedNotice(reason) && reason.find("256x32")!=std::string::npos && reason.find("refused to open")!=std::string::npos,"Automatic: the person is told the size and the decoder's reason");
+    }
+    {   // A server before KRdp +stereo3d17 (no OfferAnySize): its encoder's new size arrives in a key frame under the old header.
+        // The picture is taken as decoded and fitted, and acknowledged with the header the server sent.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(true,true,0,0,2,W*2));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        check(word(reply,6)==HeadsetVideo::Ready,"an offer without the flag gets the plain ready answer");
+        auto f1=message(3,W,H,R,1,1,100);v.receive(f1.data(),f1.size(),reply);
+        auto f2=message(3,W,H,R,2,1,100);
+        check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==4 && word(reply,2)==W && v.pictureSize()==std::make_pair(W*2,H),"an unannounced new size at a key frame is shown, acknowledged with the server's header");
+        auto f3=message(3,W,H,R,3,0,100);
+        check(v.receive(f3.data(),f3.size(),reply) && word(reply,1)==4 && p.taken==3,"the stream goes on at the new size");
+    }
+    {   // The same change outside a key frame is refused with its reason.
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(true,true,0,0,2,W*2));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
+        auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
+        auto f1=message(3,W,H,R,1,1,100);v.receive(f1.data(),f1.size(),reply);
+        auto f2=message(3,W,H,R,2,0,100);
+        check(!v.receive(f2.data(),f2.size(),reply) && v.failure().find("outside a key frame")!=std::string::npos,"an unannounced new size outside a key frame fails with its reason");
     }
     {   // Automatic: a new size that opens but does not decode: told with the size asked and the size decoded before.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(true,true,0,W*2));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;

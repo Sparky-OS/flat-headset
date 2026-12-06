@@ -57,7 +57,8 @@ public:
         return true;
     }
     void setOutput(std::uint32_t width,std::uint32_t height) override {outWidth_=static_cast<int>(width);outHeight_=static_cast<int>(height);}
-    bool decode(const std::uint8_t* data,std::size_t size,bool,std::vector<std::uint8_t>& bgra,std::string& reason) override {
+    std::pair<std::uint32_t,std::uint32_t> pictureSize() const override {return {static_cast<std::uint32_t>(width_),static_cast<std::uint32_t>(height_)};}
+    bool decode(const std::uint8_t* data,std::size_t size,bool keyFrame,std::vector<std::uint8_t>& bgra,std::string& reason) override {
         if(!context_){reason="the HEVC decoder is not open";return false;}
         if(!data || !size || size>static_cast<std::size_t>(INT32_MAX-AV_INPUT_BUFFER_PADDING_SIZE)){reason="an empty or oversized access unit";return false;}
         // FFmpeg reads past the end of a packet: its padding is zeroed here.
@@ -70,7 +71,12 @@ public:
         if(result==AVERROR(EAGAIN)){reason="the HEVC decoder kept a picture back, so this frame cannot be acknowledged";return false;}
         if(result<0){reason="the HEVC decoder failed ("+averror(result)+")";return false;}
         if(frame_->width!=width_ || frame_->height!=height_){
-            reason="the decoder changed the picture size to "+std::to_string(frame_->width)+"x"+std::to_string(frame_->height);return false;
+            // A key frame with new parameter sets: the computer's encoder changed its size. A server before KRdp
+            // +stereo3d17 still announces the size it offered; the picture is taken as decoded and fitted to the panel.
+            if(!keyFrame || frame_->width<=0 || frame_->height<=0 || frame_->width>16384 || frame_->height>16384){
+                reason="the decoder changed the picture size to "+std::to_string(frame_->width)+"x"+std::to_string(frame_->height)+(keyFrame?"":" outside a key frame");return false;
+            }
+            width_=frame_->width;height_=frame_->height;
         }
         AVFrame* picture=frame_;
         if(hardware_) {

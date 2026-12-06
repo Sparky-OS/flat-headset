@@ -40,7 +40,9 @@ HeadsetVideo::State HeadsetVideo::state() const {std::lock_guard<std::mutex> loc
 std::string HeadsetVideo::failure() const {std::lock_guard<std::mutex> lock(mutex_);return failure_;}
 HeadsetVideo::Timing HeadsetVideo::timing() const {std::lock_guard<std::mutex> lock(mutex_);return timing_;}
 std::string HeadsetVideo::decoderName() const {std::lock_guard<std::mutex> lock(mutex_);return decoder_?decoder_->name():std::string();}
-std::pair<std::uint32_t,std::uint32_t> HeadsetVideo::pictureSize() const {std::lock_guard<std::mutex> lock(mutex_);return {pictureWidth_,pictureHeight_};}
+std::pair<std::uint32_t,std::uint32_t> HeadsetVideo::pictureSize() const {
+    std::lock_guard<std::mutex> lock(mutex_);return shownWidth_?std::make_pair(shownWidth_,shownHeight_):std::make_pair(pictureWidth_,pictureHeight_);
+}
 void HeadsetVideo::close() {std::lock_guard<std::mutex> lock(mutex_);if(state_!=State::Failed)state_=State::Closed;decoder_.reset();}
 void HeadsetVideo::graphicsConfirmed(std::vector<std::uint8_t>& reply) {
     std::lock_guard<std::mutex> lock(mutex_);
@@ -146,9 +148,9 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     if(!decoder->decode(data+HeaderSize,size-HeaderSize,flags&1,picture_,reason)) {
         lock.lock();
         // The first picture of a size the decoder did not take: told with the size asked and the size it took before.
-        if(width!=decodedWidth_ || height!=decodedHeight_)
+        if(width!=shownWidth_ || height!=shownHeight_)
             reason="the decoder could not decode HEVC at "+std::to_string(width)+"x"+std::to_string(height)+" ("+reason+")"+
-                   (decodedWidth_?"; it decoded "+std::to_string(decodedWidth_)+"x"+std::to_string(decodedHeight_)+" before":"");
+                   (shownWidth_?"; it decoded "+std::to_string(shownWidth_)+"x"+std::to_string(shownHeight_)+" before":"");
         return codec_==Codec::Automatic && state_==State::Streaming?decline(data,reason,reply):fail(reason);
     }
     std::uint64_t published=0;
@@ -161,7 +163,14 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     if(!handed)return fail("the decoded HEVC picture could not be handed to the presentation");
     if(!taken)return fail("the decoded HEVC picture was not presented in time");
     if(state_!=State::Streaming)return state_!=State::Failed;
-    sequence_=sequence;decodedWidth_=width;decodedHeight_=height;
+    sequence_=sequence;
+    // The picture as decoded: a server before KRdp +stereo3d17 changes the size in the stream without a new header.
+    const auto shown=decoder->pictureSize();
+    if(shown.first!=shownWidth_ || shown.second!=shownHeight_) {
+        if(shownWidth_)SessionLog::shared().write("headset video: the decoder's picture is "+std::to_string(shown.first)+"x"+std::to_string(shown.second)+" from frame "+
+            std::to_string(sequence)+" (it was "+std::to_string(shownWidth_)+"x"+std::to_string(shownHeight_)+"), fitted to the panel of "+std::to_string(width_)+"x"+std::to_string(height_));
+        shownWidth_=shown.first;shownHeight_=shown.second;
+    }
     const double spent=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
     ++timing_.frames;timing_.sumMilliseconds+=spent;timing_.maxMilliseconds=std::max(timing_.maxMilliseconds,spent);
     if(sequence<=3 || sequence%300==0)SessionLog::shared().write("headset video: HEVC frame "+std::to_string(sequence)+" decoded and presented in "+std::to_string(static_cast<int>(spent))+" ms");

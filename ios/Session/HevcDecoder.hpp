@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <utility>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -21,6 +22,8 @@ public:
     virtual bool decode(const std::uint8_t* data,std::size_t size,bool keyFrame,std::vector<std::uint8_t>& bgra,std::string& reason)=0;
     // What decodes, for the receiver's log: "VideoToolbox" or the test stand-in's name.
     virtual std::string name() const=0;
+    // The size of the pictures it decodes now: the opened size, or the size a key frame's own parameter sets gave.
+    virtual std::pair<std::uint32_t,std::uint32_t> pictureSize() const=0;
 };
 // The phone's decoder: FFmpeg's HEVC parser with its VideoToolbox hwaccel, hardware frames only.
 std::unique_ptr<HevcDecoder> makeVideoToolboxHevcDecoder();
