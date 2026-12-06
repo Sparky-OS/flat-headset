@@ -64,6 +64,13 @@ if [ -n "${FH_RIG_PLACE_CLASSES:-}" ]; then
   place=$XDG_RUNTIME_DIR/place.js
   sed "s/^const classes = \[\"rig-picture\"\];/const classes = [\"rig-picture\", \"${FH_RIG_PLACE_CLASSES//,/\", \"}\"];/" "$rig/place.js" > "$place"
 fi
+# FH_RIG_PLACE_WINDOWED: window classes sent to the panel output but not made full screen (a window that covers part of
+# the phone's screen), separated by commas.
+if [ -n "${FH_RIG_PLACE_WINDOWED:-}" ]; then
+  case "$FH_RIG_PLACE_WINDOWED" in *[!A-Za-z0-9._,-]*) echo "FH_RIG_PLACE_WINDOWED takes window classes separated by commas" >&2; exit 2 ;; esac
+  src=$place; place=$XDG_RUNTIME_DIR/place-windowed.js
+  sed "s/^const windowed = \[\];/const windowed = [\"${FH_RIG_PLACE_WINDOWED//,/\", \"}\"];/" "$src" > "$place"
+fi
 for _ in $(seq 1 40); do script=$(qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$place" is762iplace 2>/dev/null) && break; sleep .25; done
 test -n "$script"
 qdbus6 org.kde.KWin "/Scripting/Script$script" org.kde.kwin.Script.run
