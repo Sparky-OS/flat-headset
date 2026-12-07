@@ -36,6 +36,7 @@ Switches for `run.sh`, all optional:
 - `FH_RIG_RECORD_MESSAGES=N`: the first N headset video messages, exactly as received, to `headset-video.rec` (a 32-bit little-endian length, then the message). `Tests/headset-video.rec` is the first 11 messages of such a row (the offer and ten frames), which `headset-video-test` decodes offline.
 - `FH_RIG_READY_AT_OFFER=1`: the receiver answers the offer at once, as the Android arm does, instead of after the graphics pipeline's confirmation: the red of the ordering trap below.
 - `FH_RIG_DUMP_FRAME=N`: the Nth received picture to `frame-N.ppm`.
+- `FH_RIG_LINK=rate=20M,delay=10,jitter=2,loss=0.001,queue=262144` (any subset; `change=S:rate=5M;delay=40` replaces keys S seconds after the connection): the receiver reaches KRdp through `link-relay.py`, a shaped link in user space inside the row's own network namespace (port 3392 to 3391), one line a second per direction in `link.log`. A lost packet costs one round trip of that direction (TCP sends it again), never data. The kernel's netem and tbf are not used: they are modules, and loading one from a container changes the computer's kernel.
 
 `check.py` prints, besides delivery and latency, KRdp's late frames, the headset channel's counters, the encoders and their bit rate, each program's processor seconds, the station's load at the start and the end, and `backgroundRGB` (the picture's background as received, to compare the two codecs' colours).
 A row passes only when both eyes carry the same frame number and that number changes from picture to picture.
