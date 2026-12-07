@@ -82,19 +82,9 @@ class PanelControlServer(context: Context, private val panel: JSONObject,
                 "connect" -> {
                     require(!connected)
                     if (panel.optInt("version") == 2) {
-                        val accepted = message.getJSONObject("panel")
-                        require(panel.keys().asSequence().all { key ->
-                            val expected = panel.get(key)
-                            val actual = accepted.opt(key)
-                            // JSON does not preserve Integer/Double storage: scale 1.0
-                            // returns from the host as 1. Compare numeric values while
-                            // retaining type checks for strings and booleans.
-                            accepted.has(key) && if (expected is Number && actual is Number) {
-                                expected.toDouble() == actual.toDouble()
-                            } else {
-                                expected == actual
-                            }
-                        }) { "Host accepted a different panel descriptor" }
+                        requireNotNull(HeadsetLinkConfirmation.format(panel, message.getJSONObject("panel"))) {
+                            "Host accepted a different panel descriptor"
+                        }
                     }
                     require(message.getString("identity") == panel.getString("identity"))
                     require(message.getInt("port") in 1..65535)
