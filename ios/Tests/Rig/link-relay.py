@@ -85,7 +85,7 @@ class Link:
                 self.log.write(f"{t:8.1f} change {self.p}\n")
             for d in self.dirs:
                 b = d.delivered - prev.get(d, 0); prev[d] = d.delivered
-                self.log.write(f"{t:8.1f} {d.name} delivered {d.delivered} rate {b * 8 / 1e6:.2f} Mbit/s queued {d.queued} stalls {d.stalls}\n")
+                self.log.write(f"{t:8.1f} {d.name} delivered {d.delivered} rate {b * 8 / 1e6:.2f} Mbit/s queued {d.queued} stalls {d.stalls} mono {time.monotonic():.3f}\n")
             self.log.flush()
 
 async def main():
