@@ -42,6 +42,9 @@ if os.environ.get('FH_RIG_ANY_SIZE') == '1':
     panel['anySize'] = True
 if sys.argv[2] != 'native':
     panel.update(version=2, linkFormat=sys.argv[2])
+    # the Android app's own Automatic guess of that format, marked (row 1034, continuation 21)
+    if os.environ.get('FH_RIG_LINK_AUTOMATIC') == '1':
+        panel['linkFormatAutomatic'] = True
 json.dump(panel, open(sys.argv[1], 'w'))
 PANEL
 date -u +%FT%TZ > "$out/started"; cat /proc/loadavg > "$out/load-start"
