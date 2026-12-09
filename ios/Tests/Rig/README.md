@@ -4,6 +4,8 @@ The phone's own session code (`ios/Session`) runs on Linux against a real KRdp s
 Row 737's three faults were invisible because no test connected to a server; this rig is the base of the later tests.
 
 What one row does (`row.sh`, inside the container): PipeWire, KWin with a 1920×1080 virtual output, KRdp with a panel descriptor (`--plasma --panel-descriptor`, the link format given), the moving rig picture full screen on the panel, then `rig-session` for the given seconds.
+With a link format, the row first asks the same KRdp, as its panel service over its own discovery's transport (`rig-acquire --confirm=ssdp`), which descriptor it confirms, and the receiver shows the stream in the format the Android app would give its view for that reply (`link-confirmation.py`, the app's rule; `link-shown` in the row folder says which): a guess the computer set aside is shown as the native link (row 1034, trap 71).
+`python3 -I link-confirmation.py --cases ../../../android/src/test/resources/headset-link-confirmation-cases.json` runs the cases the app's unit tests run.
 `rig-session` makes its paired grant the way a KDE Connect reply makes it, runs `RdpSession`, and reads back every picture it hands to the presentation queue: its sequence, the picture's frame number in each eye, the time.
 The picture logs the time it painted each frame number, on the same clock, so `check.py` gives latency, delivery and the load beside each row.
 

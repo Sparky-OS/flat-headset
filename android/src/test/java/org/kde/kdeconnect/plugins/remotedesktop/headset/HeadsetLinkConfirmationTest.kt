@@ -99,4 +99,65 @@ class HeadsetLinkConfirmationTest {
         assertEquals(HeadsetLink.HALF_TB_720, HeadsetLinkConfirmation.format(chosen, hostCopy(chosen)))
         assertNull(HeadsetLinkConfirmation.format(chosen, hostCopy(chosen) { it.put("version", 1); it.remove("linkFormat"); it.put(HeadsetLink.DESCRIPTOR_AUTOMATIC, true) }))
     }
+
+    // Row 1034, trap 71: the format the headset's view is given (HeadsetLink.EXTRA), on each route.
+
+    @Test fun theViewIsGivenNativeAfterASetAsideGuess() {
+        val panel = measured(HeadsetLink.AUTOMATIC, HeadsetLink.HALF_SBS_720)
+        val native = hostCopy(panel) { it.put("version", 1); it.remove("linkFormat") }
+        // the computer's own discovery: its connect message carries the descriptor it confirmed
+        assertEquals(HeadsetLink.NATIVE, HeadsetLinkConfirmation.shown(panel, native))
+    }
+
+    @Test fun theViewKeepsTheGuessWithAnOlderComputer() {
+        val panel = measured(HeadsetLink.AUTOMATIC, HeadsetLink.HALF_SBS_720)
+        val older = hostCopy(panel) { it.remove(HeadsetLink.DESCRIPTOR_AUTOMATIC) }
+        assertEquals(HeadsetLink.HALF_SBS_720, HeadsetLinkConfirmation.shown(panel, older))
+        assertEquals(HeadsetLink.HALF_SBS_720, HeadsetLinkConfirmation.shownOverKdeConnect(older))
+    }
+
+    @Test fun theViewKeepsTheGuessOverKdeConnect() {
+        val panel = measured(HeadsetLink.AUTOMATIC, HeadsetLink.HALF_SBS_720)
+        // KDE Connect's plugin gives this app its own descriptor back; the computer keeps the guess over that transport
+        val own = JSONObject(panel.toString())
+        assertEquals(HeadsetLink.HALF_SBS_720, HeadsetLinkConfirmation.format(panel, own))
+        assertEquals(HeadsetLink.HALF_SBS_720, HeadsetLinkConfirmation.shownOverKdeConnect(own))
+        assertEquals(HeadsetLink.HALF_SBS_720, HeadsetLinkConfirmation.shown(panel, own))
+    }
+
+    @Test fun aNativePanelWithoutADescriptorInTheReplyIsShownNative() {
+        val panel = measured(HeadsetLink.NATIVE)
+        assertEquals(HeadsetLink.NATIVE, HeadsetLinkConfirmation.shown(panel, null))
+        assertEquals(HeadsetLink.NATIVE, HeadsetLinkConfirmation.shownOverKdeConnect(null))
+    }
+
+    /** The table the rig's receiver also runs (ios/Tests/Rig/link-confirmation.py --cases), so the two stay one rule. */
+    @Test fun everySharedCaseGivesTheSameFormat() {
+        val table = JSONObject(requireNotNull(javaClass.getResource("/headset-link-confirmation-cases.json")).readText())
+        val cases = table.getJSONArray("cases")
+        assertTrue(cases.length() >= 10)
+        for (i in 0 until cases.length()) {
+            val case = cases.getJSONObject(i)
+            val name = case.getString("name")
+            val requested = case.getJSONObject("requested")
+            val confirmed = if (case.isNull("confirmed")) null else case.getJSONObject("confirmed")
+            val format = HeadsetLinkConfirmation.format(requested, confirmed)
+            if (case.isNull("shown")) {
+                // PanelControlServer refuses a version 2 panel whose reply is another panel
+                assertEquals(name, 2, requested.getInt("version"))
+                assertNull(name, format)
+            } else {
+                assertFalse(name, requested.getInt("version") == 2 && format == null)
+                assertEquals(name, case.getString("shown"), HeadsetLinkConfirmation.shown(requested, confirmed))
+            }
+            if (case.has("shownOverKdeConnect")) {
+                if (case.isNull("shownOverKdeConnect")) {
+                    // RemoteDesktopPlugin refuses the reply
+                    assertNull(name, format)
+                } else {
+                    assertEquals(name, case.getString("shownOverKdeConnect"), HeadsetLinkConfirmation.shownOverKdeConnect(confirmed))
+                }
+            }
+        }
+    }
 }

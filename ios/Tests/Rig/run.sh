@@ -39,7 +39,9 @@
 #                       echoes the app's descriptor; the rig writes its own), so KRdp +17 asks no size and KWin sends its
 #                       transmission size; unset, the rig stands in for an older app
 #   FH_RIG_LINK_AUTOMATIC=1  with a link format: the descriptor marks it as the Android app's own Automatic guess
-#                       ("linkFormatAutomatic": true); KRdp from +stereo3d26 then calibrates as on the native link
+#                       ("linkFormatAutomatic": true); KRdp from +stereo3d26 then calibrates as on the native link.
+#                       With any link format the receiver shows the stream in the format the app would, from the
+#                       computer's confirmation (row.sh: link-confirmation.py; the row's link-shown says which)
 #   FH_RIG_DECODER_REFUSES optional WxH: the receiver's decoder refuses to open a picture larger than WxH (a phone whose
 #                       decoder takes less), for the refusal and the stop that tells the computer why
 #   FH_RIG_MEMORY=1     every file the row writes while it runs goes to a tmpfs of the container (/outm), copied to

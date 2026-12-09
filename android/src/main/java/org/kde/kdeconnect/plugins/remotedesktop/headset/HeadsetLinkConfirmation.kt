@@ -35,4 +35,20 @@ internal object HeadsetLinkConfirmation {
             else -> null
         }
     }
+
+    /**
+     * The format the headset's view is given when the computer was found through its own discovery, whose connect message
+     * carries the descriptor it confirmed (StandaloneHeadsetActivity): the confirmed format, or the asked one where nothing
+     * was confirmed (a native panel's connect message may carry no descriptor).
+     */
+    fun shown(requested: JSONObject, confirmed: JSONObject?): String =
+        format(requested, confirmed) ?: requested.optString("linkFormat", HeadsetLink.NATIVE)
+
+    /**
+     * The format the headset's view is given over KDE Connect (RemoteDesktopActivity): the one in the computer's reply,
+     * which RemoteDesktopPlugin accepted only where [format] found it the same panel. KDE Connect's plugin gives this app
+     * its own descriptor back, so a guess stays the format there, as the computer keeps it over that transport.
+     */
+    fun shownOverKdeConnect(confirmed: JSONObject?): String =
+        confirmed?.optString("linkFormat", HeadsetLink.NATIVE) ?: HeadsetLink.NATIVE
 }

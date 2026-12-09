@@ -292,8 +292,7 @@ class StandaloneHeadsetActivity : AppCompatActivity() {
                                 putExtra("headsetReconnecting", reconnecting)
                                 putExtra("headsetDirectWifi", selectedInterface != null)
                                 // the format the computer confirmed: a guess of this app's may have been set aside
-                                putExtra(HeadsetLink.EXTRA, HeadsetLinkConfirmation.format(panel, message.optJSONObject("panel"))
-                                    ?: panel.optString("linkFormat", HeadsetLink.NATIVE))
+                                putExtra(HeadsetLink.EXTRA, HeadsetLinkConfirmation.shown(panel, message.optJSONObject("panel")))
                                 putExtra(HeadsetActivity.EXTRA_NO_LENSES, panel.getString("lensProfile") in listOf("none", FittedLensCorrection.PROFILE))
                             })
                         }
