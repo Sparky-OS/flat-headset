@@ -36,12 +36,18 @@ class PanelControlServerTest {
     }
 
     /** Exercise the actual TLS listener and measured descriptor, not a direct viewer intent. */
-    private fun exchange(format: String, accepted: Boolean = true,
+    private fun exchange(format: String, accepted: Boolean = true, guess: String? = null,
                          change: (JSONObject) -> Unit = {}) {
         Robolectric.buildActivity(Activity::class.java).setup().use { controller ->
             val activity = controller.get()
             activity.getSharedPreferences(HeadsetFitOverlay.PREFERENCES, Activity.MODE_PRIVATE)
                 .edit().putString(HeadsetLink.PREFERENCE, format).commit()
+            if (guess != null) {
+                // the app's own timing of one format, which its Automatic choice then guesses (row 1034)
+                activity.getSharedPreferences("headset-link-timing", android.content.Context.MODE_PRIVATE).edit()
+                    .putLong("$guess-render", 12).putLong("$guess-interval", 17).putInt("$guess-samples", 60)
+                    .putLong("$guess-time", System.currentTimeMillis()).commit()
+            }
             val panel = PanelDescriptor.measure(activity, true)
             assertTrue(panel.get("scale") is Double)
             val events = LinkedBlockingQueue<String>()
@@ -91,6 +97,21 @@ class PanelControlServerTest {
     @Test fun halfTopBottomConnectsAfterJsonRoundTrip() = exchange(HeadsetLink.HALF_TB_720)
     @Test fun halfSideBySideConnectsAfterJsonRoundTrip() = exchange(HeadsetLink.HALF_SBS_720)
     @Test fun fullTopBottomConnectsAfterJsonRoundTrip() = exchange(HeadsetLink.TB_720)
+
+    // Row 1034: an Automatic guess is marked; an older computer confirms it without the mark, KDE Connect gives it back
+    // as it was, and a computer that calibrates confirms the native link with the mark.
+    @Test fun automaticGuessConfirmedByAnOlderComputer() = exchange(HeadsetLink.AUTOMATIC, guess = HeadsetLink.HALF_TB_720) {
+        it.getJSONObject("panel").remove(HeadsetLink.DESCRIPTOR_AUTOMATIC)
+    }
+    @Test fun automaticGuessGivenBackAsItWas() = exchange(HeadsetLink.AUTOMATIC, guess = HeadsetLink.HALF_SBS_720)
+    @Test fun automaticGuessSetAsideByAComputerThatCalibrates() = exchange(HeadsetLink.AUTOMATIC, guess = HeadsetLink.SBS_720) {
+        it.getJSONObject("panel").put("version", 1).remove("linkFormat")
+    }
+    @Test fun automaticGuessSetAsideWithoutTheMarkIsRejected() = exchange(HeadsetLink.AUTOMATIC, false, HeadsetLink.TB_720) {
+        val panel = it.getJSONObject("panel")
+        panel.put("version", 1).remove("linkFormat")
+        panel.remove(HeadsetLink.DESCRIPTOR_AUTOMATIC)
+    }
 
     @Test fun changedPanelFieldsAreRejected() {
         val replacements = mapOf("version" to 1, "linkFormat" to HeadsetLink.HALF_SBS_720,

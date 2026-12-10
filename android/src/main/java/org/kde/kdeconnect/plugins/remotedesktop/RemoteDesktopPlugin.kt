@@ -19,6 +19,7 @@ import org.kde.kdeconnect.NetworkPacket
 import org.kde.kdeconnect.helpers.NotificationHelper
 import org.kde.kdeconnect.plugins.Plugin
 import org.kde.kdeconnect.plugins.PluginFactory.LoadablePlugin
+import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetLinkConfirmation
 import org.kde.kdeconnect_tp.BuildConfig
 import org.kde.kdeconnect_tp.R
 import java.net.InetAddress
@@ -503,11 +504,7 @@ class RemoteDesktopPlugin : Plugin() {
 
         val confirmedPanel = np.getJSONObject("panel")
         val expectedPanel = requestedPanel
-        if (expectedPanel != null && (confirmedPanel == null || expectedPanel.keys().asSequence().any {
-                val expected = expectedPanel.opt(it)
-                val actual = confirmedPanel.opt(it)
-                if (expected is Number && actual is Number) expected.toDouble() != actual.toDouble() else expected != actual
-            })) {
+        if (expectedPanel != null && HeadsetLinkConfirmation.format(expectedPanel, confirmedPanel) == null) {
             sendFailure(sessionId, context.getString(R.string.remote_desktop_native_panel_unavailable))
             status = STATUS_FAILED
             message = context.getString(R.string.remote_desktop_native_panel_unavailable)

@@ -29,6 +29,9 @@ object PanelDescriptor {
         return JSONObject().apply {
             put("version", if (link == HeadsetLink.NATIVE) 1 else 2)
             if (link != HeadsetLink.NATIVE) put("linkFormat", link)
+            // The format above is this app's guess, not the person's choice: a computer that calibrates the link itself
+            // sets it aside (row 1034); an older one reads named keys only and keeps it.
+            if (link != HeadsetLink.NATIVE && selected == HeadsetLink.AUTOMATIC) put(HeadsetLink.DESCRIPTOR_AUTOMATIC, true)
             put("identity", identity)
             put("name", "Flat Headset (${android.os.Build.MODEL.filter { !it.isISOControl() }.take(80)})")
             put("width", width)

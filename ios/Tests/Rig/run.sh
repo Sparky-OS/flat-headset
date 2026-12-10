@@ -38,6 +38,10 @@
 #   FH_RIG_ANY_SIZE=1   the panel descriptor carries "anySize": true, as the apps of flat-headset order1034 send it (kdeconnect
 #                       echoes the app's descriptor; the rig writes its own), so KRdp +17 asks no size and KWin sends its
 #                       transmission size; unset, the rig stands in for an older app
+#   FH_RIG_LINK_AUTOMATIC=1  with a link format: the descriptor marks it as the Android app's own Automatic guess
+#                       ("linkFormatAutomatic": true); KRdp from +stereo3d26 then calibrates as on the native link.
+#                       With any link format the receiver shows the stream in the format the app would, from the
+#                       computer's confirmation (row.sh: link-confirmation.py; the row's link-shown says which)
 #   FH_RIG_DECODER_REFUSES optional WxH: the receiver's decoder refuses to open a picture larger than WxH (a phone whose
 #                       decoder takes less), for the refusal and the stop that tells the computer why
 #   FH_RIG_MEMORY=1     every file the row writes while it runs goes to a tmpfs of the container (/outm), copied to
@@ -97,7 +101,7 @@ docker run -d --name "$name" --pull=never --ulimit core=1 --network none --cpus 
   --mount "type=bind,src=$FH_RIG_OUT/$row,dst=/out" -e FH_RIG_BIN=/rig-bin -e FH_RIG_KWIN="${FH_RIG_KWIN:-/opt/sd762/fixtures/kwin-bin/kwin_wayland}" \
   -e FH_RIG_RECORD_MESSAGES="${FH_RIG_RECORD_MESSAGES:-0}" -e FH_RIG_READY_AT_OFFER="${FH_RIG_READY_AT_OFFER:-0}" -e FH_RIG_DUMP_FRAME="${FH_RIG_DUMP_FRAME:-0}" \
   -e FH_RIG_DUMP_EVERY="${FH_RIG_DUMP_EVERY:-0}" -e FH_RIG_DUMP_MAX="${FH_RIG_DUMP_MAX:-40}" ${FH_RIG_LOG_RULES:+-e "FH_RIG_LOG_RULES=$FH_RIG_LOG_RULES"} \
-  ${FH_RIG_ANY_SIZE:+-e "FH_RIG_ANY_SIZE=$FH_RIG_ANY_SIZE"} ${FH_RIG_SPLIT_EYE:+-e "FH_RIG_SPLIT_EYE=$FH_RIG_SPLIT_EYE"} ${FH_RIG_PLACE_CLASSES:+-e "FH_RIG_PLACE_CLASSES=$FH_RIG_PLACE_CLASSES"} ${FH_RIG_PLACE_WINDOWED:+-e "FH_RIG_PLACE_WINDOWED=$FH_RIG_PLACE_WINDOWED"} ${FH_RIG_PIPEWIRE_DEBUG:+-e "FH_RIG_PIPEWIRE_DEBUG=$FH_RIG_PIPEWIRE_DEBUG"} ${FH_RIG_HOLD_AFTER:+-e "FH_RIG_HOLD_AFTER=$FH_RIG_HOLD_AFTER"} ${FH_RIG_LINK:+-e "FH_RIG_LINK=$FH_RIG_LINK"} ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} ${FH_RIG_DECODER_REFUSES:+-e "FH_RIG_DECODER_REFUSES=$FH_RIG_DECODER_REFUSES"} ${FH_RIG_SOURCE_PICTURES:+-e "FH_RIG_SOURCE_PICTURES=$FH_RIG_SOURCE_PICTURES"} -e FH_RIG_TIMESTAMPS="${FH_RIG_TIMESTAMPS:-0}" -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
+  ${FH_RIG_ANY_SIZE:+-e "FH_RIG_ANY_SIZE=$FH_RIG_ANY_SIZE"} ${FH_RIG_LINK_AUTOMATIC:+-e "FH_RIG_LINK_AUTOMATIC=$FH_RIG_LINK_AUTOMATIC"} ${FH_RIG_SPLIT_EYE:+-e "FH_RIG_SPLIT_EYE=$FH_RIG_SPLIT_EYE"} ${FH_RIG_PLACE_CLASSES:+-e "FH_RIG_PLACE_CLASSES=$FH_RIG_PLACE_CLASSES"} ${FH_RIG_PLACE_WINDOWED:+-e "FH_RIG_PLACE_WINDOWED=$FH_RIG_PLACE_WINDOWED"} ${FH_RIG_PIPEWIRE_DEBUG:+-e "FH_RIG_PIPEWIRE_DEBUG=$FH_RIG_PIPEWIRE_DEBUG"} ${FH_RIG_HOLD_AFTER:+-e "FH_RIG_HOLD_AFTER=$FH_RIG_HOLD_AFTER"} ${FH_RIG_LINK:+-e "FH_RIG_LINK=$FH_RIG_LINK"} ${FH_RIG_RECEIVER_PANEL:+-e "FH_RIG_RECEIVER_PANEL=$FH_RIG_RECEIVER_PANEL"} ${FH_RIG_DECODER_REFUSES:+-e "FH_RIG_DECODER_REFUSES=$FH_RIG_DECODER_REFUSES"} ${FH_RIG_SOURCE_PICTURES:+-e "FH_RIG_SOURCE_PICTURES=$FH_RIG_SOURCE_PICTURES"} -e FH_RIG_TIMESTAMPS="${FH_RIG_TIMESTAMPS:-0}" -e FH_RIG_CLOCK="${FH_RIG_CLOCK:-0}" -e FH_RIG_KWIN_PERF="${FH_RIG_KWIN_PERF:-0}" -e FH_RIG_PICTURE_DEBUG="${FH_RIG_PICTURE_DEBUG:-0}" \
   ${FH_RIG_PICTURE_LOG_RULES:+-e "FH_RIG_PICTURE_LOG_RULES=$FH_RIG_PICTURE_LOG_RULES"} \
   "${memory[@]}" "$image" bash -c "$command" row $((seconds + 120)) "$link" "$codec" "$seconds" > /dev/null
 id=$(docker inspect -f '{{.Id}}' "$name")

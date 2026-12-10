@@ -1,0 +1,81 @@
+{
+  "about": "Row 1034, trap 71: the descriptor the app asked for, the descriptor the computer confirmed, and the link format the headset's view is given. shown: the route through the computer's own discovery (PanelControlServer's check, then StandaloneHeadsetActivity), null where the app refuses the reply. shownOverKdeConnect: the KDE Connect route (RemoteDesktopPlugin's check, then RemoteDesktopActivity), null where the plugin refuses it. Confirmed descriptors are written as KRdp's PanelDescriptor::toJson writes them (scale 1, named keys only). The app's unit test HeadsetLinkConfirmationTest and the rig's ios/Tests/Rig/link-confirmation.py --cases both run this table.",
+  "cases": [
+    {
+      "name": "a guess set aside by a computer that calibrates (KRdp +stereo3d26 and later, its own discovery)",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormatAutomatic": true},
+      "shown": "native",
+      "shownOverKdeConnect": "native"
+    },
+    {
+      "name": "a half top-and-bottom guess set aside",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "tb-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormatAutomatic": true},
+      "shown": "native",
+      "shownOverKdeConnect": "native"
+    },
+    {
+      "name": "an older computer (KRdp up to +stereo3d25) leaves the mark out and keeps the guess",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720"},
+      "shown": "sbs-half-720",
+      "shownOverKdeConnect": "sbs-half-720"
+    },
+    {
+      "name": "KDE Connect's plugin gives the phone its own descriptor back",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "shown": "sbs-half-720",
+      "shownOverKdeConnect": "sbs-half-720"
+    },
+    {
+      "name": "the native link without the mark is another panel",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true},
+      "shown": null,
+      "shownOverKdeConnect": null
+    },
+    {
+      "name": "another format than the one guessed",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-720"},
+      "shown": null,
+      "shownOverKdeConnect": null
+    },
+    {
+      "name": "the panel's own fields still decide",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720", "linkFormatAutomatic": true},
+      "confirmed": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1280, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormatAutomatic": true},
+      "shown": null,
+      "shownOverKdeConnect": null
+    },
+    {
+      "name": "a format the person chose is confirmed unchanged",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720"},
+      "confirmed": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "sbs-half-720"},
+      "shown": "sbs-half-720",
+      "shownOverKdeConnect": "sbs-half-720"
+    },
+    {
+      "name": "a format the person chose is never set aside",
+      "requested": {"version": 2, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormat": "tb-half-720"},
+      "confirmed": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true, "linkFormatAutomatic": true},
+      "shown": null,
+      "shownOverKdeConnect": null
+    },
+    {
+      "name": "the native panel confirmed unchanged",
+      "requested": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true},
+      "confirmed": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true},
+      "shown": "native",
+      "shownOverKdeConnect": "native"
+    },
+    {
+      "name": "a native panel's connect message without a descriptor",
+      "requested": {"version": 1, "identity": "is762i-panel", "name": "Flat Headset rig", "width": 1920, "height": 1080, "refreshMilliHz": 60000, "scale": 1.0, "widthMm": 0, "heightMm": 0, "splitEye": true, "lensProfile": "none", "anySize": true},
+      "confirmed": null,
+      "shown": "native"
+    }
+  ]
+}

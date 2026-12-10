@@ -7,6 +7,8 @@ package org.kde.kdeconnect.plugins.remotedesktop
 
 import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetFailure
 import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetActivity
+import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetLink
+import org.kde.kdeconnect.plugins.remotedesktop.headset.HeadsetLinkConfirmation
 import org.kde.kdeconnect.plugins.remotedesktop.headset.PanelDescriptor
 import android.app.Activity
 import android.content.ClipData
@@ -390,7 +392,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
         val uri = buildFreeRdpUri(linkHost?.let { connection.copy(host = it) } ?: connection)
         val activity = if (connection.panel != null) HeadsetActivity::class.java else SessionActivity::class.java
         val intent = Intent(this, activity).apply {
-            putExtra("headsetLinkFormat", connection.panel?.optString("linkFormat", "native") ?: "native")
+            putExtra(HeadsetLink.EXTRA, HeadsetLinkConfirmation.shownOverKdeConnect(connection.panel))
             putExtra(HeadsetActivity.EXTRA_NO_LENSES, connection.panel?.optString("lensProfile") in listOf("none", "shinecon-fit-d"))
             action = Intent.ACTION_VIEW
             data = uri

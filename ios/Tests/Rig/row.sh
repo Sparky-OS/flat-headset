@@ -25,13 +25,16 @@ export QT_LOGGING_RULES=${FH_RIG_LOG_RULES:-'org.kde.krdp*=true;kpipewire*=true;
 [ -n "${FH_RIG_RENDER_NODE:-}" ] && export KWIN_RENDER_NODES="$FH_RIG_RENDER_NODE"
 # FH_RIG_TIMESTAMPS=1: every Qt message carries the time since boot (the clock of receiver-frames.log and the steps).
 [ "${FH_RIG_TIMESTAMPS:-0}" = 1 ] && export QT_MESSAGE_PATTERN='[%{time boot}] %{category}: %{message}'
-case "$link" in
-  native) decoded=1920x1080 ;; sbs-720) decoded=2560x720 ;; tb-720) decoded=1280x1440 ;;
-  tb-half-720|sbs-half-720) decoded=1280x720 ;; *) echo "unknown link $link" >&2; exit 2 ;;
-esac
-# FH_RIG_RECEIVER_PANEL=WxH: the receiver's own panel (its grant) differs from what KRdp sends, as a phone's panel
-# differs from a link format's picture (a 2560x720 sbs-720 picture on a 1920x1080 phone) or from a smaller transmission.
-decoded=${FH_RIG_RECEIVER_PANEL:-$decoded}
+decoded_for() {
+  case "$1" in
+    native) decoded=1920x1080 ;; sbs-720) decoded=2560x720 ;; tb-720) decoded=1280x1440 ;;
+    tb-half-720|sbs-half-720) decoded=1280x720 ;; *) echo "unknown link $1" >&2; exit 2 ;;
+  esac
+  # FH_RIG_RECEIVER_PANEL=WxH: the receiver's own panel (its grant) differs from what KRdp sends, as a phone's panel
+  # differs from a link format's picture (a 2560x720 sbs-720 picture on a 1920x1080 phone) or from a smaller transmission.
+  decoded=${FH_RIG_RECEIVER_PANEL:-$decoded}
+}
+decoded_for "$link"
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$out/key.pem" -out "$out/cert.pem" -subj /CN=is762i-rig -days 1 > "$out/certificate.log" 2>&1
 head -c 18 /dev/urandom | base64 > "$out/password"; chmod 600 "$out/password"
 python3 -I - "$out/panel.json" "$link" <<'PANEL'
@@ -42,6 +45,9 @@ if os.environ.get('FH_RIG_ANY_SIZE') == '1':
     panel['anySize'] = True
 if sys.argv[2] != 'native':
     panel.update(version=2, linkFormat=sys.argv[2])
+    # the Android app's own Automatic guess of that format, marked (row 1034, continuation 21)
+    if os.environ.get('FH_RIG_LINK_AUTOMATIC') == '1':
+        panel['linkFormatAutomatic'] = True
 json.dump(panel, open(sys.argv[1], 'w'))
 PANEL
 date -u +%FT%TZ > "$out/started"; cat /proc/loadavg > "$out/load-start"
@@ -109,6 +115,26 @@ esac
   kill -TERM "$server" 2>/dev/null || true; sleep 1
   exit 0
 fi
+# The format the receiver shows the stream in follows the computer's confirmation of the descriptor, by the Android app's
+# own rule (link-confirmation.py, the cases its unit tests share; row 1034, trap 71). The row's KRdp answers the descriptor
+# as its panel service over its own discovery's transport, "ssdp" (the standalone app's route: KRdp's discovery writes that
+# reply's descriptor into the phone's connect message), and the receiver's picture size and layout become those of the
+# format the app would give its view. A guess the computer set aside is shown as the native link; a computer that keeps
+# the guess (KRdp up to +stereo3d25) keeps it. Before this the receiver took the guess whatever the computer sent.
+shown=$link
+if [ "$link" != native ]; then
+  "${FH_RIG_KRDPSERVER:-krdpserver}" --panel-service > "$out/confirm-server.log" 2>&1 & confirmer=$!; pids+=($confirmer)
+  # the row's own server must own the name first, or D-Bus would start the image's installed krdpserver (as above)
+  for _ in $(seq 1 80); do qdbus6 2>/dev/null | grep -q 'org\.kde\.krdp\.PanelSessions$' && break; sleep .25; done
+  qdbus6 2>/dev/null | grep -q 'org\.kde\.krdp\.PanelSessions$' || { echo "the panel service did not start for the confirmation" >&2; exit 3; }
+  "$bin/rig-acquire" --confirm=ssdp "$out/panel.json" "$out/confirmed-panel.json" > "$out/confirm.log" 2>&1 \
+    || { echo "the computer did not confirm the panel (confirm.log)" >&2; exit 3; }
+  kill -TERM "$confirmer" 2>/dev/null || true; wait "$confirmer" 2>/dev/null || true
+  shown=$(python3 -I "$rig/link-confirmation.py" "$out/panel.json" "$out/confirmed-panel.json" 2>> "$out/confirm.log") \
+    || { echo "the app refuses the computer's reply (confirm.log)" >&2; exit 3; }
+  decoded_for "$shown"
+fi
+printf 'asked %s shown %s decoded %s\n' "$link" "$shown" "$decoded" > "$out/link-shown"
 "${FH_RIG_KRDPSERVER:-krdpserver}" --plasma --panel-descriptor "$out/panel.json" -u bench -p "$(cat "$out/password")" --address 127.0.0.1 --port 3391 \
   --certificate "$out/cert.pem" --certificate-key "$out/key.pem" > "$out/server.log" 2>&1 & server=$!; pids+=($server)
 for _ in $(seq 1 40); do (exec 3<>/dev/tcp/127.0.0.1/3391) 2>/dev/null && break; sleep .25; done
@@ -126,7 +152,7 @@ WAYLAND_DEBUG=${FH_RIG_PICTURE_DEBUG:-0} QT_LOGGING_RULES=${FH_RIG_PICTURE_LOG_R
   "$bin/rig-picture" "$out/picture-frames.log" "${content[@]}" > "$out/picture.log" 2>&1 & picture=$!; pids+=($picture)
 cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
 "$bin/rig-session" --port="$port" --user=bench --password-file="$out/password" --certificate="$out/cert.pem" \
-  --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$link" --codec="$codec" --out="$out" \
+  --decoded="$decoded" --panel=1920x1080 --millihz=60000 --seconds="$seconds" --layout="$shown" --codec="$codec" --out="$out" \
   --record-messages="${FH_RIG_RECORD_MESSAGES:-0}" --ready-at-offer="${FH_RIG_READY_AT_OFFER:-0}" --dump-frame="${FH_RIG_DUMP_FRAME:-0}" \
   --dump-every="${FH_RIG_DUMP_EVERY:-0}" --dump-max="${FH_RIG_DUMP_MAX:-40}" \
   > "$out/receiver.log" 2>&1 & receiver=$!
