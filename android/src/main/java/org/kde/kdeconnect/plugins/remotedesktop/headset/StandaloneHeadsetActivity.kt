@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.freerdp.freerdpcore.presentation.SessionActivity
@@ -61,7 +62,9 @@ class StandaloneHeadsetActivity : AppCompatActivity() {
     private val directPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) startSharing() else status.setText(R.string.headset_direct_permission)
     }
-    private val viewer = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+    private val viewer = registerForActivityResult(ActivityResultContracts.StartActivityForResult(), ::viewerReturned)
+
+    private fun viewerReturned(result: ActivityResult) {
         viewing = false
         if (result.data?.hasExtra(SessionActivity.EXTRA_CONNECTION_ERROR) == true) {
             stopSharing()
@@ -69,8 +72,13 @@ class StandaloneHeadsetActivity : AppCompatActivity() {
             HeadsetFailure.offer(this, result.data) {
                 hevcSwitch?.isChecked = getSharedPreferences(HeadsetFitOverlay.PREFERENCES, MODE_PRIVATE).getBoolean("hevc", false)
             }
-        } else if (result.resultCode == Activity.RESULT_OK) stopSharing()
-        else if (active) { reconnecting = true; status.setText(R.string.headset_waiting); showWaiting() }
+        } else if (result.resultCode == Activity.RESULT_OK) {
+            stopSharing()
+            if (result.data?.getBooleanExtra(HeadsetFailure.UPDATE, false) == true) {
+                status.setText(R.string.headset_update_computer)
+                status.post { status.requestRectangleOnScreen(android.graphics.Rect(0, 0, status.width, status.height)) }
+            }
+        } else if (active) { reconnecting = true; status.setText(R.string.headset_waiting); showWaiting() }
     }
 
     override fun onCreate(state: Bundle?) {
@@ -289,6 +297,7 @@ class StandaloneHeadsetActivity : AppCompatActivity() {
                             viewer.launch(Intent(this, HeadsetActivity::class.java).apply {
                                 action = Intent.ACTION_VIEW
                                 data = buildFreeRdpUri(connection)
+                                putExtra(HeadsetActivity.EXTRA_COMPUTER, "rdp-" + connection.certificateFingerprint)
                                 putExtra("headsetReconnecting", reconnecting)
                                 putExtra("headsetDirectWifi", selectedInterface != null)
                                 // the format the computer confirmed: a guess of this app's may have been set aside

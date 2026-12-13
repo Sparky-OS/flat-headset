@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_hevc_no_offer">Bu bilgisayar HEVC sunmadı. H.264 görüntüsünü görebiliyor musunuz?</string>
+    <string name="headset_keep_h264">H.264 kullanmaya devam et</string>
+    <string name="headset_back_update">Bilgisayarı güncellemek için geri dön</string>
+    <string name="headset_update_computer">Yeniden bağlanmadan önce bilgisayarda bu sürümün paketlerini en son güncelleme grubuyla güncelleyin.</string>
+</resources>

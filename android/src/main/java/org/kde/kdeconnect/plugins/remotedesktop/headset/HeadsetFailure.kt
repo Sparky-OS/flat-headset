@@ -13,6 +13,7 @@ import org.kde.kdeconnect_tp.R
 
 /** Failure details travel through the same result as other FreeRDP session errors. */
 internal object HeadsetFailure {
+    const val UPDATE = "headsetUpdateComputer"
     const val CODEC = "headsetCodecFailure"
     const val SCENE = "headsetSceneFailure"
     const val STILL = "headsetStillFailure"
@@ -32,6 +33,11 @@ internal object HeadsetFailure {
     }
 
     fun offer(context: Context, result: Intent?, changed: () -> Unit = {}) {
+        if (result?.getBooleanExtra(UPDATE, false) == true) {
+            AlertDialog.Builder(context).setMessage(R.string.headset_update_computer)
+                .setPositiveButton(android.R.string.ok, null).show()
+            return
+        }
         val reason = result?.getStringExtra(SessionActivity.EXTRA_CONNECTION_ERROR) ?: return
         val settings = context.getSharedPreferences(HeadsetFitOverlay.PREFERENCES, Context.MODE_PRIVATE)
         val dialog = AlertDialog.Builder(context).setMessage(reason)

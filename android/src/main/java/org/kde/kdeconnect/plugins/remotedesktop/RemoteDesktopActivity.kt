@@ -392,6 +392,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
         val uri = buildFreeRdpUri(linkHost?.let { connection.copy(host = it) } ?: connection)
         val activity = if (connection.panel != null) HeadsetActivity::class.java else SessionActivity::class.java
         val intent = Intent(this, activity).apply {
+            if (connection.panel != null) putExtra(HeadsetActivity.EXTRA_COMPUTER, "paired-$currentDeviceId")
             putExtra(HeadsetLink.EXTRA, HeadsetLinkConfirmation.shownOverKdeConnect(connection.panel))
             putExtra(HeadsetActivity.EXTRA_NO_LENSES, connection.panel?.optString("lensProfile") in listOf("none", "shinecon-fit-d"))
             action = Intent.ACTION_VIEW

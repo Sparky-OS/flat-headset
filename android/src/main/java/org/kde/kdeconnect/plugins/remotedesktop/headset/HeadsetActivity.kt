@@ -5,11 +5,15 @@ import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -22,6 +26,19 @@ class HeadsetActivity : SessionActivity() {
     private var waitingScene: WaitingSceneView? = null
     @Volatile private var failureResult: Intent? = null
     private var failureOverlay: View? = null
+    private val screen by lazy { LinearLayout(this).apply { orientation = LinearLayout.VERTICAL } }
+    private val settings by lazy { getSharedPreferences(HeadsetFitOverlay.PREFERENCES, MODE_PRIVATE) }
+    private val computerKey by lazy { intent.getStringExtra(EXTRA_COMPUTER)?.let { "keep-h264-$it" } }
+    private val link by lazy { intent.getStringExtra(HeadsetLink.EXTRA) ?: HeadsetLink.NATIVE }
+    private var fallback: HeadsetFallbackBar? = null
+    private var missing = false
+    private val handler = Handler(Looper.getMainLooper())
+    private val deadline = Runnable {
+        if (displayConnected && video?.offered == false && video?.expireOffer() == true) {
+            missing = true
+            showFallback()
+        }
+    }
     private var userStopped = false
     private var everConnected = false
     @Volatile private var firstFrame = true
@@ -39,53 +56,77 @@ class HeadsetActivity : SessionActivity() {
         HeadsetFitOverlay.allowFullPanel(window)
         performance = HeadsetPerformance(this, !org.kde.kdeconnect_tp.BuildConfig.DEBUG || !intent.getBooleanExtra("headsetProofDisableWifiLock", false)).also { it.setConnected(displayConnected) }
         findViewById<ViewGroup>(android.R.id.content).getChildAt(0)?.alpha = 0f
-        val format = intent.getStringExtra(HeadsetLink.EXTRA) ?: HeadsetLink.NATIVE
+        val format = link
+        val picture = pictureArea()
+        findViewById<ViewGroup>(android.R.id.content).addView(screen, ViewGroup.LayoutParams(-1, -1))
         val directWifi = intent.getBooleanExtra("headsetDirectWifi", false)
         linkStats = HeadsetLinkStats(this, format, directWifi)
         panel = PanelView(this, intent.getBooleanExtra(EXTRA_NO_LENSES, false),
             org.kde.kdeconnect_tp.BuildConfig.DEBUG && intent.getBooleanExtra("headsetProofFrames", false),
-            intent.getStringExtra(HeadsetLink.EXTRA) ?: HeadsetLink.NATIVE).also {
+            format).also {
             if (org.kde.kdeconnect_tp.BuildConfig.DEBUG) {
                 it.proofGlDelayMs = intent.getLongExtra("headsetProofGlDelayMs", 0)
                 it.preferNewestFrames = !intent.getBooleanExtra("headsetProofKeepLateFrames", false)
             }
-            it.onFrameSubmitted = { received, submitted ->
-                performance?.frameSubmitted(received, submitted)
-                linkStats?.submitted(received, submitted)
-                if (firstFrame) { firstFrame = false; runOnUiThread { waitingScene?.setWaiting(false) } }
-            }
+            it.onFrameSubmitted = ::frameSubmitted
             it.onFormatRejected = {
                 Toast.makeText(this, R.string.remote_desktop_native_panel_unavailable, Toast.LENGTH_LONG).show()
                 finish()
             }
-            findViewById<ViewGroup>(android.R.id.content).addView(it,
+            picture.addView(it,
                 ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         }
         waitingScene = WaitingSceneView(this, intent.getBooleanExtra(EXTRA_NO_LENSES, false)).also {
-            findViewById<ViewGroup>(android.R.id.content).addView(it, ViewGroup.LayoutParams(-1, -1))
+            picture.addView(it, ViewGroup.LayoutParams(-1, -1))
             it.onFailure = { reason, scene, still ->
                 showFailure(Intent().putExtra(SessionActivity.EXTRA_CONNECTION_ERROR, reason)
                     .putExtra(HeadsetFailure.SCENE, scene).putExtra(HeadsetFailure.STILL, still))
             }
             it.setWaiting(true, intent.getBooleanExtra("headsetReconnecting", false))
         }
-        video = HeadsetVideo(panel!!) { getSharedPreferences(HeadsetFitOverlay.PREFERENCES, MODE_PRIVATE).getBoolean("hevc", false) }.also {
-            it.onFailure = { reason ->
-                showFailure(Intent().putExtra(SessionActivity.EXTRA_CONNECTION_ERROR,
-                    getString(R.string.headset_hevc_failed, reason)).putExtra(HeadsetFailure.CODEC, true))
-            }
-        }
-        findViewById<ViewGroup>(android.R.id.content).addView(HeadsetNetworkOverlay(this, format, directWifi).also {
+        video = receiver(panel!!)
+        picture.addView(HeadsetNetworkOverlay(this, format, directWifi).also {
             networkOverlay = it
             it.setActive(displayConnected && resumed)
         },
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        findViewById<ViewGroup>(android.R.id.content).addView(HeadsetFitOverlay(this),
+        picture.addView(HeadsetFitOverlay(this),
             ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
     }
 
+    private fun pictureArea() = FrameLayout(this).also {
+        screen.addView(it, LinearLayout.LayoutParams(-1, 0, 1f))
+    }
+
+    private fun frameSubmitted(received: Long, submitted: Long) {
+        performance?.frameSubmitted(received, submitted)
+        linkStats?.submitted(received, submitted)
+        if (firstFrame) {
+            firstFrame = false
+            runOnUiThread {
+                waitingScene?.setWaiting(false)
+                showFallback()
+            }
+        }
+    }
+
+    private fun receiver(panel: PanelView) = HeadsetVideo(panel) { settings.getBoolean("hevc", false) }.also {
+        it.onOffer = { computerKey?.let { key -> settings.edit().remove(key).apply() } }
+        it.onFailure = { reason ->
+            showFailure(Intent().putExtra(SessionActivity.EXTRA_CONNECTION_ERROR,
+                getString(R.string.headset_hevc_failed, reason)).putExtra(HeadsetFailure.CODEC, true))
+        }
+    }
+
     override fun onSessionConnectionChanged(connected: Boolean) {
-        if (!connected) { video?.close(); linkStats?.save() }
+        if (!connected) {
+            handler.removeCallbacks(deadline)
+            dismissFallback()
+            video?.disconnected()
+            linkStats?.save()
+        } else if (!displayConnected && settings.getBoolean("hevc", false)) {
+            handler.postDelayed(deadline, HeadsetVideo.NEGOTIATION_TIMEOUT_MS)
+        }
         displayConnected = connected
         if (connected) everConnected = true
         if (!connected && failureResult == null) { firstFrame = true; waitingScene?.setWaiting(true, true) }
@@ -100,8 +141,7 @@ class HeadsetActivity : SessionActivity() {
     override fun onHeadsetRefusal(text: ByteArray): Int = video?.stopReason(text) ?: 0
 
     override fun onDesktopFrame(frame: Bitmap) {
-        if (failureResult != null || video?.active == true ||
-            getSharedPreferences(HeadsetFitOverlay.PREFERENCES, MODE_PRIVATE).getBoolean("hevc", false)) return
+        if (failureResult != null || video?.active == true) return
         if (org.kde.kdeconnect_tp.BuildConfig.DEBUG && proofSamples < 20 && frame.width == 2400 && frame.height == 1080) {
             val left = frame.getPixel(32, 32)
             val right = frame.getPixel(1232, 32)
@@ -122,7 +162,42 @@ class HeadsetActivity : SessionActivity() {
         }
         panel?.submit(frame)
     }
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean = true
+
+    private fun showFallback() {
+        if (!missing || firstFrame || failureResult != null || fallback != null || isFinishing) return
+        if (computerKey?.let { settings.getString(it, null) } == link) return
+        fallback = HeadsetFallbackBar(this, keep = {
+            computerKey?.let { settings.edit().putString(it, link).apply() }
+            dismissFallback()
+        }, back = {
+            dismissFallback()
+            userStopped = true
+            setResult(RESULT_OK, Intent().putExtra(HeadsetFailure.UPDATE, true))
+            finish()
+        }).also { screen.addView(it, LinearLayout.LayoutParams(-1, -2)) }
+    }
+
+    private fun dismissFallback() {
+        missing = false
+        fallback?.let { screen.removeView(it) }
+        fallback = null
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        // Never send headset taps to the inherited remote desktop.
+        fallback?.let { bar ->
+            val position = IntArray(2)
+            bar.getLocationInWindow(position)
+            val local = MotionEvent.obtain(event)
+            local.offsetLocation(-position[0].toFloat(), -position[1].toFloat())
+            try {
+                if (event.actionMasked != MotionEvent.ACTION_DOWN || local.y >= 0) bar.dispatchTouchEvent(local)
+            } finally {
+                local.recycle()
+            }
+        }
+        return true
+    }
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean = true
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -141,6 +216,8 @@ class HeadsetActivity : SessionActivity() {
         if (failureResult != null) return
         failureResult = result
         runOnUiThread {
+            handler.removeCallbacks(deadline)
+            dismissFallback()
             waitingScene?.setWaiting(false)
             panel?.visibility = View.GONE
             failureOverlay = HeadsetFailure.view(this, result.getStringExtra(SessionActivity.EXTRA_CONNECTION_ERROR)!!).also {
@@ -189,7 +266,10 @@ class HeadsetActivity : SessionActivity() {
 
     override fun onResume() { super.onResume(); resumed = true; hideSystemBars(); panel?.onResume(); waitingScene?.setResumed(true); performance?.setResumed(true); networkOverlay?.setActive(displayConnected) }
     override fun onPause() { waitingScene?.setResumed(false); networkOverlay?.setActive(false); linkStats?.save(); resumed = false; video?.close(); performance?.setResumed(false); panel?.onPause(); super.onPause() }
-    override fun onDestroy() { waitingScene?.close(); waitingScene = null; video?.close(); video = null; performance?.close(); performance = null; panel?.release(); panel = null; super.onDestroy() }
+    override fun onDestroy() { handler.removeCallbacks(deadline); waitingScene?.close(); waitingScene = null; video?.close(); video = null; performance?.close(); performance = null; panel?.release(); panel = null; super.onDestroy() }
 
-    companion object { const val EXTRA_NO_LENSES = "headsetNoLenses" }
+    companion object {
+        const val EXTRA_NO_LENSES = "headsetNoLenses"
+        const val EXTRA_COMPUTER = "headsetComputer"
+    }
 }
