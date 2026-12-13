@@ -44,7 +44,12 @@ class HeadsetVideoFailureTest {
     @Test fun decoderFailureStopsTheSessionInsteadOfRequestingH264() {
         val decoder = mockk<MediaCodec>(relaxed = true)
         every { decoder.dequeueInputBuffer(any()) } throws IllegalStateException("decoder rejected access unit")
-        assertEquals(-1, receiver(decoder).receive(packet()))
+        val video = receiver(decoder)
+        var reported = ""
+        video.onFailure = { reported = it }
+        assertEquals(-1, video.receive(packet()))
+        assertEquals("decoder rejected access unit", reported)
+        assertEquals(false, video.expireOffer())
     }
 
     // A new picture size is taken only at a key frame (row 1034); outside one the session stops with the reason.
