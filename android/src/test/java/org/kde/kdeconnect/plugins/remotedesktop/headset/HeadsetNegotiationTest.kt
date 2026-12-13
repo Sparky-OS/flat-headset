@@ -138,8 +138,16 @@ class HeadsetNegotiationTest {
             val eye = eye(eyeIndex)
             val button = eye.getChildAt(action) as Button
             assertTrue(button.isClickable)
-            val x = eye.left + button.x + button.width / 2
-            val y = button.y + button.height / 2
+            // View.post delivers a tap only on an attached hierarchy. Exercise real window coordinates.
+            val host = Robolectric.buildActivity(Activity::class.java).setup().get()
+            host.setContentView(screen, ViewGroup.LayoutParams(1280, 720))
+            main.idle()
+            layout()
+            assertTrue(button.isAttachedToWindow)
+            val position = IntArray(2)
+            button.getLocationInWindow(position)
+            val x = position[0] + button.width / 2f
+            val y = position[1] + button.height / 2f
             for (type in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
                 val event = MotionEvent.obtain(0, 1, type, x, y, 0)
                 activity.dispatchTouchEvent(event)
@@ -190,7 +198,7 @@ class HeadsetNegotiationTest {
 
     @Test fun aNewOfferReopensTheChoiceIfItLaterDisappears() {
         settings.edit().putBoolean("hevc", true).commit()
-        Viewer("one").apply { waitForOffer(); tap(0, 1) }
+        Viewer("one").apply { waitForOffer(); tap(0, 1); assertNull(bar) }
         val view = Viewer("one")
         val packet = ByteBuffer.allocate(36).order(ByteOrder.LITTLE_ENDIAN)
         listOf(1, 1, 641, 480, 60000, 0, 0, 0, 2).forEach { packet.putInt(it) }
