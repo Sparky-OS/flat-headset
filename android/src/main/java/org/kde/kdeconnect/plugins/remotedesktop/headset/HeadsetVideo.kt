@@ -18,6 +18,26 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
         private set
     var onFailure: (String) -> Unit = {}
 
+    companion object { const val NEGOTIATION_TIMEOUT_MS = 5000L }
+
+    // As in the original headset negotiation, a late offer cannot replace the picture under the buttons.
+    @Volatile var offered = false
+        private set
+    private var offerExpired = false
+    var onOffer: () -> Unit = {}
+
+    @Synchronized fun expireOffer(): Boolean {
+        if (offered || offerExpired || failure != null) return false
+        offerExpired = true
+        return true
+    }
+
+    @Synchronized fun disconnected() {
+        close()
+        offered = false
+        offerExpired = false
+    }
+
     private var codec: MediaCodec? = null
     private var software = false
     private var planeBuffers = emptyList<ByteBuffer>()
@@ -36,6 +56,7 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
         private set
 
     @Synchronized fun receive(packet: ByteArray): Int {
+        if (offerExpired) return 0
         if (failure != null) return -1
         if (packet.isEmpty()) { close(); return 0 }
         // Zero declines an offer only when H.264 was selected by the person.
@@ -52,6 +73,8 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
             if (kind == 1) {
                 require(enabled() && codec == null && seq == 0 && size == 0)
                 require(hz in 1000..240000)
+                offered = true
+                onOffer()
                 // Any picture that splits into two eyes is taken and fitted to the panel (row 1034): a link format's
                 // 2560x720 on a 1920x1080 phone, or a transmission smaller than the panel.
                 require(HeadsetPictureSize.fits(w, h)) { "The computer offered HEVC at ${w}x$h, which does not split into two eyes" }
