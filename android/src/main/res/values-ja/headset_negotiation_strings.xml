@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_hevc_no_offer">このコンピューターから HEVC の提案がありませんでした。H.264 の映像が見えますか？</string>
+    <string name="headset_keep_h264">H.264 を使い続ける</string>
+    <string name="headset_back_update">戻ってコンピューターを更新</string>
+    <string name="headset_update_computer">再接続の前に、コンピューターで最新の一括更新を適用して、このエディションのパッケージを更新してください。</string>
+</resources>

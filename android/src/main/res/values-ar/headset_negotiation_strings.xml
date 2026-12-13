@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_hevc_no_offer">لم يعرض هذا الحاسوب HEVC. هل ترى صورة H.264؟</string>
+    <string name="headset_keep_h264">الإبقاء على H.264</string>
+    <string name="headset_back_update">العودة لتحديث الحاسوب</string>
+    <string name="headset_update_computer">قبل إعادة الاتصال، حدّث حزم الإصدار على الحاسوب باستخدام أحدث دفعة من التحديثات.</string>
+</resources>

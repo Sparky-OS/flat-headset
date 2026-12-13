@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_hevc_no_offer">Ин компютер HEVC-ро пешниҳод накард. Тасвири H.264-ро мебинед?</string>
+    <string name="headset_keep_h264">Нигоҳ доштани H.264</string>
+    <string name="headset_back_update">Бозгашт барои навсозии компютер</string>
+    <string name="headset_update_computer">Пеш аз пайвасти дубора бастаҳои ин нашрро дар компютер бо маҷмӯи охирини навсозиҳо нав кунед.</string>
+</resources>

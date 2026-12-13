@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_hevc_no_offer">Den här datorn erbjöd inte HEVC. Ser du H.264-bilden?</string>
+    <string name="headset_keep_h264">Behåll H.264</string>
+    <string name="headset_back_update">Gå tillbaka för att uppdatera datorn</string>
+    <string name="headset_update_computer">Uppdatera utgåvans paket på datorn med den senaste omgången uppdateringar innan du ansluter igen.</string>
+</resources>
