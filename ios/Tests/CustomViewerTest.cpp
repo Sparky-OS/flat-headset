@@ -17,6 +17,11 @@ int failures=0;
 void check(bool ok,const std::string& what){std::cout<<(ok?"PASS: ":"FAIL: ")<<what<<"\n";if(!ok)++failures;}
 bool near(double a,double b,double e=1e-6){return std::fabs(a-b)<=e;}
 bool outerKept(const Geometry& a,const Geometry& b){return a.left==b.left && a.right==b.right && a.top==b.top && a.bottom==b.bottom;}
+// The profiles in TEXT; a file refused whole is a failure of its own, never an abort.
+ProfileFile readOrFail(const std::string& text) {
+    try {return readProfiles(text);}
+    catch(const FileFault& fault){check(false,std::string("the whole file was refused (")+reasonName(fault.reason)+")");return {};}
+}
 // TEXT with the first FROM made TO; a FROM that is not there is a failure of its own, never an abort.
 std::string with(std::string text,const std::string& from,const std::string& to) {
     const auto at=text.find(from);
@@ -135,14 +140,15 @@ int main() {
         ProfileFile file;bool replaced=true;
         check(saved(file,shinecon,replaced)==Reason::None && !replaced && file.profiles.size()==1,"a new profile is added");
         const auto text=profilesText(file);
-        const auto back=readProfiles(text);
+        const auto back=readOrFail(text);
         check(back.profiles.size()==1 && back.skipped.empty() && back.profiles[0].viewer=="VR Shinecon" && back.profiles[0].phone=="iPhone10,5"
               && back.profiles[0].orientation==Orientation::LandscapeRight && back.profiles[0].geometry.gap==120 && back.profiles[0].geometry.left==30
               && back.profiles[0].geometry.k1==0.13,"the profile reads back as it was saved, its side included");
         check(profilesText(back)==text,"and writes back the same bytes");
         const auto* found=find(back.profiles,"VR Shinecon","iPhone10,5",W,H);
         check(found && !find(back.profiles,"VR Shinecon","iPhone10,1",W,H) && !find(back.profiles,"VR Shinecon","iPhone10,5",1334,750),"kept per viewer and phone");
-        const auto viewer=makeCustomViewer(*found,W,H);
+        const Profile fallbackOnlyForTheChecks{"",""};if(!found)found=&fallbackOnlyForTheChecks;
+        const auto viewer=found->viewer.empty()?std::make_shared<Viewer>():makeCustomViewer(*found,W,H);
         const auto c=fit(g);
         check(viewer->mode==LensMode::Custom && viewer->custom.leftX==c.leftX && viewer->custom.rightX==c.rightX && viewer->custom.width==c.width && viewer->custom.k1==c.k1
               && viewer->customName=="VR Shinecon" && viewer->customOrientation==Orientation::LandscapeRight,"the saved profile loads as the viewer");
@@ -163,7 +169,7 @@ int main() {
         check(fault(std::string(MaxFileBytes+1,' ')).first==Reason::FileTooLarge,"larger than 1 MiB: refused before it is parsed");
         check(fault("{\"format\":\"\xff\xfe\"}").first==Reason::FileNotText,"bytes that are not UTF-8: refused as not text, so no raw byte reaches a sentence");
         auto skippedFor=[&](const std::string& from,const std::string& to)->Reason{
-            const auto two=readProfiles(with(profilesText(list),from,to));
+            const auto two=readOrFail(with(profilesText(list),from,to));
             if(two.profiles.size()!=1 || two.skipped.size()!=1){check(false,"one of two profiles skipped for "+to);return Reason::None;}
             return two.skipped[0].reason;
         };
@@ -172,7 +178,7 @@ int main() {
         check(skippedFor("\"viewer\": \"VR Shinecon\"","\"viewer\": \"\"")==Reason::Name,"an empty name: skipped as Name");
         check(skippedFor("\"orientation\": \"landscapeRight\"","\"orientation\": \"upsideDown\"")==Reason::OrientationUnknown,"an orientation it does not know: skipped");
         check(skippedFor("\"viewer\": \"Cardboard v2\"","\"viewer\": \"VR Shinecon\"")==Reason::Twice,"the same viewer twice for one phone: the second skipped");
-        check(readProfiles(R"({"format":"flatheadset-viewer-profiles","version":1,"profiles":[]})").profiles.empty(),"an empty list reads");
+        check(readOrFail(R"({"format":"flatheadset-viewer-profiles","version":1,"profiles":[]})").profiles.empty(),"an empty list reads");
     }
     // 10. A name the app saves is a name it reads (round 4, finding 1): 1 to 64 characters of text, by one rule.
     {
@@ -185,13 +191,13 @@ int main() {
               "Save refuses the 70-character name the reader would refuse, before anything is written");
         check(saved(file,Profile{sixtyFour,"iPhone10,5",g,Orientation::LandscapeRight},replaced)==Reason::None,"a 64-character name is saved");
         const auto text=profilesText(file);
-        check(readProfiles(text).profiles.size()==2,"and both profiles read back");
+        check(readOrFail(text).profiles.size()==2,"and both profiles read back");
         // A longer name written by another hand: that profile is skipped and named; the other stays usable.
-        const auto edited=readProfiles(with(text,sixtyFour,seventy));
+        const auto edited=readOrFail(with(text,sixtyFour,seventy));
         check(edited.profiles.size()==1 && edited.profiles[0].viewer=="VR Shinecon" && edited.skipped.size()==1 && edited.skipped[0].reason==Reason::Name
               && edited.skipped[0].viewer==seventy && edited.skipped[0].number==2,"a profile the reader cannot take never locks out the others");
         auto keep=edited;check(saved(keep,Profile{"Cardboard v2","iPhone10,5",g,Orientation::LandscapeLeft},replaced)==Reason::None,"a save beside it works");
-        const auto after=readProfiles(profilesText(keep));
+        const auto after=readOrFail(profilesText(keep));
         check(after.profiles.size()==2 && after.skipped.size()==1 && after.skipped[0].raw==edited.skipped[0].raw,"and the skipped profile is written back exactly as it was");
     }
     // 11. Bounds (round 4, finding 19): at most 100 profiles; a phone model of at most 64 bytes.
@@ -202,7 +208,7 @@ int main() {
               "100 profiles are saved; the 101st is refused with its reason");
         check(saved(file,Profile{"Viewer 7","iPhone10,5",g,Orientation::LandscapeLeft},replaced)==Reason::None && replaced,"one of the 100 can still be replaced");
         auto big=file;big.profiles.push_back(Profile{"Viewer 100","iPhone10,5",g,Orientation::LandscapeRight});
-        const auto read=readProfiles(profilesText(big));
+        const auto read=readOrFail(profilesText(big));
         check(read.profiles.size()==100 && read.skipped.size()==1 && read.skipped[0].reason==Reason::Beyond && read.skipped[0].number==101,
               "a file of 101 profiles: the 101st is skipped, named and kept; the first 100 are read");
         check(saved(file,Profile{"Long phone",std::string(65,'x'),g,Orientation::LandscapeRight},replaced)==Reason::Phone,"a phone model over 64 bytes is refused");
