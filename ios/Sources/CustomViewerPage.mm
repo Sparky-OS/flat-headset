@@ -43,9 +43,11 @@ UILabel* label(CGFloat size) {
     id<MTLRenderPipelineState> _pipeline;
     id<MTLTexture> _picture, _sceneTexture;
     UIView* _lines[5];   // The middle line, then the left, right, top and bottom borders.
-    UILabel* _help;
-    UILabel* _curve[2];  // The curve's value in each eye's picture, at the same place in both (row 1078).
-    UIView* _bar;        // The scene page's hand-worked controls along the bottom of the phone's screen.
+    // Text for the person in the viewer, once in each eye at the same place in each picture (row 1078): the help on
+    // both pages, the curve's value on the scene page. Every label and button stands inside a picture, off its edges,
+    // the middle line and the borders (custom::pageRects, round 4).
+    UILabel* _help[2];
+    UILabel* _curve[2];
     UIButton* _placeButtons[2];
     UIButton* _sceneButtons[4];
     CGFloat _pixelsPerPoint, _zonePixels;
@@ -76,17 +78,14 @@ UILabel* label(CGFloat size) {
         _lines[i]=[[UIView alloc] init];_lines[i].userInteractionEnabled=NO;[self.view addSubview:_lines[i]];
         _lines[i].backgroundColor=i==0?[UIColor colorWithRed:1 green:0.85 blue:0.2 alpha:1]:[UIColor colorWithRed:0.2 green:0.8 blue:1 alpha:1];
     }
-    _help=label(15);[self.view addSubview:_help];
-    for(int eye=0;eye<2;++eye){_curve[eye]=label(17);[self.view addSubview:_curve[eye]];}
-    // The place page has no bar: a bar along an edge would cover the border on that edge. Its two buttons stand apart,
-    // so every border can be touched beside them; the scene page, where touches set nothing, has its bar.
-    _bar=[[UIView alloc] init];_bar.backgroundColor=[UIColor colorWithWhite:0.12 alpha:0.55];[self.view addSubview:_bar];
+    for(int eye=0;eye<2;++eye){_help[eye]=label(15);[self.view addSubview:_help[eye]];_curve[eye]=label(17);[self.view addSubview:_curve[eye]];}
     _placeButtons[0]=[self button:NSLocalizedString(@"decoder_go_back",nil) action:@selector(goBack) in:self.view];
     _placeButtons[1]=[self button:FHText(@"custom_scene_button") action:@selector(showScene) in:self.view];
-    _sceneButtons[0]=[self button:FHText(@"custom_place_button") action:@selector(showPlace) in:_bar];
-    _sceneButtons[1]=[self button:FHText(@"custom_curve_less") action:@selector(lessCurve) in:_bar];
-    _sceneButtons[2]=[self button:FHText(@"custom_curve_more") action:@selector(moreCurve) in:_bar];
-    _sceneButtons[3]=[self button:FHText(@"custom_save") action:@selector(save) in:_bar];
+    _sceneButtons[0]=[self button:FHText(@"custom_place_button") action:@selector(showPlace) in:self.view];
+    _sceneButtons[1]=[self button:FHText(@"custom_save") action:@selector(save) in:self.view];
+    // Named by what straight lines do through the lenses, true at every value (round 4, finding 9).
+    _sceneButtons[2]=[self button:FHText(@"custom_curve_inward") action:@selector(bowInward) in:self.view];
+    _sceneButtons[3]=[self button:FHText(@"custom_curve_outward") action:@selector(bowOutward) in:self.view];
     if(!device){[self fail:@"metal_unavailable"];return;}
     _queue=[device newCommandQueue];id<MTLLibrary> library=[device newDefaultLibrary];
     MTLRenderPipelineDescriptor* descriptor=[MTLRenderPipelineDescriptor new];
@@ -99,7 +98,8 @@ UILabel* label(CGFloat size) {
 }
 // Nothing is drawn behind the person's back: a page that cannot draw says so and offers only Go back.
 - (void)fail:(NSString*)key {
-    _failed=YES;_metal.hidden=YES;_help.text=NSLocalizedString(key,nil);
+    _failed=YES;_metal.hidden=YES;
+    for(UILabel* l:_help)l.text=NSLocalizedString(key,nil);
     for(UIButton* b:_sceneButtons)b.hidden=YES;
     _placeButtons[1].hidden=YES;
 }
@@ -122,12 +122,6 @@ UILabel* label(CGFloat size) {
         _picture=texture(_metal.device,panelWidth,panelHeight,false);_sceneTexture=texture(_metal.device,panelWidth,panelHeight,true);
         if(!_picture || !_sceneTexture){[self fail:@"renderer_failed"];}
     }
-    const CGFloat barHeight=h*custom::BarHeight;
-    _bar.frame=CGRectMake(0,h-barHeight,w,barHeight);
-    const CGFloat buttonWidth=w*0.22,buttonHeight=MIN(h*0.16-8,60);
-    for(int i=0;i<2;++i)_placeButtons[i].frame=CGRectMake(w*(0.25+0.5*i)-buttonWidth/2,h-buttonHeight-6,buttonWidth,buttonHeight);
-    for(int i=0;i<4;++i)_sceneButtons[i].frame=CGRectMake(i*w/4+6,4,w/4-12,barHeight-8);
-    _help.frame=CGRectMake(w*0.12,h*0.03,w*0.76,h*0.16);
     [self refresh];
 }
 // Everything the geometry places: the lines, the curve's labels, the buttons of the page shown, and the picture.
@@ -138,17 +132,17 @@ UILabel* label(CGFloat size) {
     _lines[1].frame=CGRectMake(g.left*k,0,2,h);_lines[2].frame=CGRectMake(g.right*k-2,0,2,h);
     _lines[3].frame=CGRectMake(0,g.top*k,self.view.bounds.size.width,2);_lines[4].frame=CGRectMake(0,g.bottom*k-2,self.view.bounds.size.width,2);
     for(UIView* line:_lines)line.hidden=_scene || _failed;
-    if(!_failed)_help.text=_scene?FHText(@"custom_scene_help"):FHText(@"custom_place_help");
-    const auto l=custom::layout(g);
-    NSString* curve=[NSString stringWithFormat:FHText(@"custom_curve"),@(custom::curveLabel(g.k1).c_str())];
+    const auto page=custom::pageRects(g,_scene);
+    auto points=[k](const custom::Rect& r){return CGRectMake(r.x*k,r.y*k,r.width*k,r.height*k);};
+    NSString* curve=[NSString stringWithFormat:FHText(@"custom_curve"),@(custom::curveValue(g.k1).c_str())];
     for(int eye=0;eye<2;++eye) {
-        const auto& r=l.eyes[eye];
-        _curve[eye].frame=CGRectMake(r.x*k+r.width*k*0.2,(r.y+r.height*0.22)*k,r.width*k*0.6,r.height*k*0.09);
+        _help[eye].frame=points(page.help[eye]);
+        if(!_failed)_help[eye].text=_scene?FHText(@"custom_scene_help"):FHText(@"custom_place_help");
+        _curve[eye].frame=points(page.curve[eye]);
         _curve[eye].text=curve;_curve[eye].hidden=!_scene || _failed;
     }
-    for(UIButton* b:_placeButtons)b.hidden=_scene;
-    _bar.hidden=!_scene;
-    for(UIButton* b:_sceneButtons)b.hidden=!_scene || _failed;
+    for(int i=0;i<2;++i){_placeButtons[i].hidden=_scene;if(!_scene)_placeButtons[i].frame=points(page.buttons[i]);}
+    for(int i=0;i<4;++i){_sceneButtons[i].hidden=!_scene || _failed;if(_scene)_sceneButtons[i].frame=points(page.buttons[i]);}
     if(_failed)_placeButtons[0].hidden=NO;
     [_metal setNeedsDisplay];
 }
@@ -166,13 +160,16 @@ UILabel* label(CGFloat size) {
 - (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_editor->end();}
 - (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_editor->end();}
 - (void)goBack {[self.navigationController popViewControllerAnimated:YES];}
-- (void)showScene {_scene=YES;[self refresh];}
+- (void)showScene {_scene=YES;SessionLog::shared().write("custom viewer: the calibration scene, curve "+custom::curveLabel(_editor->geometry().k1));[self refresh];}
 - (void)showPlace {_scene=NO;[self refresh];}
 - (void)stepCurve:(int)steps {
-    auto g=_editor->geometry();g.k1=custom::stepCurve(g.k1,steps);_editor->setGeometry(g);[self refresh];
+    auto g=_editor->geometry();g.k1=custom::stepCurve(g.k1,steps);_editor->setGeometry(g);
+    // October's letters stay in the log only (round 4): "+0.13 (D)".
+    SessionLog::shared().write("custom viewer: curve "+custom::curveLabel(g.k1));
+    [self refresh];
 }
-- (void)lessCurve {[self stepCurve:-1];}
-- (void)moreCurve {[self stepCurve:1];}
+- (void)bowInward {[self stepCurve:-1];}
+- (void)bowOutward {[self stepCurve:1];}
 - (void)tell:(NSString*)message {
     UIAlertController* alert=[UIAlertController alertControllerWithTitle:nil message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
@@ -192,11 +189,14 @@ UILabel* label(CGFloat size) {
     [self presentViewController:ask animated:YES completion:nil];
 }
 - (void)saveAs:(NSString*)name confirmed:(BOOL)confirmed {
-    const custom::Profile profile{name.UTF8String ?: "",[FHViewerSettings phoneModel].UTF8String ?: "",_editor->geometry()};
-    NSString* error=nil;const auto profiles=[FHViewerSettings profilesOrError:&error];
+    custom::Profile profile{name.UTF8String ?: "",[FHViewerSettings phoneModel].UTF8String ?: "",_editor->geometry()};
+    profile.orientation=[FHViewerSettings orientationOf:self.view.window];
+    // A name the app saves is a name it reads (round 4, finding 1): checked by the reader's own rule first.
+    if(custom::nameReason(profile.viewer)!=custom::Reason::None){[self tell:FHText(@"custom_name_invalid")];return;}
+    NSString* error=nil;const auto file=[FHViewerSettings profileFileOrError:&error];
     if(error){[self tell:error];return;}
     const auto& g=profile.geometry;
-    if(!confirmed && custom::find(profiles,profile.viewer,profile.phone,g.panelWidth,g.panelHeight)) {
+    if(!confirmed && custom::find(file.profiles,profile.viewer,profile.phone,g.panelWidth,g.panelHeight)) {
         UIAlertController* replace=[UIAlertController alertControllerWithTitle:nil message:[NSString stringWithFormat:FHText(@"custom_replace"),name] preferredStyle:UIAlertControllerStyleAlert];
         __weak FHCustomViewerController* weak=self;
         [replace addAction:[UIAlertAction actionWithTitle:FHText(@"custom_replace_action") style:UIAlertActionStyleDestructive handler:^(UIAlertAction* a){[weak saveAs:name confirmed:YES];}]];
@@ -206,9 +206,7 @@ UILabel* label(CGFloat size) {
     }
     BOOL replaced=NO;
     if(![FHViewerSettings saveProfile:profile replaced:&replaced error:&error]){[self tell:error];return;}
-    char line[200];
-    std::snprintf(line,sizeof(line),"; outer %.0f %.0f %.0f %.0f, middle %.0f spacing %.0f, curve %.2f %.2f",g.left,g.right,g.top,g.bottom,g.middle,g.gap,g.k1,g.k2);
-    SessionLog::shared().write("custom viewer: saved as "+profile.viewer+line);
+    SessionLog::shared().write("custom viewer: saved "+custom::describe(profile));
     if(_saved)_saved(name);
     [self.navigationController popViewControllerAnimated:YES];
 }

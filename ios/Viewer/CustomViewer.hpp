@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <stdexcept>
 #include <string>
 #include <vector>
 // The Custom viewer (row 1106), for a viewer with no QR code or lens profile. Daniel, 2026-12-06: "a "Custom" mode,
@@ -70,29 +71,76 @@ private:
 // drawn for any panel at its 3-second frame, each eye from its own camera, RGBA, left eye first. The grid's lines are what
 // the curve is judged by: straightest is right.
 bool drawCalibrationScene(std::uint32_t width,std::uint32_t height,std::uint8_t* rgba,std::size_t stride,std::size_t capacity);
-// The curve's steps on the scene's page, and October's letters where a step is one Daniel saw (lenscorrection's k1, k2 0,
-// about each eye's centre): C -0.12 (opposite), A 0 (original), B +0.12 (trial), D +0.13 (chosen for the Shinecon on a
-// 2340x1080 phone), E +0.14 ("starts to look odd").
+// The curve's steps on the scene's page: lenscorrection's k1 (k2 0) in steps of 0.01. October's letters (A 0, B +0.12,
+// C -0.12, D +0.13 chosen for the Shinecon, E +0.14) go to the log only (round 4: they mean nothing on the screen).
 inline constexpr double CurveStep=0.01,CurveLeast=-0.20,CurveMost=0.30;
+// The two buttons say what the person sees straight lines do, true at every value (round 4, finding 9): a larger k1 pulls
+// a picture's edges in towards its centre, so lines bow outward; a smaller k1 bows them inward. +1 is "Bow lines outward".
 double stepCurve(double k1,int steps);
-// "+0.13 · D", "0.00 · A", "+0.05": the value as the page shows it, with October's letter when it is one.
+// "+0.13", "0.00", "-0.12": the value as the page shows it.
+std::string curveValue(double k1);
+// The value with October's letter when it is one ("+0.13 (D)"), for the log.
 std::string curveLabel(double k1);
 
+// The landscape the phone sat in when a profile was made: UIKit's names (landscapeLeft: the Home button on the left).
+// The view keeps the person's up and left in both, but where the screen sits in the viewer moves by the phone's own
+// off-centre screen, which the app does not know; so a profile is used only the way round it was made (round 4).
+enum class Orientation { LandscapeLeft, LandscapeRight };
+const char* orientationName(Orientation o);
+
+// Why a profiles file, one profile or a Catch is refused; each has its sentence in the app (ViewerSettings.mm, reason
+// keys custom_reason_*), so a person reads what failed and what to do, never a bare path or an English token.
+enum class Reason {
+    None,
+    // The whole file: it is never written over while one of these holds.
+    FileTooLarge, FileNotText, FileNotJson, FileNotProfiles, FileNewer,
+    // One profile: it is kept in the file as it is, named, and the others stay usable.
+    Entries, Name, Phone, Panel, Room, Curve, OrientationUnknown, Twice, Beyond,
+    // At a Catch, and at Save.
+    Missing, OtherPanel, OtherOrientation, Full };
+const char* reasonName(Reason r);
+// The person's rules for a name, the same for "Save profile" and the reader (round 4, finding 1): 1 to 64 characters,
+// UTF-8 text without control characters.
+inline constexpr std::size_t MaxNameCharacters=64,MaxModelBytes=64,MaxProfiles=100,MaxFileBytes=1u<<20;
+Reason nameReason(const std::string& name);
+// Why a geometry cannot be shown (Panel, Room, Curve), or None; problem() gives the same in English words for logs.
+Reason geometryReason(const Geometry& g);
+
 // The saved profiles: Documents/viewer-profiles.json, kept per viewer and phone ("phone" is the model identifier,
-// such as iPhone10,5, with the panel's size). The file is the person's own data: it is written only by "Save profile",
-// never replaced when it cannot be read, and a build never changes it. Its format is written down in ios/README.md.
+// such as iPhone10,5, with the panel's size and the orientation it was made in). The file is the person's own data: it
+// is written only by "Save profile", never written over when it cannot be read, and a profile this app cannot take is
+// kept in it as it was. Its format is written down in ios/README.md.
 inline constexpr const char* ProfilesName="viewer-profiles.json";
-struct Profile { std::string viewer,phone; Geometry geometry; };
-// Throws std::invalid_argument naming the profile and member at fault: not JSON, another format or version, an unknown
-// member, a wrong type, a number not finite, an empty name, a geometry problem(), the same viewer twice for one phone.
-std::vector<Profile> parseProfiles(const std::string& text);
-std::string profilesText(const std::vector<Profile>& profiles);
+struct Profile { std::string viewer,phone; Geometry geometry; Orientation orientation=Orientation::LandscapeRight; };
+// A profile the reader cannot take: its number in the file (from 1), its name when it has one, why, and its entry as
+// it was, written back unchanged.
+struct Skipped { std::size_t number=0; std::string viewer; Reason reason=Reason::None; std::string raw; };
+struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; };
+// A fault of the whole file: its reason, and for FileNotJson the byte where reading stopped.
+struct FileFault : std::runtime_error { Reason reason; long long at; FileFault(Reason r,long long position); };
+// The file's profiles; a profile with a fault is skipped and named, the others are read (round 4, finding 1); throws
+// FileFault for a fault of the whole file.
+ProfileFile readProfiles(const std::string& text);
+// The file's text: the profiles, then the skipped entries exactly as they were.
+std::string profilesText(const ProfileFile& file);
 // The profile for VIEWER on PHONE and this panel, or nullptr.
 const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight);
-// PROFILES with P in place of the one of the same viewer and phone, or added; REPLACED says which.
-std::vector<Profile> saved(std::vector<Profile> profiles,const Profile& p,bool& replaced);
-// The hand-worked controls of the scene page, a bar along the bottom of the phone's own screen (not part of the eyes'
-// pictures, row 1078): its height in parts of the screen's height. It is low and lets the scene show through, as the
-// grid's lines near the edges are what the curve is judged by ("the edges are worst", October).
-inline constexpr double BarHeight=0.125;
+// FILE with P in place of the one of the same viewer, phone and panel, or added; REPLACED says which. Refused with the
+// reason (and FILE unchanged) when P's name or geometry would not be read back, or a new profile would pass MaxProfiles.
+Reason saved(ProfileFile& file,const Profile& p,bool& replaced);
+// Whether a profile can be used at a Catch on this panel and orientation (None, OtherPanel, OtherOrientation, or its
+// geometry's reason).
+Reason useReason(const Profile& p,int panelWidth,int panelHeight,Orientation now);
+// The line a Catch writes to the log (round 4, finding 10): the profile's name, phone, panel, orientation and numbers.
+std::string describe(const Profile& p);
+
+// Where the pages put their text and buttons, in panel pixels (round 4, findings 6 and 7): every one inside an eye's
+// picture, at least an eighth of the picture's width and a tenth of its height from its edges, so nothing covers the
+// middle line, a border or a picture's edge, which the person touches and judges. Text for the person in the viewer is
+// drawn once in each eye at the same place in each picture (row 1078): the help on both pages, the curve on the scene
+// page. The hand-worked buttons: on the place page "Go back" in the left picture and "Calibration scene" in the right;
+// on the scene page "The picture's place" and "Save profile" in the left, the two curve buttons in the right.
+struct PageRects { std::array<Rect,2> help{},curve{}; std::vector<Rect> buttons; };
+PageRects pageRects(const Geometry& g,bool scene);
+inline constexpr double EdgeMarginX=0.125,EdgeMarginY=0.10;
 }

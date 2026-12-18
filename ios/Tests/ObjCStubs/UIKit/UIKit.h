@@ -422,3 +422,26 @@ void dispatch_after(uint64_t, dispatch_queue_t, void (^)(void));
 - (NSString*)stringByTrimmingCharactersInSet:(NSCharacterSet*)set;
 @end
 enum { UIAlertActionStyleDestructive = 2 };
+// Row 762i, continuation 4 (the profiles file read with a bound, the save's own error, the side the phone is turned to):
+// the names ViewerSettings.mm and Desktop.mm call. Authored doubles, not Apple's SDK.
+@interface NSFileHandle : NSObject
++ (instancetype)fileHandleForReadingAtPath:(NSString*)path;
+- (NSData*)readDataOfLength:(NSUInteger)length;
+- (void)closeFile;
+@end
+@interface NSNumber (FHCustomViewerSyntax)
++ (NSNumber*)numberWithLongLong:(long long)value;
++ (NSNumber*)numberWithUnsignedLong:(unsigned long)value;
+@end
+@interface NSArray<ObjectType> (FHCustomViewerSyntax)
+- (NSString*)componentsJoinedByString:(NSString*)separator;
+@end
+using NSDataWritingOptions = NSUInteger;
+enum : NSUInteger { NSDataWritingAtomic = 1 };
+@interface NSData (FHCustomViewerSyntax4)
+- (BOOL)writeToFile:(NSString*)path options:(NSDataWritingOptions)options error:(NSError**)error;
+@end
+@interface NSError (FHCustomViewerSyntax)
+@property(readonly,copy) NSString* localizedDescription;
+@end
+constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskLandscapeLeft = 16, UIInterfaceOrientationMaskLandscapeRight = 8;

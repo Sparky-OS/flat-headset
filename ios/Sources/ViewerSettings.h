@@ -3,6 +3,9 @@
 #include "../Viewer/Viewer.hpp"
 #include "../Viewer/FitProfiles.hpp"
 #include "../Session/HeadsetVideo.hpp"
+#include <stdexcept>
+// A Custom viewer refused at a Catch: what() is the sentence for the person, in their language when it has one.
+struct FHViewerRefusal : std::runtime_error { using std::runtime_error::runtime_error; };
 @interface FHViewerSettings : NSObject
 + (std::shared_ptr<const flatheadset::Viewer>)viewerForScreen:(UIScreen*)screen;
 // The fitted viewer's values for this phone's screen (FitProfiles.hpp), before the hidden Catch settings change any.
@@ -14,10 +17,20 @@
 // data, written only by "Save profile" and never over a file that cannot be read. PHONEMODEL is uname's machine
 // (iPhone10,5); the panel is the screen's native size, landscape.
 + (NSString*)phoneModel;
-+ (std::vector<flatheadset::custom::Profile>)profilesOrError:(NSString**)error;
+// The landscape the window's scene is in, as a Custom profile records it.
++ (flatheadset::custom::Orientation)orientationOf:(UIWindow*)window;
+// The profiles file. ERROR is the sentence when the whole file cannot be read (what failed, why, what to do); a profile
+// the reader cannot take is in the result's skipped list, kept, and named by skippedSentence.
++ (flatheadset::custom::ProfileFile)profileFileOrError:(NSString**)error;
++ (NSString*)skippedSentence:(const flatheadset::custom::ProfileFile&)file;
+// Checked by the reader's own rules before anything is written (round 4): a name the app saves is a name it reads.
 + (BOOL)saveProfile:(const flatheadset::custom::Profile&)profile replaced:(BOOL*)replaced error:(NSString**)error;
++ (NSString*)sentenceForReason:(flatheadset::custom::Reason)reason;
 + (void)useCustom:(NSString*)name;
 + (NSString*)customName;
+// The viewer for a Catch in WINDOW: its screen, and for a Custom viewer the side the phone is turned to. A Custom
+// profile that cannot be used throws FHViewerRefusal with the sentence the person reads.
++ (std::shared_ptr<const flatheadset::Viewer>)viewerForWindow:(UIWindow*)window;
 // The headset video's codec (row 1077): Automatic, the default (HEVC when the computer offers it and this phone
 // decodes it in hardware, otherwise H.264, said once), or the person's own HEVC or H.264. Stored as "codec"; the
 // earlier "hevc" key keeps its meaning (HeadsetVideo::storedCodec).

@@ -132,80 +132,154 @@ double stepCurve(double k1,int steps) {
     const double v=std::round((k1+steps*CurveStep)*100)/100;
     return std::min(CurveMost,std::max(CurveLeast,v));
 }
-std::string curveLabel(double k1) {
+std::string curveValue(double k1) {
     char text[32];
     const double v=std::round(k1*100)/100;
     std::snprintf(text,sizeof(text),v==0?"%.2f":"%+.2f",v==0?0.0:v);
-    const struct {double k;const char* letter;} october[]={{0,"A"},{.12,"B"},{-.12,"C"},{.13,"D"},{.14,"E"}};
-    for(const auto& o:october)if(std::fabs(v-o.k)<1e-9)return std::string(text)+" · "+o.letter;
     return text;
 }
-
-namespace {
-[[noreturn]] void refuse(const std::string& what){throw std::invalid_argument(what);}
-void only(const Json& object,std::initializer_list<const char*> names,const std::string& where) {
-    for(const auto& item:object.items()) {
-        bool known=false;for(const char* n:names)known=known || item.key()==n;
-        if(!known)refuse(where+": unknown member "+item.key());
+std::string curveLabel(double k1) {
+    const double v=std::round(k1*100)/100;
+    const struct {double k;const char* letter;} october[]={{0,"A"},{.12,"B"},{-.12,"C"},{.13,"D"},{.14,"E"}};
+    for(const auto& o:october)if(std::fabs(v-o.k)<1e-9)return curveValue(k1)+" ("+o.letter+")";
+    return curveValue(k1);
+}
+const char* orientationName(Orientation o){return o==Orientation::LandscapeLeft?"landscapeLeft":"landscapeRight";}
+const char* reasonName(Reason r) {
+    switch(r) {
+        case Reason::None:return "none";
+        case Reason::FileTooLarge:return "the file is larger than 1 MiB";
+        case Reason::FileNotText:return "the file is not UTF-8 text";
+        case Reason::FileNotJson:return "the file is not JSON";
+        case Reason::FileNotProfiles:return "the file is not a viewer profiles file";
+        case Reason::FileNewer:return "the file was written by a newer version of the app";
+        case Reason::Entries:return "its entries are not the app's";
+        case Reason::Name:return "its name is not 1 to 64 characters of text";
+        case Reason::Phone:return "its phone model is missing or too long";
+        case Reason::Panel:return "its panel size is not one this app shows";
+        case Reason::Room:return "its borders leave an eye too little room";
+        case Reason::Curve:return "its curve is outside -1 to 1";
+        case Reason::OrientationUnknown:return "its orientation is not landscapeLeft or landscapeRight";
+        case Reason::Twice:return "another profile of this phone has the same name";
+        case Reason::Beyond:return "the file holds more than 100 profiles";
+        case Reason::Missing:return "this phone keeps no profile of that name";
+        case Reason::OtherPanel:return "it was made on a screen of another size";
+        case Reason::OtherOrientation:return "it was made with the phone turned the other way";
+        case Reason::Full:return "this phone keeps 100 profiles already";
     }
-    for(const char* n:names)if(!object.contains(n))refuse(where+": "+n+" is missing");
+    return "unknown";
 }
-const Json& object(const Json& parent,const char* name,const std::string& where) {
-    const auto& v=parent.at(name);if(!v.is_object())refuse(where+": "+name+" is not a JSON object");return v;
+namespace {
+// The code points of TEXT, or -1 when it is not UTF-8 or holds a control character (C0, DEL, C1).
+long long characters(const std::string& text) {
+    long long count=0;std::size_t i=0;
+    const auto* p=reinterpret_cast<const unsigned char*>(text.data());
+    while(i<text.size()) {
+        const unsigned lead=p[i++];unsigned extra=0;std::uint32_t cp=lead;
+        if(lead<0x80){}
+        else if(lead>=0xc2 && lead<=0xdf){extra=1;cp=lead&0x1f;}
+        else if(lead>=0xe0 && lead<=0xef){extra=2;cp=lead&0x0f;}
+        else if(lead>=0xf0 && lead<=0xf4){extra=3;cp=lead&0x07;}
+        else return -1;
+        if(i+extra>text.size())return -1;
+        for(unsigned k=0;k<extra;++k){const unsigned c=p[i++];if((c&0xc0)!=0x80)return -1;cp=(cp<<6)|(c&0x3f);}
+        if((extra==2 && cp<0x800) || (extra==3 && (cp<0x10000 || cp>0x10ffff)) || (cp>=0xd800 && cp<=0xdfff))return -1;
+        if(cp<0x20 || cp==0x7f || (cp>=0x80 && cp<0xa0))return -1;
+        ++count;
+    }
+    return count;
 }
-double real(const Json& parent,const char* name,const std::string& where) {
-    const auto& v=parent.at(name);
-    if(!v.is_number())refuse(where+": "+name+" is not a number");
-    const double d=v.get<double>();if(!std::isfinite(d))refuse(where+": "+name+" is not a finite number");
+bool utf8(const std::string& text) {
+    // Text with line breaks and tabs is still text: only the code points are checked here.
+    std::string probe;probe.reserve(text.size());
+    for(char c:text)probe.push_back(c=='\n' || c=='\r' || c=='\t'?' ':c);
+    return characters(probe)>=0;
+}
+struct Bad { Reason reason; };
+const Json& member(const Json& object,const char* name){if(!object.is_object() || !object.contains(name))throw Bad{Reason::Entries};return object.at(name);}
+void only(const Json& object,std::initializer_list<const char*> names) {
+    if(!object.is_object() || object.size()!=names.size())throw Bad{Reason::Entries};
+    for(const char* n:names)if(!object.contains(n))throw Bad{Reason::Entries};
+}
+double real(const Json& object,const char* name) {
+    const auto& v=member(object,name);
+    if(!v.is_number())throw Bad{Reason::Entries};
+    const double d=v.get<double>();if(!std::isfinite(d))throw Bad{Reason::Entries};
     return d;
 }
-}
-std::vector<Profile> parseProfiles(const std::string& text) {
-    Json root;
-    try{root=Json::parse(text);}catch(const std::exception& error){refuse(std::string("not JSON: ")+error.what());}
-    if(!root.is_object())refuse("the file is not a JSON object");
-    only(root,{"format","version","profiles"},"the file");
-    if(!root.at("format").is_string() || root.at("format").get<std::string>()!="flatheadset-viewer-profiles")refuse("the file's format is not flatheadset-viewer-profiles");
-    if(!root.at("version").is_number_integer() || root.at("version").get<long long>()!=1)refuse("the file's version is not 1");
-    if(!root.at("profiles").is_array())refuse("profiles is not a JSON array");
-    std::vector<Profile> out;
-    for(std::size_t i=0;i<root.at("profiles").size();++i) {
-        const auto& p=root.at("profiles")[i];
-        std::string where="profile "+std::to_string(i+1);
-        if(!p.is_object())refuse(where+" is not a JSON object");
-        if(p.contains("viewer") && p.at("viewer").is_string())where+=" ("+p.at("viewer").get<std::string>()+")";
-        only(p,{"viewer","phone","outer","middle","curve"},where);
-        Profile profile;
-        if(!p.at("viewer").is_string() || p.at("viewer").get<std::string>().empty() || p.at("viewer").get<std::string>().size()>200)refuse(where+": viewer is not a name");
-        profile.viewer=p.at("viewer").get<std::string>();
-        const auto& phone=object(p,"phone",where);only(phone,{"model","panelWidth","panelHeight"},where+", phone");
-        if(!phone.at("model").is_string() || phone.at("model").get<std::string>().empty())refuse(where+": phone.model is not a name");
-        if(!phone.at("panelWidth").is_number_integer() || !phone.at("panelHeight").is_number_integer())refuse(where+": the panel's size is not two whole numbers");
-        profile.phone=phone.at("model").get<std::string>();
-        auto& g=profile.geometry;
+// One profile of the file into OUT, or the reason it cannot be taken.
+Reason readOne(const Json& p,Profile& out) {
+    try {
+        only(p,{"viewer","phone","orientation","outer","middle","curve"});
+        if(!p.at("viewer").is_string())throw Bad{Reason::Entries};
+        out.viewer=p.at("viewer").get<std::string>();
+        if(const auto why=nameReason(out.viewer);why!=Reason::None)throw Bad{why};
+        const auto& phone=p.at("phone");only(phone,{"model","panelWidth","panelHeight"});
+        if(!phone.at("model").is_string())throw Bad{Reason::Entries};
+        out.phone=phone.at("model").get<std::string>();
+        if(out.phone.empty() || out.phone.size()>MaxModelBytes || characters(out.phone)<0)throw Bad{Reason::Phone};
+        if(!phone.at("panelWidth").is_number_integer() || !phone.at("panelHeight").is_number_integer())throw Bad{Reason::Entries};
         const auto pw=phone.at("panelWidth").get<long long>(),ph=phone.at("panelHeight").get<long long>();
-        if(pw<1 || pw>16384 || ph<1 || ph>16384)refuse(where+": the panel's size is not one this app shows");
-        g.panelWidth=static_cast<int>(pw);g.panelHeight=static_cast<int>(ph);
-        const auto& outer=object(p,"outer",where);only(outer,{"left","right","top","bottom"},where+", outer");
-        g.left=real(outer,"left",where);g.right=real(outer,"right",where);g.top=real(outer,"top",where);g.bottom=real(outer,"bottom",where);
-        const auto& middle=object(p,"middle",where);only(middle,{"place","spacing"},where+", middle");
-        g.middle=real(middle,"place",where);g.gap=real(middle,"spacing",where);
-        const auto& curve=object(p,"curve",where);only(curve,{"k1","k2"},where+", curve");
-        g.k1=real(curve,"k1",where);g.k2=real(curve,"k2",where);
-        if(const auto why=problem(g);!why.empty())refuse(where+": "+why);
-        if(find(out,profile.viewer,profile.phone,g.panelWidth,g.panelHeight))refuse(where+": the same viewer is kept twice for this phone");
-        out.push_back(profile);
+        if(pw<2 || pw>16384 || ph<1 || ph>16384)throw Bad{Reason::Panel};
+        auto& g=out.geometry;g.panelWidth=static_cast<int>(pw);g.panelHeight=static_cast<int>(ph);
+        if(!p.at("orientation").is_string())throw Bad{Reason::Entries};
+        const auto o=p.at("orientation").get<std::string>();
+        if(o=="landscapeLeft")out.orientation=Orientation::LandscapeLeft;else if(o=="landscapeRight")out.orientation=Orientation::LandscapeRight;
+        else throw Bad{Reason::OrientationUnknown};
+        const auto& outer=p.at("outer");only(outer,{"left","right","top","bottom"});
+        g.left=real(outer,"left");g.right=real(outer,"right");g.top=real(outer,"top");g.bottom=real(outer,"bottom");
+        const auto& middle=p.at("middle");only(middle,{"place","spacing"});
+        g.middle=real(middle,"place");g.gap=real(middle,"spacing");
+        const auto& curve=p.at("curve");only(curve,{"k1","k2"});
+        g.k1=real(curve,"k1");g.k2=real(curve,"k2");
+        return geometryReason(g);
+    } catch(const Bad& bad) {return bad.reason;}
+}
+}
+Reason nameReason(const std::string& name) {
+    const auto n=characters(name);
+    return n<1 || static_cast<std::size_t>(n)>MaxNameCharacters?Reason::Name:Reason::None;
+}
+Reason geometryReason(const Geometry& g) {
+    if(g.panelWidth<2 || g.panelWidth%2 || g.panelHeight<1 || g.panelWidth>16384 || g.panelHeight>16384)return Reason::Panel;
+    if(!finite(g))return Reason::Entries;
+    if(std::fabs(g.k1)>1 || std::fabs(g.k2)>1)return Reason::Curve;
+    return problem(g).empty()?Reason::None:Reason::Room;
+}
+FileFault::FileFault(Reason r,long long position):std::runtime_error(reasonName(r)),reason(r),at(position){}
+ProfileFile readProfiles(const std::string& text) {
+    if(text.size()>MaxFileBytes)throw FileFault(Reason::FileTooLarge,-1);
+    if(!utf8(text))throw FileFault(Reason::FileNotText,-1);
+    Json root;
+    try{root=Json::parse(text);}catch(const Json::parse_error& error){throw FileFault(Reason::FileNotJson,static_cast<long long>(error.byte));}
+    if(!root.is_object() || root.size()!=3 || !root.contains("format") || !root.contains("version") || !root.contains("profiles"))throw FileFault(Reason::FileNotProfiles,-1);
+    if(!root.at("format").is_string() || root.at("format").get<std::string>()!="flatheadset-viewer-profiles")throw FileFault(Reason::FileNotProfiles,-1);
+    if(!root.at("version").is_number_integer())throw FileFault(Reason::FileNotProfiles,-1);
+    const auto version=root.at("version").get<long long>();
+    if(version>1)throw FileFault(Reason::FileNewer,-1);
+    if(version!=1 || !root.at("profiles").is_array())throw FileFault(Reason::FileNotProfiles,-1);
+    ProfileFile out;std::size_t number=0;
+    for(const auto& entry:root.at("profiles")) {
+        ++number;
+        Profile profile;
+        Reason why=number>MaxProfiles?Reason::Beyond:readOne(entry,profile);
+        if(why==Reason::None && find(out.profiles,profile.viewer,profile.phone,profile.geometry.panelWidth,profile.geometry.panelHeight))why=Reason::Twice;
+        if(why==Reason::None){out.profiles.push_back(profile);continue;}
+        Skipped skipped;skipped.number=number;skipped.reason=why;skipped.raw=entry.dump();
+        if(entry.is_object() && entry.contains("viewer") && entry.at("viewer").is_string())skipped.viewer=entry.at("viewer").get<std::string>();
+        out.skipped.push_back(skipped);
     }
     return out;
 }
-std::string profilesText(const std::vector<Profile>& profiles) {
+std::string profilesText(const ProfileFile& file) {
     Json list=Json::array();
-    for(const auto& p:profiles) {
+    for(const auto& p:file.profiles) {
         const auto& g=p.geometry;
         list.push_back({{"viewer",p.viewer},{"phone",{{"model",p.phone},{"panelWidth",g.panelWidth},{"panelHeight",g.panelHeight}}},
-            {"outer",{{"left",g.left},{"right",g.right},{"top",g.top},{"bottom",g.bottom}}},{"middle",{{"place",g.middle},{"spacing",g.gap}}},
-            {"curve",{{"k1",g.k1},{"k2",g.k2}}}});
+            {"orientation",orientationName(p.orientation)},{"outer",{{"left",g.left},{"right",g.right},{"top",g.top},{"bottom",g.bottom}}},
+            {"middle",{{"place",g.middle},{"spacing",g.gap}}},{"curve",{{"k1",g.k1},{"k2",g.k2}}}});
     }
+    for(const auto& s:file.skipped)list.push_back(Json::parse(s.raw));
     Json root={{"format","flatheadset-viewer-profiles"},{"version",1},{"profiles",list}};
     return root.dump(2)+"\n";
 }
@@ -213,10 +287,37 @@ const Profile* find(const std::vector<Profile>& profiles,const std::string& view
     for(const auto& p:profiles)if(p.viewer==viewer && p.phone==phone && p.geometry.panelWidth==panelWidth && p.geometry.panelHeight==panelHeight)return &p;
     return nullptr;
 }
-std::vector<Profile> saved(std::vector<Profile> profiles,const Profile& p,bool& replaced) {
+Reason saved(ProfileFile& file,const Profile& p,bool& replaced) {
     replaced=false;
-    for(auto& q:profiles)if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight){q=p;replaced=true;return profiles;}
-    profiles.push_back(p);
-    return profiles;
+    if(const auto why=nameReason(p.viewer);why!=Reason::None)return why;
+    if(p.phone.empty() || p.phone.size()>MaxModelBytes || characters(p.phone)<0)return Reason::Phone;
+    if(const auto why=geometryReason(p.geometry);why!=Reason::None)return why;
+    for(auto& q:file.profiles)if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight){q=p;replaced=true;return Reason::None;}
+    if(file.profiles.size()+file.skipped.size()>=MaxProfiles)return Reason::Full;
+    file.profiles.push_back(p);
+    return Reason::None;
+}
+Reason useReason(const Profile& p,int panelWidth,int panelHeight,Orientation now) {
+    if(p.geometry.panelWidth!=panelWidth || p.geometry.panelHeight!=panelHeight)return Reason::OtherPanel;
+    if(const auto why=geometryReason(p.geometry);why!=Reason::None)return why;
+    return p.orientation==now?Reason::None:Reason::OtherOrientation;
+}
+std::string describe(const Profile& p) {
+    const auto& g=p.geometry;char text[400];
+    std::snprintf(text,sizeof(text),"%s %dx%d %s: outer left %.1f right %.1f top %.1f bottom %.1f, middle %.1f spacing %.1f, curve k1 %s k2 %.3g",
+        p.phone.c_str(),g.panelWidth,g.panelHeight,orientationName(p.orientation),g.left,g.right,g.top,g.bottom,g.middle,g.gap,curveLabel(g.k1).c_str(),g.k2);
+    return "custom viewer \""+p.viewer+"\" for "+text;
+}
+PageRects pageRects(const Geometry& g,bool scene) {
+    const auto l=layout(g);PageRects out;
+    auto in=[](const Rect& r,double x0,double y0,double x1,double y1){return Rect{r.x+x0*r.width,r.y+y0*r.height,(x1-x0)*r.width,(y1-y0)*r.height};};
+    for(unsigned eye=0;eye<2;++eye) {
+        out.help[eye]=in(l.eyes[eye],EdgeMarginX,scene?0.24:0.12,1-EdgeMarginX,scene?0.46:0.40);
+        if(scene)out.curve[eye]=in(l.eyes[eye],0.20,EdgeMarginY,0.80,0.19);
+    }
+    if(scene)out.buttons={in(l.eyes[0],EdgeMarginX,0.66,0.48,0.80),in(l.eyes[0],0.52,0.66,1-EdgeMarginX,0.80),
+                          in(l.eyes[1],EdgeMarginX,0.66,0.48,0.80),in(l.eyes[1],0.52,0.66,1-EdgeMarginX,0.80)};
+    else out.buttons={in(l.eyes[0],0.20,0.66,0.80,0.80),in(l.eyes[1],0.20,0.66,0.80,0.80)};
+    return out;
 }
 }

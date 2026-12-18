@@ -159,7 +159,12 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
         [self tellCodec:[NSString stringWithFormat:NSLocalizedString(@"codec_automatic_declined",nil),[NSString stringWithUTF8String:reason.c_str()] ?: @""] stays:NO];
     }
 }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskLandscape;}
+// A Custom viewer's profile is used only the way round it was made (round 4, finding 18): the session keeps that side.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    if(_viewer && _viewer->mode==LensMode::Custom)
+        return _viewer->customOrientation==custom::Orientation::LandscapeLeft?UIInterfaceOrientationMaskLandscapeLeft:UIInterfaceOrientationMaskLandscapeRight;
+    return UIInterfaceOrientationMaskLandscape;
+}
 - (BOOL)prefersStatusBarHidden {return YES;}
 - (BOOL)prefersHomeIndicatorAutoHidden {return YES;}
 - (void)viewDidLoad {

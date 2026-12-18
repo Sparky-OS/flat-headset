@@ -276,12 +276,15 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
         }
     }
     std::shared_ptr<const Viewer> viewer;
-    // The reason goes with the sentence: a Custom viewer's profile that is missing or faulty says which (row 1106).
-    try {viewer=[FHViewerSettings viewerForScreen:self.view.window.screen];}
+    // A Custom viewer refused says what failed and what to do, as its sentence (round 4); other faults keep their reason.
+    try {viewer=[FHViewerSettings viewerForWindow:self.view.window];}
+    catch(const FHViewerRefusal& refusal){SessionLog::shared().write(std::string("Catch refused: ")+refusal.what());_status.text=@(refusal.what()) ?: NSLocalizedString(@"viewer_invalid",nil);return;}
     catch(const std::exception& error){SessionLog::shared().write(std::string("Catch refused: the viewer cannot be used: ")+error.what());_status.text=failureMessage(NSLocalizedString(@"viewer_invalid",nil),error.what());return;}
     catch(...){_status.text=NSLocalizedString(@"viewer_invalid",nil);return;}
+    // A Custom Catch names its profile and its numbers (round 4, finding 10).
     SessionLog::shared().write(describeCatch(settings,viewer->profileId(),viewer->mode==LensMode::ShineconFitD)+
-        (_tracked?"; iStereoVR":"; Flat Headset")+"; codec "+HeadsetVideo::codecName([FHViewerSettings codec]));
+        (_tracked?"; iStereoVR":"; Flat Headset")+"; codec "+HeadsetVideo::codecName([FHViewerSettings codec])+
+        (viewer->mode==LensMode::Custom?"; "+viewer->customDescription:std::string()));
     {std::lock_guard<std::mutex> lock(_run->mutex);_run->settings=settings;}
     _run->action=4;
 }
@@ -320,8 +323,9 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     try {group=sharedGroup();identity=loadSharedIdentity(group);pin=sharedPeerPin(group,peerId);SharedTrust trust(certificatePin(identity.certificate),pin);}
     catch(...){[self pairingRequired];return;}
     std::shared_ptr<const Viewer> viewer;
-    // The reason goes with the sentence: a Custom viewer's profile that is missing or faulty says which (row 1106).
-    try {viewer=[FHViewerSettings viewerForScreen:self.view.window.screen];}
+    // A Custom viewer refused says what failed and what to do, as its sentence (round 4); other faults keep their reason.
+    try {viewer=[FHViewerSettings viewerForWindow:self.view.window];}
+    catch(const FHViewerRefusal& refusal){SessionLog::shared().write(std::string("Catch refused: ")+refusal.what());_status.text=@(refusal.what()) ?: NSLocalizedString(@"viewer_invalid",nil);return;}
     catch(const std::exception& error){SessionLog::shared().write(std::string("Catch refused: the viewer cannot be used: ")+error.what());_status.text=failureMessage(NSLocalizedString(@"viewer_invalid",nil),error.what());return;}
     catch(...){_status.text=NSLocalizedString(@"viewer_invalid",nil);return;}
     if(_run)_run->stop();auto run=std::make_shared<Run>();_run=run;const NSUInteger generation=++_generation;

@@ -16,15 +16,27 @@ std::pair<int,int> panel(UIScreen* screen) {
     const CGRect bounds=screen.nativeBounds;
     return {static_cast<int>(std::max(bounds.size.width,bounds.size.height)),static_cast<int>(std::min(bounds.size.width,bounds.size.height))};
 }
-std::shared_ptr<const Viewer> prepare(NSInteger mode,NSString* link,UIScreen* screen){
+NSString* named(const std::string& text){return @(text.c_str()) ?: @"?";}
+// A refusal for the person: the sentence, in UTF-8 for FHViewerRefusal.
+[[noreturn]] void refuse(NSString* sentence){throw FHViewerRefusal(sentence.UTF8String ?: "");}
+// NOW: the side the phone is turned to at a Catch; without it (choosing in the menu) only the profile's presence counts.
+std::shared_ptr<const Viewer> prepare(NSInteger mode,NSString* link,UIScreen* screen,const custom::Orientation* now=nullptr){
     if(mode==static_cast<NSInteger>(LensMode::Custom)) {
-        // The Custom viewer's saved profile for this phone and panel; a missing or faulty one refuses the Catch with
-        // its reason (Computers.mm), never another viewer in its place.
-        NSString* error=nil;const auto profiles=[FHViewerSettings profilesOrError:&error];
-        if(error)throw std::runtime_error(error.UTF8String ?: "the saved viewer profiles cannot be read");
-        const auto size=panel(screen);
-        const auto* profile=custom::find(profiles,link.UTF8String ?: "",[FHViewerSettings phoneModel].UTF8String ?: "",size.first,size.second);
-        if(!profile)throw std::runtime_error("this phone keeps no viewer profile named "+std::string(link.UTF8String ?: ""));
+        // The Custom viewer's saved profile for this phone and panel; one that cannot be used refuses the Catch with a
+        // sentence that says why and what to do (Computers.mm), never another viewer in its place.
+        NSString* error=nil;const auto file=[FHViewerSettings profileFileOrError:&error];
+        if(error)refuse(error);
+        const auto size=panel(screen);const std::string name=link.UTF8String ?: "",model=[FHViewerSettings phoneModel].UTF8String ?: "";
+        const auto* profile=custom::find(file.profiles,name,model,size.first,size.second);
+        if(!profile) {
+            for(const auto& s:file.skipped)if(s.viewer==name)
+                refuse([NSString stringWithFormat:FHText(@"custom_profile_unusable"),named(name),[FHViewerSettings sentenceForReason:s.reason]]);
+            const bool elsewhere=std::any_of(file.profiles.begin(),file.profiles.end(),[&](const custom::Profile& p){return p.viewer==name;});
+            refuse([NSString stringWithFormat:elsewhere?FHText(@"custom_other_panel"):FHText(@"custom_missing"),named(name)]);
+        }
+        const auto why=now?custom::useReason(*profile,size.first,size.second,*now):custom::geometryReason(profile->geometry);
+        if(why==custom::Reason::OtherOrientation)refuse([NSString stringWithFormat:FHText(@"custom_other_orientation"),named(name)]);
+        if(why!=custom::Reason::None)refuse([NSString stringWithFormat:FHText(@"custom_profile_unusable"),named(name),[FHViewerSettings sentenceForReason:why]]);
         return makeCustomViewer(*profile,size.first,size.second);
     }
     struct utsname system{};
@@ -68,33 +80,85 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
     return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],screen);
 }
++ (std::shared_ptr<const Viewer>)viewerForWindow:(UIWindow*)window {
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;const auto now=[self orientationOf:window];
+    return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],window.screen,&now);
+}
 + (NSString*)phoneModel {
     struct utsname system{};
     return uname(&system)==0?@(system.machine):@"";
 }
-+ (std::vector<custom::Profile>)profilesOrError:(NSString**)error {
++ (custom::Orientation)orientationOf:(UIWindow*)window {
+    return window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeLeft?custom::Orientation::LandscapeLeft:custom::Orientation::LandscapeRight;
+}
+// Each reason's words (round 4, findings 2, 8 and 20): what failed, said so the person can act; never a path or a token.
++ (NSString*)sentenceForReason:(custom::Reason)reason {
+    switch(reason) {
+        case custom::Reason::FileTooLarge:return FHText(@"custom_reason_file_large");
+        case custom::Reason::FileNotText:return FHText(@"custom_reason_file_text");
+        case custom::Reason::FileNotJson:return FHText(@"custom_reason_file_json");
+        case custom::Reason::FileNotProfiles:return FHText(@"custom_reason_file_profiles");
+        case custom::Reason::FileNewer:return FHText(@"custom_reason_file_newer");
+        case custom::Reason::Entries:return FHText(@"custom_reason_entries");
+        case custom::Reason::Name:return FHText(@"custom_reason_name");
+        case custom::Reason::Phone:return FHText(@"custom_reason_phone");
+        case custom::Reason::Panel:return FHText(@"custom_reason_panel");
+        case custom::Reason::Room:return FHText(@"custom_reason_room");
+        case custom::Reason::Curve:return FHText(@"custom_reason_curve");
+        case custom::Reason::OrientationUnknown:return FHText(@"custom_reason_orientation");
+        case custom::Reason::Twice:return FHText(@"custom_reason_twice");
+        case custom::Reason::Beyond:return FHText(@"custom_reason_beyond");
+        case custom::Reason::None: case custom::Reason::Missing: case custom::Reason::OtherPanel: case custom::Reason::OtherOrientation: case custom::Reason::Full:break;
+    }
+    return FHText(@"custom_reason_entries");
+}
++ (custom::ProfileFile)profileFileOrError:(NSString**)error {
     NSString* path=profilesPath();
     if(!path || ![NSFileManager.defaultManager fileExistsAtPath:path])return {};
-    NSData* data=[NSData dataWithContentsOfFile:path];
+    // Read only up to the bound and one byte more: a larger file is refused before it is read whole.
+    NSFileHandle* handle=[NSFileHandle fileHandleForReadingAtPath:path];
+    NSData* data=handle?[handle readDataOfLength:custom::MaxFileBytes+1]:nil;[handle closeFile];
     try {
-        if(!data)throw std::invalid_argument("the file cannot be read");
-        return custom::parseProfiles(std::string(static_cast<const char*>(data.bytes),data.length));
-    } catch(const std::exception& failure) {
-        if(error)*error=[NSString stringWithFormat:FHText(@"custom_profiles_unreadable"),@(failure.what())];
+        if(!data)throw custom::FileFault(custom::Reason::FileNotText,-1);
+        return custom::readProfiles(std::string(static_cast<const char*>(data.bytes),data.length));
+    } catch(const custom::FileFault& fault) {
+        SessionLog::shared().write(std::string("viewer: ")+custom::ProfilesName+" cannot be read: "+fault.what()+(fault.at>=0?" at byte "+std::to_string(fault.at):""));
+        NSString* why=[self sentenceForReason:fault.reason];
+        if(fault.reason==custom::Reason::FileNotJson)why=[NSString stringWithFormat:why,@(fault.at)];
+        if(error)*error=[NSString stringWithFormat:FHText(@"custom_file_unreadable"),why];
         return {};
     }
 }
++ (NSString*)skippedSentence:(const custom::ProfileFile&)file {
+    NSMutableArray<NSString*>* lines=[NSMutableArray array];
+    for(const auto& s:file.skipped) {
+        NSString* who=s.viewer.empty()?[NSString stringWithFormat:FHText(@"custom_profile_number"),@(s.number)]:[NSString stringWithFormat:@"“%@”",named(s.viewer)];
+        [lines addObject:[NSString stringWithFormat:FHText(@"custom_profile_skipped"),who,[self sentenceForReason:s.reason]]];
+    }
+    return lines.count?[lines componentsJoinedByString:@"\n"]:nil;
+}
 + (BOOL)saveProfile:(const custom::Profile&)profile replaced:(BOOL*)replaced error:(NSString**)error {
     NSString* path=profilesPath();
-    if(!path){if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),@"no Documents folder"];return NO;}
-    NSString* unreadable=nil;auto profiles=[self profilesOrError:&unreadable];
+    if(!path){if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),FHText(@"custom_reason_no_folder")];return NO;}
+    NSString* unreadable=nil;auto file=[self profileFileOrError:&unreadable];
     // A file that cannot be read is the person's own: nothing is written over it.
     if(unreadable){if(error)*error=unreadable;return NO;}
     bool wasThere=false;
-    const auto text=custom::profilesText(custom::saved(profiles,profile,wasThere));
+    // The reader's own rules, before anything is written (round 4, finding 1); skipped profiles go back as they were.
+    switch(custom::saved(file,profile,wasThere)) {
+        case custom::Reason::None:break;
+        case custom::Reason::Name:if(error)*error=FHText(@"custom_name_invalid");return NO;
+        case custom::Reason::Full:if(error)*error=FHText(@"custom_full");return NO;
+        default:if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),[self sentenceForReason:custom::Reason::Room]];return NO;
+    }
+    const auto text=custom::profilesText(file);
     NSData* data=[NSData dataWithBytes:text.data() length:text.size()];
-    if(![data writeToFile:path atomically:YES]){if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),path];return NO;}
-    SessionLog::shared().write("viewer: profile "+profile.viewer+" "+(wasThere?"replaced":"saved")+" for "+profile.phone+" in "+custom::ProfilesName);
+    NSError* failure=nil;
+    if(![data writeToFile:path options:NSDataWritingAtomic error:&failure]) {
+        if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),failure.localizedDescription ?: FHText(@"custom_reason_write")];
+        return NO;
+    }
+    SessionLog::shared().write("viewer: profile "+profile.viewer+" "+(wasThere?"replaced":"saved")+" in "+custom::ProfilesName+": "+custom::describe(profile));
     if(replaced)*replaced=wasThere;
     return YES;
 }
@@ -125,7 +189,8 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
         struct utsname system{};
         const auto size=panel(parent.view.window.screen);
         const bool fills=fillsFittedViewerTray(size.first,size.second,uname(&system)==0?phoneDpi(system.machine):0);
-        NSString* note=fills?[NSString stringWithFormat:@"%@\n\n%@",NSLocalizedString(@"viewer_fit_note",nil),FHText(@"viewer_fit_align")]:NSLocalizedString(@"viewer_fit_note",nil);
+        // On that phone the fit was found on it (2026-12-06), so the note says so (round 4, finding 22).
+        NSString* note=fills?[NSString stringWithFormat:@"%@\n\n%@",FHText(@"viewer_fit_note_own"),FHText(@"viewer_fit_align")]:NSLocalizedString(@"viewer_fit_note",nil);
         UIAlertController* fit=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_fitted",nil) message:note preferredStyle:UIAlertControllerStyleAlert];
         [fit addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* b){save(parent,1,@"",changed);}]];
         [fit addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
@@ -144,8 +209,8 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
         [parent presentViewController:input animated:YES completion:nil];
     }]];
     // Row 1106: each Custom viewer kept for this phone, and the page that sets a new one (or the one in use) by touch.
-    NSString* unreadable=nil;const auto profiles=[self profilesOrError:&unreadable];
-    const auto size=panel(parent.view.window.screen);NSString* model=[self phoneModel];
+    NSString* unreadable=nil;const auto file=[self profileFileOrError:&unreadable];const auto& profiles=file.profiles;
+    const auto size=panel(parent.view.window.screen);NSString* model=[self phoneModel];const auto now=[self orientationOf:parent.view.window];
     for(const auto& profile:profiles) {
         if(profile.phone!=model.UTF8String || profile.geometry.panelWidth!=size.first || profile.geometry.panelHeight!=size.second)continue;
         NSString* name=@(profile.viewer.c_str());
@@ -154,11 +219,14 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     [menu addAction:[UIAlertAction actionWithTitle:FHText(@"viewer_custom") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
         custom::Geometry start=custom::starting(size.first,size.second);
         NSString* current=[self customName];
-        if(const auto* profile=current?custom::find(profiles,current.UTF8String,model.UTF8String ?: "",size.first,size.second):nullptr)start=profile->geometry;
+        // The profile in use is the starting point only on the side it was made for (round 4, finding 18).
+        const auto* profile=current?custom::find(profiles,current.UTF8String,model.UTF8String ?: "",size.first,size.second):nullptr;
+        if(profile && profile->orientation==now)start=profile->geometry;
         FHCustomViewerController* page=[[FHCustomViewerController alloc] initWithGeometry:start name:current saved:^(NSString* name){[self useCustom:name];if(changed)changed();}];
         [parent.navigationController pushViewController:page animated:YES];
     }]];
-    if(unreadable)menu.message=[NSString stringWithFormat:@"%@\n\n%@",menu.message ?: @"",unreadable];
+    NSString* skipped=[self skippedSentence:file];
+    if(unreadable || skipped)menu.message=[NSString stringWithFormat:@"%@\n\n%@",menu.message ?: @"",unreadable ?: skipped];
     [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:menu animated:YES completion:nil];
 }

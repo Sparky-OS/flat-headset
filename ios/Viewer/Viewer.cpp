@@ -91,6 +91,7 @@ std::shared_ptr<const Viewer> makeCustomViewer(const custom::Profile& profile,in
     if(const auto why=custom::problem(g);!why.empty())throw std::runtime_error("the profile "+profile.viewer+": "+why);
     auto result=std::make_shared<Viewer>();result->mode=LensMode::Custom;result->width=width;result->height=height;
     result->custom=custom::fit(g);result->customName=profile.viewer;
+    result->customOrientation=profile.orientation;result->customDescription=custom::describe(profile);
     return result;
 }
 }
