@@ -163,7 +163,9 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     std::string reason;
     auto* decoder=decoder_.get();
     lock.unlock(); // The session may read the state while the frame decodes; only this channel's thread writes it.
-    if(!decoder->decode(data+HeaderSize,size-HeaderSize,flags&1,picture_,reason)) {
+    const bool decoded=decoder->decode(data+HeaderSize,size-HeaderSize,flags&1,picture_,reason);
+    const auto afterDecode=std::chrono::steady_clock::now();
+    if(!decoded) {
         lock.lock();
         // The first picture of a size the decoder did not take: told with the size asked and the size it took before.
         if(width!=shownWidth_ || height!=shownHeight_)
@@ -176,6 +178,7 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     // Acknowledged only once the presentation took the picture (decoded and handed to the renderer, not
     // scanned out). A paused presentation shows nothing and the frame is acknowledged as decoded.
     const bool taken=handed && (!published || frames_->waitTaken(published,presentationWait(sequence_==0)));
+    const auto afterTake=std::chrono::steady_clock::now();
     lock.lock();
     if(!frames_->active()){state_=state_==State::Failed?state_:State::Closed;return true;} // The desktop closed: the session is ending.
     if(!handed)return fail("the decoded HEVC picture could not be handed to the presentation");
@@ -192,6 +195,12 @@ bool HeadsetVideo::receive(const std::uint8_t* data,std::size_t size,std::vector
     const double spent=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-started).count();
     ++timing_.frames;timing_.sumMilliseconds+=spent;timing_.maxMilliseconds=std::max(timing_.maxMilliseconds,spent);
     if(sequence<=3 || sequence%300==0)SessionLog::shared().write("headset video: HEVC frame "+std::to_string(sequence)+" decoded and presented in "+std::to_string(static_cast<int>(spent))+" ms");
+    decodeMs_.add(std::chrono::duration<double,std::milli>(afterDecode-started).count());
+    waitMs_.add(std::chrono::duration<double,std::milli>(afterTake-afterDecode).count());
+    if(lastFrame_!=std::chrono::steady_clock::time_point{})betweenMs_.add(std::chrono::duration<double,std::milli>(afterTake-lastFrame_).count());
+    lastFrame_=afterTake;
+    if(timing_.frames%300==0)SessionLog::shared().write("headset video: "+std::to_string(timing_.frames)+" HEVC frames; on the channel's thread, decoding and conversion p50/p95/max "+
+        decodeMs_.p50p95max()+" ms, waiting for the presentation p50/p95/max "+waitMs_.p50p95max()+" ms; between frames p10/p50/p90 "+betweenMs_.three()+" ms");
     answer(data,4,0,reply);return true;
 }
 }

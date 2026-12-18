@@ -46,6 +46,17 @@ target_compile_options(pose-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEB
 target_link_libraries(pose-test PRIVATE Threads::Threads)
 add_test(NAME pose-channel COMMAND pose-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
 
+# Row 1091: the client's pose rate with a worker that pumps as PoseLink's does, and sensors at 100, 60 and 33.3 a second.
+add_executable(pose-rate-test Session/Pose.cpp Session/SessionLog.cpp Tests/PoseRateTest.cpp)
+set_target_properties(pose-rate-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(pose-rate-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(pose-rate-test PRIVATE Threads::Threads)
+add_test(NAME pose-rate COMMAND pose-rate-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
+add_executable(rate-meter-test Tests/RateMeterTest.cpp)
+target_compile_features(rate-meter-test PRIVATE cxx_std_17)
+target_compile_options(rate-meter-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME rate-meter COMMAND rate-meter-test)
+
 # The same client against KRdp's own tracking session (src/stereotracking of the KRdp source named here).
 set(FH_KRDP_SOURCE "" CACHE PATH "KRdp source tree with src/stereotracking, for the pose loopback test")
 if(FH_KRDP_SOURCE)

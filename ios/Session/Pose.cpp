@@ -201,9 +201,18 @@ void Client::pump() {
                 put(p,16,source_,2);put(p,18,static_cast<std::uint16_t>(reading->accuracy),2);
                 put(p,20,source_==GameRotationVector?3:1,4);put(p,24,reading->sourceEpoch,4);put(p,28,mounting_,4);
                 if(send(Type::Pose,p,reading->timeNs)) {
-                    lastPublished_=reading->timeNs;nextPublish_=now+1000000000ULL/rate_;
-                    if(++published_%300==0)SessionLog::shared().write("head tracking: "+std::to_string(published_)+" poses sent");
+                    lastPublished_=reading->timeNs;
+                    // The next pose is due one period after this one was due, not after it went out: the worker's 2 ms
+                    // wait and the scheduler would otherwise add to every period (row 1091: the rig's receiver sent
+                    // 1,618 poses in a 30 s row for 60 selected). A pose a period or more late starts the schedule
+                    // again from now, so a late worker never sends a burst.
+                    const std::uint64_t period=1000000000ULL/rate_,due=nextPublish_?nextPublish_:now;
+                    nextPublish_=now-due<period?due+period:now+period;
+                    meter_.published(now,due);
+                    if(++published_%300==0)SessionLog::shared().write(meter_.line(rate_,replaced_.load()));
                 }
+            } else if(starvedDue_!=nextPublish_) {
+                starvedDue_=nextPublish_;meter_.starved();
             }
         }
     } catch(const std::exception& error) {
@@ -221,11 +230,13 @@ void Client::offer(const Reading& reading) {
     // An invalid reading clears the slot and fails the channel at the next pump (Android: latest.clear, protocolFailed).
     std::lock_guard<std::mutex> lock(latestMutex_);
     if(!validQuaternion(reading.xyzw) || reading.accuracy< -1 || reading.accuracy>3){latest_.reset();invalidReading_=true;return;}
+    if(latest_)++replaced_; // The handler's newer reading takes the slot of one not sent yet.
     latest_=reading;
 }
 void Client::closeLocked() {
     if(stopped_)return;
     stopped_=true;stopSensor();controls_.clear();
+    if(meter_.count())SessionLog::shared().write(meter_.line(rate_,replaced_.load()));
     SessionLog::shared().write("head tracking: channel stopped, sensor released, "+std::to_string(published_)+" poses sent");
 }
 void Client::close(){std::lock_guard<std::mutex> lock(mutex_);closeLocked();}

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <algorithm>
 #include <array>
 #include <climits>
 #include <cmath>
@@ -45,6 +46,12 @@ inline double gravityAngle(const Quaternion& attitude,const std::array<double,3>
     const double c=std::max(-1.0,std::min(1.0,-world[2]/n));
     return std::acos(c)*180.0/M_PI;
 }
+// The interval asked of Core Motion for the RATE the computer selected, in seconds: the Android arm's rule
+// (StereoPoseController.java, requestedPeriodUs = min(10000, 1000000/rate)), so the sensor runs at 100 Hz or faster
+// and the publisher sends the newest reading at the selected rate. Asking exactly 1/rate gave 33.5 readings a second
+// for 60 on an iPhone 8 Plus (row 1091); Apple documents no rule for the interval it grants ("capped to minimum and
+// maximum values ... check the timestamps ... to determine the true update interval"), so the log measures it.
+inline double updateInterval(std::uint16_t rate){return rate?std::min(0.01,1.0/rate):0.01;}
 // CMLogItem.timestamp: "the amount of time in seconds since the device booted" (Google's Cardboard SDK names the
 // clock: CLOCK_UPTIME_RAW on iOS). The channel carries nanoseconds of that same clock.
 inline std::uint64_t timestampNs(double seconds){return seconds>0 && std::isfinite(seconds)?static_cast<std::uint64_t>(std::llround(seconds*1e9)):0;}

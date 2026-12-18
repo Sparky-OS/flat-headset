@@ -2,6 +2,7 @@
 #pragma once
 #include "Frames.hpp"
 #include "HevcDecoder.hpp"
+#include "RateMeter.hpp"
 #include <chrono>
 #include <functional>
 #include <mutex>
@@ -100,6 +101,11 @@ private:
     std::vector<std::uint8_t> pendingReady_;
     std::vector<std::uint8_t> picture_;
     Timing timing_;
+    // Row 1091, where this channel's thread spends a frame (it is FreeRDP's dynamic channel thread, which also brings
+    // the pose channel's SELECT and clock requests): decoding with the copy and conversion, then waiting for the
+    // presentation's take; and the time between frames. A line every 300 frames.
+    meter::Durations decodeMs_,waitMs_,betweenMs_;
+    std::chrono::steady_clock::time_point lastFrame_{};
     std::function<void(const std::uint8_t*,std::size_t)> recorder_;
     bool fail(const std::string& reason);
     // The stop message for DATA's header, with REASON and what this phone takes after an any-size offer.

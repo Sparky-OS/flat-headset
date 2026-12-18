@@ -9,6 +9,7 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "RateMeter.hpp"
 // KRdp's pose channel, "Sparky.StereoDroid.Pose.1", as the Android receiver speaks it (StereoPoseController.java and
 // PoseWire.java of the Android arm): taken as it is, with no field changed or added. Every message has a 32-byte
 // little-endian envelope: "SDP1", u16 version 1, u16 type, u32 total length, u32 epoch, u64 sequence, u64 time in ns;
@@ -108,6 +109,11 @@ private:
     std::uint16_t rate_=60,source_=GameRotationVector,mounting_=1;
     std::uint64_t sequence_=0,lastIncoming_=0,nextPublish_=0,published_=0;
     std::optional<std::uint64_t> lastPublished_;
+    // The rate line (RateMeter.hpp): poses sent, how late each went out, readings replaced unsent, due times with no
+    // newer reading (counted once per due time).
+    meter::Poses meter_;
+    std::atomic<std::uint64_t> replaced_{0};
+    std::uint64_t starvedDue_=0;
     bool send(Type type,const std::vector<std::uint8_t>& payload,std::uint64_t timeNs);
     void status(State state,Reason reason);
     void control(const Control& control);

@@ -3,6 +3,9 @@
 #include "SessionLog.hpp"
 #include <chrono>
 #include <random>
+#ifdef __APPLE__
+#include <pthread.h>
+#endif
 namespace flatheadset {
 namespace {
 std::array<std::uint8_t,16> randomBytes() {
@@ -79,6 +82,11 @@ void PoseLink::stop() {
     if(auto c=std::atomic_load(&client_))c->close();
 }
 void PoseLink::run() {
+#ifdef __APPLE__
+    // Row 1091: this worker sends the head's position at the rate the computer selected, work the person waits on; a
+    // thread the app starts says so itself (Apple, "Prioritize Work with Quality of Service Classes", Listing 4-9).
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE,0);
+#endif
     std::unique_lock<std::mutex> lock(mutex_);
     while(!stopped_) {
         wake_.wait_for(lock,std::chrono::milliseconds(2));

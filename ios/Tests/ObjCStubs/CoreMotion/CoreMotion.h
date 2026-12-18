@@ -22,9 +22,12 @@ struct CMCalibratedMagneticField { CMAcceleration field; CMMagneticFieldCalibrat
 @property(readonly) CMCalibratedMagneticField magneticField;
 @property(readonly) double timestamp;
 @end
+using NSQualityOfService = NSInteger;
+enum : NSInteger { NSQualityOfServiceUserInteractive = 0x21, NSQualityOfServiceBackground = 0x09 };
 @interface NSOperationQueue : NSObject
 @property NSInteger maxConcurrentOperationCount;
 @property(copy) NSString* name;
+@property NSQualityOfService qualityOfService;
 @end
 @interface CMMotionManager : NSObject
 + (CMAttitudeReferenceFrame)availableAttitudeReferenceFrames;
@@ -35,9 +38,12 @@ struct CMCalibratedMagneticField { CMAcceleration field; CMMagneticFieldCalibrat
 - (void)stopDeviceMotionUpdates;
 @end
 struct NSOperatingSystemVersion { NSInteger majorVersion, minorVersion, patchVersion; };
+using NSProcessInfoThermalState = NSInteger;
 @interface NSProcessInfo : NSObject
 @property(class,readonly) NSProcessInfo* processInfo;
 @property(readonly) NSOperatingSystemVersion operatingSystemVersion;
+@property(readonly) NSProcessInfoThermalState thermalState;
+@property(readonly,getter=isLowPowerModeEnabled) BOOL lowPowerModeEnabled;
 @end
 // Darwin's clock, absent from Linux's headers.
 constexpr clockid_t CLOCK_UPTIME_RAW = CLOCK_MONOTONIC_RAW;

@@ -4,6 +4,7 @@
 #include "EyeLayout.hpp"
 #include "Pattern.hpp"
 #include "../Session/SessionLog.hpp"
+#include "../Session/RateMeter.hpp"
 #include <chrono>
 #include <utility>
 #include <vector>
@@ -102,6 +103,11 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     NSUInteger _presentationEpoch;
     BOOL _failed, _showedFrame, _oldIdleDisabled, _holdingIdle, _offeringSoftware, _toldCodec, _visible;
     std::chrono::steady_clock::time_point _started;
+    // Row 1091, the main thread's share of each picture: a new texture and the picture copied into it; a line every
+    // 300 pictures beside the HEVC channel's and the head tracking's lines.
+    meter::Durations _uploadMs, _betweenMs;
+    std::chrono::steady_clock::time_point _lastPicture;
+    std::uint64_t _pictures;
 }
 - (instancetype)initWithFrames:(std::shared_ptr<Frames>)frames decoderChoice:(std::shared_ptr<DecoderChoice>)choice viewer:(std::shared_ptr<const Viewer>)viewer headset:(std::shared_ptr<HeadsetVideo>)headset catchSettings:(const CatchSettings&)settings {
     self=[super initWithNibName:nil bundle:nil];
@@ -273,10 +279,17 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
         else {
             MTLTextureDescriptor* descriptor=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:frame->width height:frame->height mipmapped:NO];
             descriptor.usage=MTLTextureUsageShaderRead;descriptor.storageMode=MTLStorageModeShared;
+            const auto uploadStarted=std::chrono::steady_clock::now();
             id<MTLTexture> next=[view.device newTextureWithDescriptor:descriptor];
             if(!next){dispatch_semaphore_signal(_slots);[self failWithKey:@"render_failed"];return;}
             [next replaceRegion:MTLRegionMake2D(0,0,frame->width,frame->height) mipmapLevel:0 withBytes:frame->pixels.data() bytesPerRow:static_cast<NSUInteger>(frame->width)*4];
             _texture=next;
+            const auto uploaded=std::chrono::steady_clock::now();
+            _uploadMs.add(std::chrono::duration<double,std::milli>(uploaded-uploadStarted).count());
+            if(_pictures)_betweenMs.add(std::chrono::duration<double,std::milli>(uploaded-_lastPicture).count());
+            _lastPicture=uploaded;
+            if(++_pictures%300==0)SessionLog::shared().write("presentation: "+std::to_string(_pictures)+" pictures; on the main thread, a new texture and the copy p50/p95/max "+
+                _uploadMs.p50p95max()+" ms; between pictures p10/p50/p90 "+_betweenMs.three()+" ms");
         }
     }
     if(!_texture){dispatch_semaphore_signal(_slots);return;}
