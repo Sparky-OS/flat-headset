@@ -147,7 +147,7 @@ int main() {
         check(profilesText(back)==text,"and writes back the same bytes");
         const auto* found=find(back.profiles,"VR Shinecon","iPhone10,5",W,H);
         check(found && !find(back.profiles,"VR Shinecon","iPhone10,1",W,H) && !find(back.profiles,"VR Shinecon","iPhone10,5",1334,750),"kept per viewer and phone");
-        const Profile fallbackOnlyForTheChecks{"",""};if(!found)found=&fallbackOnlyForTheChecks;
+        const Profile fallbackOnlyForTheChecks{};if(!found)found=&fallbackOnlyForTheChecks;
         const auto viewer=found->viewer.empty()?std::make_shared<Viewer>():makeCustomViewer(*found,W,H);
         const auto c=fit(g);
         check(viewer->mode==LensMode::Custom && viewer->custom.leftX==c.leftX && viewer->custom.rightX==c.rightX && viewer->custom.width==c.width && viewer->custom.k1==c.k1
