@@ -138,7 +138,7 @@ std::string describe(const Profile& p);
 // picture, at least an eighth of the picture's width and a tenth of its height from its edges, so nothing covers the
 // middle line, a border or a picture's edge, which the person touches and judges. Text for the person in the viewer is
 // drawn once in each eye at the same place in each picture (row 1078): the help on both pages, the curve on the scene
-// page. The hand-worked buttons: on the place page "Go back" in the left picture and "Calibration scene" in the right;
+// page; on the scene page nothing covers the scene's three spheres either. The hand-worked buttons: on the place page "Go back" in the left picture and "Calibration scene" in the right;
 // on the scene page "The picture's place" and "Save profile" in the left, the two curve buttons in the right.
 struct PageRects { std::array<Rect,2> help{},curve{}; std::vector<Rect> buttons; };
 PageRects pageRects(const Geometry& g,bool scene);

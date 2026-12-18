@@ -312,7 +312,9 @@ PageRects pageRects(const Geometry& g,bool scene) {
     const auto l=layout(g);PageRects out;
     auto in=[](const Rect& r,double x0,double y0,double x1,double y1){return Rect{r.x+x0*r.width,r.y+y0*r.height,(x1-x0)*r.width,(y1-y0)*r.height};};
     for(unsigned eye=0;eye<2;++eye) {
-        out.help[eye]=in(l.eyes[eye],EdgeMarginX,scene?0.24:0.12,1-EdgeMarginX,scene?0.46:0.40);
+        // On the scene page the help stands between the curve's value and the spheres (0.38 to 0.61 of the picture's
+        // height), which the person judges the depth by.
+        out.help[eye]=in(l.eyes[eye],EdgeMarginX,scene?0.20:0.12,1-EdgeMarginX,scene?0.36:0.40);
         if(scene)out.curve[eye]=in(l.eyes[eye],0.20,EdgeMarginY,0.80,0.19);
     }
     if(scene)out.buttons={in(l.eyes[0],EdgeMarginX,0.66,0.48,0.80),in(l.eyes[0],0.52,0.66,1-EdgeMarginX,0.80),

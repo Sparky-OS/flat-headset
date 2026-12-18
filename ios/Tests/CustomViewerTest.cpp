@@ -231,7 +231,11 @@ int main() {
                                                          && r.y>=pic.y+EdgeMarginY*pic.height-1e-6 && r.y+r.height<=pic.y+pic.height-EdgeMarginY*pic.height+1e-6);
                 const bool crosses=(r.x<g.middle && r.x+r.width>g.middle) || (r.x<g.left && r.x+r.width>g.left) || (r.x<g.right && r.x+r.width>g.right)
                                    || (r.y<g.top && r.y+r.height>g.top) || (r.y<g.bottom && r.y+r.height>g.bottom);
-                if(!inside || crosses)++bad;
+                // On the scene page nothing covers the three spheres, at 0.377 to 0.579 of the scene's height.
+                bool spheres=false;
+                for(const auto& pic:l.eyes)spheres=spheres || (scene && r.x<pic.x+pic.width && r.x+r.width>pic.x
+                                                            && r.y<pic.y+0.59*pic.height && r.y+r.height>pic.y+0.37*pic.height);
+                if(!inside || crosses || spheres)++bad;
             }
             for(const auto* pair:{&page.help,&page.curve}) {
                 if(!scene && pair==&page.curve)continue;
@@ -239,7 +243,7 @@ int main() {
                 if(!near(a.x-l.eyes[0].x,b.x-l.eyes[1].x) || !near(a.y-l.eyes[0].y,b.y-l.eyes[1].y) || !near(a.width,b.width) || !near(a.height,b.height))++bad;
             }
         }
-        check(cases>=60 && bad==0,"in "+std::to_string(cases)+" pages, "+std::to_string(rects)+" texts and buttons: each inside a picture off its edges, none over the middle line or a border, the help and curve at the same place in both eyes ("+std::to_string(bad)+" wrong)");
+        check(cases>=60 && bad==0,"in "+std::to_string(cases)+" pages, "+std::to_string(rects)+" texts and buttons: each inside a picture off its edges, none over the middle line, a border or the scene's spheres, the help and curve at the same place in both eyes ("+std::to_string(bad)+" wrong)");
     }
     // 13. The curve buttons (round 4, finding 9): "Bow lines outward" (+1) bows a straight line of the picture further
     // outward and "Bow lines inward" (-1) further inward, at every value on both sides of zero. Read through the app's own
