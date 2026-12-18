@@ -17,6 +17,12 @@ void check(bool ok,const std::string& what){std::cout<<(ok?"PASS: ":"FAIL: ")<<w
 bool near(double a,double b,double e=1e-6){return std::fabs(a-b)<=e;}
 bool outerKept(const Geometry& a,const Geometry& b){return a.left==b.left && a.right==b.right && a.top==b.top && a.bottom==b.bottom;}
 std::string refused(const std::string& text){try{parseProfiles(text);}catch(const std::invalid_argument& e){return e.what();}return {};}
+// TEXT with the first FROM made TO; a FROM that is not there is a failure of its own, never an abort.
+std::string with(std::string text,const std::string& from,const std::string& to) {
+    const auto at=text.find(from);
+    if(at==std::string::npos){check(false,"the saved profile holds "+from);return text;}
+    return text.replace(at,from.size(),to);
+}
 constexpr int W=1920,H=1080;constexpr double Line=57; // 22 points on an iPhone 8 Plus (2.608 pixels a point).
 }
 int main() {
@@ -145,13 +151,13 @@ int main() {
         const std::string base=text.substr(0,text.find("\"profiles\""));
         check(refused("{")!="","not JSON: refused");
         check(refused(R"({"format":"flatheadset-viewer-profiles","version":2,"profiles":[]})").find("version")!=std::string::npos,"another version: refused");
-        std::string unknown=text;unknown.replace(unknown.find("\"curve\""),7,"\"curve\": {\"k3\": 1}, \"extra\"");
+        const std::string unknown=with(text,"\"curve\"","\"curve\": {\"k3\": 1}, \"extra\"");
         check(refused(unknown)!="","an unknown member: refused ("+refused(unknown)+")");
-        std::string squeezed=text;squeezed.replace(squeezed.find("\"spacing\": 120.0"),16,"\"spacing\": 1700.0");
+        const std::string squeezed=with(text,"\"spacing\": 120.0","\"spacing\": 1700.0");
         check(refused(squeezed).find("narrower")!=std::string::npos,"a spacing that leaves an eye no room: refused ("+refused(squeezed)+")");
         std::string twice=profilesText({shinecon,shinecon});
         check(refused(twice).find("twice")!=std::string::npos,"the same viewer twice for one phone: refused");
-        std::string empty=text;empty.replace(empty.find("\"VR Shinecon\""),13,"\"\"");
+        const std::string empty=with(text,"\"VR Shinecon\"","\"\"");
         check(refused(empty).find("name")!=std::string::npos,"a profile without a name: refused");
         check(parseProfiles(R"({"format":"flatheadset-viewer-profiles","version":1,"profiles":[]})").empty(),"an empty list reads");
     }
