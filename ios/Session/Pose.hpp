@@ -60,6 +60,11 @@ public:
 // What the person reads for a state, as the Android arm's PoseStatusView chooses it.
 enum class StatusText { Pending, Active, Paused, Unavailable, Stopped, NoSensor, Version, Denied, PcMissing, Timing, Stale, Lost, Invalid, Recenter, Disconnected };
 StatusText statusText(State state,Reason reason);
+// Row 1090 (Daniel, 2026-12-05, of the band that read "Head tracking active" and stayed: "In the final version no
+// texts ok?"): nothing is drawn over the picture while head tracking works. Every other state is still said as the
+// Android arm says it: pending, paused, the recenter request, and each failure ("either it works or not and the user
+// must know"). The app's band (Desktop.mm) and the rig's tracked row (Tests/Rig) both decide by this.
+inline bool drawnOverPicture(State state,Reason reason){return statusText(state,reason)!=StatusText::Active;}
 class Client {
 public:
     using Writer=std::function<bool(const std::vector<std::uint8_t>&)>;

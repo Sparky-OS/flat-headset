@@ -6,7 +6,8 @@ h264-picture: the desktop arrived over the graphics pipeline's H.264, both eyes 
 hevc-picture: KRdp streamed HEVC on org.sparky.Headset.Video1 and the receiver decoded it, both eyes the same.
 tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the receiver's pose channel reached KRdp, and
   the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
-  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin.
+  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin; no
+  text drawn over the picture while tracking was active, and every other state drawn (row 1090).
 Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
 rig picture painted that no taken picture shows within FREEZE_LIMIT seconds (the picture painted on, the phone did not
 follow). A picture that stops painting (a still screen) paints no frame and is not counted.
@@ -143,10 +144,27 @@ elif expect == 'tracked-pose':
     span = (int(poses[-1][2]) - int(poses[0][2])) / 1e9 if len(poses) > 1 else 0.0
     result['poseSpanSeconds'] = round(span, 1)
     result['posesPerSecond'] = round(len(poses) / span, 1) if span else 0
+    # Row 1090: no text over the picture while tracking works, and every other state still said. Each status line is
+    # "T ms STATE/REASON text N source S R Hz drawn yes|no"; a line without "drawn" comes from a receiver that drew the
+    # band in every state, so it counts as drawn.
+    shown_while_active, hidden_otherwise = 0, 0
+    for line in text('pose-statuses.log').splitlines():
+        fields = line.split()
+        if len(fields) < 3 or '/' not in fields[2]:
+            continue
+        state, reason = fields[2].split('/')
+        drawn = fields[fields.index('drawn') + 1] == 'yes' if 'drawn' in fields else True
+        if (state, reason) == ('1', '0'):
+            shown_while_active += drawn
+        else:
+            hidden_otherwise += not drawn
+    result['textWhileTracking'] = shown_while_active
+    result['stateNotSaid'] = hidden_otherwise
     # The tracked mode is the desktop with head tracking: the picture must arrive as in a flat row, and the poses too.
     passed = (enough and summary.get('tracked') is True and pose.get('registered', 0) >= 1 and len(poses) >= 200
               and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
-              and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True)
+              and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True
+              and result['textWhileTracking'] == 0 and result['stateNotSaid'] == 0)
 else:
     raise SystemExit(f'unknown expectation {expect}')
 result['passed'] = passed

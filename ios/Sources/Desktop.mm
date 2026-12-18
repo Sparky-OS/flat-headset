@@ -44,6 +44,8 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 @property(nonatomic,copy) NSString* text;
 // Taps count only inside the element's rows, across the whole width (the pose band's recenter).
 @property(nonatomic,copy) void (^onTap)(void);
+// Nothing drawn, the element kept: the pose band while tracking works (row 1090) keeps its rows for the recenter tap.
+@property(nonatomic) BOOL quiet;
 @end
 @implementation FHEyePair {
     UILabel* _eyes[2];
@@ -61,6 +63,7 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 }
 - (void)setElement:(EyeElement)element {_element=element;[self setNeedsLayout];}
 - (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;}
+- (void)setQuiet:(BOOL)quiet {_quiet=quiet;_eyes[0].hidden=quiet;_eyes[1].hidden=quiet;}
 - (void)setOnTap:(void (^)(void))onTap {
     _onTap=[onTap copy];self.userInteractionEnabled=onTap!=nil;
     if(onTap && !self.gestureRecognizers.count)[self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
@@ -205,6 +208,9 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
     if(!_band)return;
     _band.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(state,reason),poseSource(source,rate),NSLocalizedString(@"stereopose_recenter_action",nil)];
+    // Row 1090: no text over the picture while tracking works; every other state is said. Recentring keeps the band's
+    // own rows as its tap until Daniel chooses another way (the pictures of row 1090).
+    _band.quiet=!pose::drawnOverPicture(state,reason);
 }
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
 - (void)activityChanged {

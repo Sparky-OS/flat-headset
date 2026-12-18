@@ -52,6 +52,12 @@ set_target_properties(pose-rate-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQ
 target_compile_options(pose-rate-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 target_link_libraries(pose-rate-test PRIVATE Threads::Threads)
 add_test(NAME pose-rate COMMAND pose-rate-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
+# Row 1090: nothing drawn over the picture while head tracking works, every other state said.
+add_executable(tracked-overlay-test Session/Pose.cpp Session/SessionLog.cpp Tests/TrackedOverlayTest.cpp)
+set_target_properties(tracked-overlay-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(tracked-overlay-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(tracked-overlay-test PRIVATE Threads::Threads)
+add_test(NAME tracked-overlay COMMAND tracked-overlay-test)
 add_executable(rate-meter-test Tests/RateMeterTest.cpp)
 target_compile_features(rate-meter-test PRIVATE cxx_std_17)
 target_compile_options(rate-meter-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

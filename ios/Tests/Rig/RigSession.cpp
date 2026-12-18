@@ -185,7 +185,7 @@ int main(int argc,char** argv) {
         link=std::make_shared<PoseLink>(sensor,phoneClock,[&](pose::State st,pose::Reason r,std::uint16_t source,std::uint16_t rate){
             std::lock_guard<std::mutex> lock(toldMutex);
             told.push_back({monotonic(),std::to_string(static_cast<int>(st))+"/"+std::to_string(static_cast<int>(r))+" text "+std::to_string(static_cast<int>(pose::statusText(st,r)))
-                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz"});
+                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz drawn "+(pose::drawnOverPicture(st,r)?"yes":"no")});
         });
         link->setResumed(true);
     }
