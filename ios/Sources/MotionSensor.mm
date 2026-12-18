@@ -21,9 +21,9 @@ public:
     MotionSensor(std::function<void(const pose::Reading&)> offer,std::uint16_t displayRotation,std::string record)
         :offer_(std::move(offer)),record_(std::move(record)),displayRotation_(displayRotation) {
         manager_=[CMMotionManager new];queue_=[NSOperationQueue new];queue_.maxConcurrentOperationCount=1;queue_.name=@"iStereoVR motion";
-        // A queue the app creates runs at NSOperation's default, background (Apple, "Prioritize Work with Quality of
-        // Service Classes": "The default QoS for the NSOperation class is NSQualityOfServiceBackground"); the head's
-        // readings are work the person waits on, as the main thread's drawing is.
+        // The service level of a queue the app creates is not stated in the sources read (Apple's Energy guide gives
+        // NSOperation's own default: "The default QoS for the NSOperation class is NSQualityOfServiceBackground"); the
+        // head's readings are work the person waits on, as the main thread's drawing is, so the queue says so.
         queue_.qualityOfService=NSQualityOfServiceUserInteractive;
     }
     ~MotionSensor() override {stop();}
