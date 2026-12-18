@@ -2,17 +2,19 @@
 #import "Desktop.h"
 #import <MetalKit/MetalKit.h>
 #include "EyeLayout.hpp"
+#include "PoseBand.hpp"
 #include "Pattern.hpp"
 #include "../Session/SessionLog.hpp"
 #include "../Session/RateMeter.hpp"
 #include <chrono>
+#include <memory>
 #include <utility>
 #include <vector>
 using namespace flatheadset;
 namespace {
 // What the band says for each state the pose channel tells, as the Android arm's PoseStatusView says it.
-NSString* poseText(pose::State state,pose::Reason reason) {
-    switch(pose::statusText(state,reason)) {
+NSString* poseText(pose::StatusText text) {
+    switch(text) {
         case pose::StatusText::Pending:return NSLocalizedString(@"stereopose_pending",nil);
         case pose::StatusText::Active:return NSLocalizedString(@"stereopose_active",nil);
         case pose::StatusText::Paused:return NSLocalizedString(@"stereopose_paused",nil);
@@ -81,6 +83,19 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 }
 @end
 
+namespace {
+// The band's two labels as PoseBand sees them (round 4): its text and its quiet state go to both eyes' labels.
+class EyePairLabels final : public PoseBand::Labels {
+public:
+    explicit EyePairLabels(FHEyePair* pair):pair_(pair){}
+    void show(pose::StatusText text,std::uint16_t source,std::uint16_t rate) override {
+        pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(text),poseSource(source,rate),NSLocalizedString(@"stereopose_recenter_action",nil)];
+    }
+    void setQuiet(bool quiet) override {pair_.quiet=quiet;}
+private:
+    __weak FHEyePair* pair_;
+};
+}
 @interface FHDesktopController () <MTKViewDelegate>
 @end
 @implementation FHDesktopController {
@@ -93,6 +108,8 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     FHEyePair* _status;
     FHEyePair* _notice;
     FHEyePair* _band;
+    PoseBand _bandModel;                       // The band's state, kept from the first status on (PoseBand.hpp).
+    std::unique_ptr<EyePairLabels> _bandLabels;
     id<MTLBuffer> _vertices[2];
     id<MTLBuffer> _indices[2];
     UIButton* _software;
@@ -199,18 +216,17 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     if(_band || !self.isViewLoaded)return;
     _band=[[FHEyePair alloc] initWithElement:EyeElement::PoseBand covering:NO];_band.frame=self.view.bounds;
     _band.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    _band.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(pose::State::Pending,pose::Reason::None),poseSource(pose::GameRotationVector,60),NSLocalizedString(@"stereopose_recenter_action",nil)];
+    // A status that came before the view loaded is shown now (round 4, finding 5).
+    _bandLabels=std::make_unique<EyePairLabels>(_band);_bandModel.attach(_bandLabels.get());
     // As the Android arm: a tap on the band asks to recenter; no touch reaches the desktop.
     const auto link=_pose;_band.onTap=^{if(link)link->requestRecenter();};
     [self.view addSubview:_band];
 }
 - (void)usePose:(std::shared_ptr<PoseLink>)pose {_pose=std::move(pose);if(self.isViewLoaded)[self addBand];[self activityChanged];}
+// Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). Recentring keeps the
+// band's own rows as its tap until Daniel chooses another way (the pictures of row 1090). Kept before the view loads.
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
-    if(!_band)return;
-    _band.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(state,reason),poseSource(source,rate),NSLocalizedString(@"stereopose_recenter_action",nil)];
-    // Row 1090: no text over the picture while tracking works; every other state is said. Recentring keeps the band's
-    // own rows as its tap until Daniel chooses another way (the pictures of row 1090).
-    _band.quiet=!pose::drawnOverPicture(state,reason);
+    _bandModel.status(state,reason,source,rate);
 }
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
 - (void)activityChanged {

@@ -2,6 +2,7 @@
 // Row 1090: nothing is drawn over the picture while head tracking works; every other state is still said.
 // Every state and reason the pose channel carries, and the status lines of a real tracked rig row.
 #include "../Session/Pose.hpp"
+#include "../Sources/PoseBand.hpp"
 #include <iostream>
 #include <sstream>
 using namespace flatheadset::pose;
@@ -39,6 +40,40 @@ int main() {
         timeline+=drawnOverPicture(static_cast<State>(s),static_cast<Reason>(r))?"D":"-";
     }
     check(timeline=="--DDD-","a real row's statuses: quiet, quiet, the recenter said three times, quiet ("+timeline+")");
+    // 4. The band as the app runs it (Sources/PoseBand.hpp, which Desktop.mm's band labels follow; round 4, finding 4): the
+    // labels' hidden state for each status, a status that comes before the view has loaded (finding 5), and a real row.
+    {
+        struct Labels : flatheadset::PoseBand::Labels {
+            StatusText text=StatusText::Pending;bool quiet=false;int shown=0;
+            void show(StatusText t,std::uint16_t,std::uint16_t) override {text=t;++shown;}
+            void setQuiet(bool q) override {quiet=q;}
+        };
+        {
+            flatheadset::PoseBand band;Labels labels;band.attach(&labels);
+            check(labels.shown==1 && !labels.quiet && labels.text==StatusText::Pending,"attached: the band reads pending, drawn");
+            band.status(State::Active,Reason::None,15,60);
+            check(labels.quiet,"tracking works: the band's labels are hidden");
+            band.status(State::Pending,Reason::CalibrationRequired,15,60);
+            check(!labels.quiet && labels.text==StatusText::Recenter,"the recenter request: drawn, \"Face forward and recenter\"");
+            band.status(State::Active,Reason::None,15,60);band.status(State::Unavailable,Reason::PeerDisconnected,15,60);
+            check(!labels.quiet && labels.text==StatusText::Disconnected,"a failure after tracking worked: drawn, \"PC disconnected\"");
+        }
+        {
+            flatheadset::PoseBand band;Labels labels;
+            band.status(State::Unavailable,Reason::UnsupportedVersion,15,60); // Before the desktop view has loaded.
+            band.attach(&labels);
+            check(!labels.quiet && labels.text==StatusText::Version,"a refusal that came before the view loaded is shown when it loads, not \"pending\"");
+            flatheadset::PoseBand early;Labels second;early.status(State::Active,Reason::None,15,60);early.attach(&second);
+            check(second.quiet,"tracking that worked before the view loaded: quiet when it loads");
+        }
+        {
+            flatheadset::PoseBand band;Labels labels;band.attach(&labels);std::string drawn;
+            const std::pair<State,Reason> row[]={{State::Active,Reason::None},{State::Active,Reason::None},{State::Pending,Reason::CalibrationRequired},
+                {State::Pending,Reason::CalibrationRequired},{State::Pending,Reason::CalibrationRequired},{State::Active,Reason::None}};
+            for(const auto& [s,r]:row){band.status(s,r,15,60);drawn+=labels.quiet?"-":"D";}
+            check(drawn=="--DDD-","part 2's row through the band: quiet, quiet, the recenter drawn three times, quiet ("+drawn+")");
+        }
+    }
     std::cout<<(failures?"tracked overlay: "+std::to_string(failures)+" checks failed":"tracked overlay: all checks passed")<<"\n";
     return failures?1:0;
 }

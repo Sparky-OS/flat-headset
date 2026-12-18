@@ -5,6 +5,7 @@
 #include "../../Session/PictureFit.hpp"
 #include "../../Session/RdpSession.hpp"
 #include "../MotionFixture.hpp"
+#include "../../Sources/PoseBand.hpp"
 #include <algorithm>
 #include <vector>
 #include <atomic>
@@ -178,15 +179,25 @@ int main(int argc,char** argv) {
     const bool hevc=codec!=HeadsetVideo::Codec::H264;
     // iStereoVR's head tracking: the motion file stands in for Core Motion, on this host's raw monotonic clock.
     std::shared_ptr<test::FixtureSensor> sensor;std::shared_ptr<PoseLink> link;std::unique_ptr<PoseSink> sink;
+    struct BandLabels : PoseBand::Labels {
+        pose::StatusText text=pose::StatusText::Pending;bool quiet=false;
+        void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
+        void setQuiet(bool q) override {quiet=q;}
+    } bandLabels;
+    PoseBand band;
     std::mutex toldMutex;std::vector<std::pair<long long,std::string>> told;
     if(tracked) {
         const char* runtime=std::getenv("XDG_RUNTIME_DIR");
         sink=std::make_unique<PoseSink>(a.count("pose-socket")?a["pose-socket"]:std::string(runtime?runtime:"/tmp")+"/stereodroidvr/pose");
         sensor=std::make_shared<test::FixtureSensor>(test::readMotion(a["motion"]));
+        // The band as the app runs it (PoseBand, round 4): "drawn" is its labels' hidden state, so a build that drew the
+        // band while tracking works fails check.py's tracked-pose.
+        band.attach(&bandLabels);
         link=std::make_shared<PoseLink>(sensor,phoneClock,[&](pose::State st,pose::Reason r,std::uint16_t source,std::uint16_t rate){
             std::lock_guard<std::mutex> lock(toldMutex);
-            told.push_back({monotonic(),std::to_string(static_cast<int>(st))+"/"+std::to_string(static_cast<int>(r))+" text "+std::to_string(static_cast<int>(pose::statusText(st,r)))
-                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz drawn "+(pose::drawnOverPicture(st,r)?"yes":"no")});
+            band.status(st,r,source,rate);
+            told.push_back({monotonic(),std::to_string(static_cast<int>(st))+"/"+std::to_string(static_cast<int>(r))+" text "+std::to_string(static_cast<int>(bandLabels.text))
+                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz drawn "+(bandLabels.quiet?"no":"yes")});
         });
         link->setResumed(true);
     }
