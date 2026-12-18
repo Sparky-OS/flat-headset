@@ -278,8 +278,13 @@ NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger, NSUInteger, 
 @interface UIViewController (FHMainSyntax)
 @property NSInteger modalPresentationStyle;
 @end
+@protocol UINavigationControllerDelegate <NSObject> @end
+@interface UIViewController (FHOrientationSyntax)
+@property(readonly) UIInterfaceOrientationMask supportedInterfaceOrientations;
+@end
 @interface UINavigationController (FHMainSyntax)
 - (instancetype)initWithRootViewController:(UIViewController*)root;
+@property(weak) id<UINavigationControllerDelegate> delegate;
 @end
 @interface UIScreen (FHMainSyntax)
 @property(class,readonly) UIScreen* mainScreen;

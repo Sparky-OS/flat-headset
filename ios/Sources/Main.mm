@@ -11,7 +11,7 @@
 #import "Computers.h"
 #include <vector>
 
-@interface FHViewController : UIViewController <MTKViewDelegate>
+@interface FHViewController : UIViewController <MTKViewDelegate, UINavigationControllerDelegate>
 - (void)showTarget:(flatheadset::LaunchTarget)target;
 @end
 // The link and the quick action may arrive before the first screen is there (a cold start); see Launch.hpp.
@@ -26,6 +26,13 @@ static flatheadset::LaunchRouter launchRouter;
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskLandscape; }
+// A navigation controller does not ask the screens it shows for their orientations (Apple's UINavigationController page);
+// its delegate can. Answering with the shown screen's own lets a Custom viewer's desktop keep the side its profile was
+// made in (round 4, finding 18); every other screen answers as before.
+- (UIInterfaceOrientationMask)navigationControllerSupportedInterfaceOrientations:(UINavigationController *)navigation {
+    UIViewController* shown=navigation.topViewController;
+    return shown?shown.supportedInterfaceOrientations:UIInterfaceOrientationMaskLandscape;
+}
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return YES; }
 
@@ -60,6 +67,7 @@ static flatheadset::LaunchRouter launchRouter;
     flatheadset::SessionLog::shared().write(tracked?"opened in iStereoVR":"opened the Computers screen");
     UINavigationController* navigation=[[UINavigationController alloc] initWithRootViewController:[[FHComputersController alloc] initTracked:tracked]];
     navigation.modalPresentationStyle=UIModalPresentationFullScreen;
+    navigation.delegate=self;
     [self presentViewController:navigation animated:YES completion:nil];
 }
 - (void)showTarget:(flatheadset::LaunchTarget)target {
