@@ -169,7 +169,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     if(!device){[self failWithKey:@"metal_unavailable"];return;}
     _queue=[device newCommandQueue];id<MTLLibrary> library=[device newDefaultLibrary];
     MTLRenderPipelineDescriptor* descriptor=[MTLRenderPipelineDescriptor new];descriptor.vertexFunction=[library newFunctionWithName:_viewer->mode==LensMode::Cardboard?@"lensVertex":@"fullPanel"];
-    NSString* fragment=_viewer->mode==LensMode::None?@"desktopPixel":_viewer->mode==LensMode::ShineconFitD?@"fittedPixel":@"lensPixel";
+    NSString* fragment=_viewer->mode==LensMode::None?@"desktopPixel":_viewer->mode==LensMode::ShineconFitD?@"fittedPixel":_viewer->mode==LensMode::Custom?@"customPixel":@"lensPixel";
     descriptor.fragmentFunction=[library newFunctionWithName:fragment];descriptor.colorAttachments[0].pixelFormat=_metal.colorPixelFormat;
     if(!_queue || !descriptor.vertexFunction || !descriptor.fragmentFunction){[self failWithKey:@"renderer_failed"];return;}
     NSError* error=nil;_pipeline=[device newRenderPipelineStateWithDescriptor:descriptor error:&error];
@@ -313,6 +313,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     }else {
         // The fitted viewer takes the Catch's fit (built in, or the hidden Catch settings).
         if(_viewer->mode==LensMode::ShineconFitD)[encoder setFragmentBytes:&_settings.fit length:sizeof(FHFit) atIndex:0];
+        // The Custom viewer takes its saved profile (row 1106); the hidden Catch settings' fit is the fitted viewer's.
+        if(_viewer->mode==LensMode::Custom)[encoder setFragmentBytes:&_viewer->custom length:sizeof(FHCustom) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
     [encoder endEncoding];[command presentDrawable:drawable];

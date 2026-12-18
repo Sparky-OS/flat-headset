@@ -32,6 +32,26 @@ inline FHSample fittedSample(float x,float y,float width,float height,FHFit fit)
     if(sy>height-1)sy=height-1;
     return {sx+eye*ew,sy,eye,visible};
 }
+// The Custom viewer (row 1106, CustomViewer.hpp): each eye's whole picture stands at LEFTX or RIGHTX and TOP, WIDTH by
+// HEIGHT panel pixels, the same in both eyes and one factor of the eye's half of the panel (never stretched or
+// squeezed); the lens curve is FFmpeg lenscorrection's, centred on each picture, its radius in units of half the
+// diagonal of the eye's half of the panel (NORM = 4 / (eye width² + panel height²)), as the October scene's clips were
+// warped and as the fitted viewer's curve is, so a k1 means the same on both. Outside the two pictures: black.
+struct FHCustom { float leftX,rightX,top,width,height,k1,k2,norm; };
+inline FHSample customSample(float x,float y,float width,float height,FHCustom c) {
+    const float px=FH_FLOOR(x)+0.5f,py=FH_FLOOR(y)+0.5f;
+    const unsigned eye=px>=c.rightX?1u:0u;
+    const float origin=eye?c.rightX:c.leftX;
+    const float ew=width*0.5f;
+    if(px<origin || px>=origin+c.width || py<c.top || py>=c.top+c.height)return {0,0,eye,false};
+    const float dx=px-(origin+c.width*0.5f),dy=py-(c.top+c.height*0.5f);
+    const float radius2=(dx*dx+dy*dy)*c.norm;
+    const float bend=1.0f+c.k1*radius2+c.k2*radius2*radius2;
+    const float scale=c.width/ew;
+    const float sx=ew*0.5f+dx*bend/scale,sy=height*0.5f+dy*bend/scale;
+    const bool visible=sx>=0 && sy>=0 && sx<ew && sy<height;
+    return {sx-0.5f+eye*ew,sy-0.5f,eye,visible};
+}
 #ifndef __METAL_VERSION__
 inline constexpr FHFit FHFitBuiltIn{0.13f,0.0f,1.0f,1.0f,0.0f};
 inline FHSample fittedSample(float x,float y,float width,float height) {return fittedSample(x,y,width,height,FHFitBuiltIn);}

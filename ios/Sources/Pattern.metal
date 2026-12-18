@@ -43,6 +43,14 @@ fragment float4 fittedPixel(PanelVertex input [[stage_in]],
     if(!p.visible)return float4(0,0,0,1);
     return eyeBilinear(image,float2(p.x,p.y),p.eye);
 }
+// CUSTOM: the Custom viewer's pictures and curve (Viewer/Sampling.h customSample, row 1106).
+fragment float4 customPixel(PanelVertex input [[stage_in]],
+                            texture2d<float, access::read> image [[texture(0)]],
+                            constant FHCustom& custom [[buffer(0)]]) {
+    const auto p=customSample(input.position.x,input.position.y,image.get_width(),image.get_height(),custom);
+    if(!p.visible)return float4(0,0,0,1);
+    return eyeBilinear(image,float2(p.x,p.y),p.eye);
+}
 struct LensVertex { float x,y,u,v; };
 struct LensOutput { float4 position [[position]]; float2 uv; };
 vertex LensOutput lensVertex(uint id [[vertex_id]], const device LensVertex* vertices [[buffer(0)]]) {

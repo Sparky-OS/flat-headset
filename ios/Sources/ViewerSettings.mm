@@ -1,10 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "ViewerSettings.h"
+#import "CustomViewerPage.h"
+#import "Text.h"
+#include "../Session/SessionLog.hpp"
 #include <sys/utsname.h>
 #include <algorithm>
+#include <stdexcept>
 using namespace flatheadset;
 namespace {
+NSString* profilesPath() {
+    NSString* folder=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
+    return folder.length?[folder stringByAppendingPathComponent:@(custom::ProfilesName)]:nil;
+}
+std::pair<int,int> panel(UIScreen* screen) {
+    const CGRect bounds=screen.nativeBounds;
+    return {static_cast<int>(std::max(bounds.size.width,bounds.size.height)),static_cast<int>(std::min(bounds.size.width,bounds.size.height))};
+}
 std::shared_ptr<const Viewer> prepare(NSInteger mode,NSString* link,UIScreen* screen){
+    if(mode==static_cast<NSInteger>(LensMode::Custom)) {
+        // The Custom viewer's saved profile for this phone and panel; a missing or faulty one refuses the Catch with
+        // its reason (Computers.mm), never another viewer in its place.
+        NSString* error=nil;const auto profiles=[FHViewerSettings profilesOrError:&error];
+        if(error)throw std::runtime_error(error.UTF8String ?: "the saved viewer profiles cannot be read");
+        const auto size=panel(screen);
+        const auto* profile=custom::find(profiles,link.UTF8String ?: "",[FHViewerSettings phoneModel].UTF8String ?: "",size.first,size.second);
+        if(!profile)throw std::runtime_error("this phone keeps no viewer profile named "+std::string(link.UTF8String ?: ""));
+        return makeCustomViewer(*profile,size.first,size.second);
+    }
     struct utsname system{};
     const float dpi=uname(&system)==0?phoneDpi(system.machine):0;
     const CGRect bounds=screen.nativeBounds;
@@ -46,11 +68,51 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
     return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],screen);
 }
++ (NSString*)phoneModel {
+    struct utsname system{};
+    return uname(&system)==0?@(system.machine):@"";
+}
++ (std::vector<custom::Profile>)profilesOrError:(NSString**)error {
+    NSString* path=profilesPath();
+    if(!path || ![NSFileManager.defaultManager fileExistsAtPath:path])return {};
+    NSData* data=[NSData dataWithContentsOfFile:path];
+    try {
+        if(!data)throw std::invalid_argument("the file cannot be read");
+        return custom::parseProfiles(std::string(static_cast<const char*>(data.bytes),data.length));
+    } catch(const std::exception& failure) {
+        if(error)*error=[NSString stringWithFormat:FHText(@"custom_profiles_unreadable"),@(failure.what())];
+        return {};
+    }
+}
++ (BOOL)saveProfile:(const custom::Profile&)profile replaced:(BOOL*)replaced error:(NSString**)error {
+    NSString* path=profilesPath();
+    if(!path){if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),@"no Documents folder"];return NO;}
+    NSString* unreadable=nil;auto profiles=[self profilesOrError:&unreadable];
+    // A file that cannot be read is the person's own: nothing is written over it.
+    if(unreadable){if(error)*error=unreadable;return NO;}
+    bool wasThere=false;
+    const auto text=custom::profilesText(custom::saved(profiles,profile,wasThere));
+    NSData* data=[NSData dataWithBytes:text.data() length:text.size()];
+    if(![data writeToFile:path atomically:YES]){if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_failed"),path];return NO;}
+    SessionLog::shared().write("viewer: profile "+profile.viewer+" "+(wasThere?"replaced":"saved")+" for "+profile.phone+" in "+custom::ProfilesName);
+    if(replaced)*replaced=wasThere;
+    return YES;
+}
++ (void)useCustom:(NSString*)name {
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
+    [prefs setInteger:static_cast<NSInteger>(LensMode::Custom) forKey:@"viewer.mode"];
+    [prefs setObject:name ?: @"" forKey:@"viewer.qr"];
+}
++ (NSString*)customName {
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
+    return [prefs integerForKey:@"viewer.mode"]==static_cast<NSInteger>(LensMode::Custom)?([prefs stringForKey:@"viewer.qr"] ?: @""):nil;
+}
 + (NSString*)name {
     switch([NSUserDefaults.standardUserDefaults integerForKey:@"viewer.mode"]){
         case 0:return NSLocalizedString(@"viewer_none",nil);
         case 1:return NSLocalizedString(@"viewer_fitted",nil);
         case 2:return NSLocalizedString(@"viewer_qr",nil);
+        case 3:return [self customName];
         default:return NSLocalizedString(@"viewer_invalid",nil);
     }
 }
@@ -58,7 +120,13 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     UIAlertController* menu=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_title",nil) message:[self name] preferredStyle:UIAlertControllerStyleAlert];
     [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_none",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){save(parent,0,@"",changed);}]];
     [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_fitted",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
-        UIAlertController* fit=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_fitted",nil) message:NSLocalizedString(@"viewer_fit_note",nil) preferredStyle:UIAlertControllerStyleAlert];
+        // Row 1104: a phone that fills the fitted viewer's tray is told to align its corners with the viewer's, where an
+        // arrow would be; only a screen with a fit of its own is (FitProfiles.hpp).
+        struct utsname system{};
+        const auto size=panel(parent.view.window.screen);
+        const bool fills=fillsFittedViewerTray(size.first,size.second,uname(&system)==0?phoneDpi(system.machine):0);
+        NSString* note=fills?[NSString stringWithFormat:@"%@\n\n%@",NSLocalizedString(@"viewer_fit_note",nil),FHText(@"viewer_fit_align")]:NSLocalizedString(@"viewer_fit_note",nil);
+        UIAlertController* fit=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_fitted",nil) message:note preferredStyle:UIAlertControllerStyleAlert];
         [fit addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* b){save(parent,1,@"",changed);}]];
         [fit addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
         [parent presentViewController:fit animated:YES completion:nil];
@@ -75,6 +143,22 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
         [input addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
         [parent presentViewController:input animated:YES completion:nil];
     }]];
+    // Row 1106: each Custom viewer kept for this phone, and the page that sets a new one (or the one in use) by touch.
+    NSString* unreadable=nil;const auto profiles=[self profilesOrError:&unreadable];
+    const auto size=panel(parent.view.window.screen);NSString* model=[self phoneModel];
+    for(const auto& profile:profiles) {
+        if(profile.phone!=model.UTF8String || profile.geometry.panelWidth!=size.first || profile.geometry.panelHeight!=size.second)continue;
+        NSString* name=@(profile.viewer.c_str());
+        [menu addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[self useCustom:name];if(changed)changed();}]];
+    }
+    [menu addAction:[UIAlertAction actionWithTitle:FHText(@"viewer_custom") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
+        custom::Geometry start=custom::starting(size.first,size.second);
+        NSString* current=[self customName];
+        if(const auto* profile=current?custom::find(profiles,current.UTF8String,model.UTF8String ?: "",size.first,size.second):nullptr)start=profile->geometry;
+        FHCustomViewerController* page=[[FHCustomViewerController alloc] initWithGeometry:start name:current saved:^(NSString* name){[self useCustom:name];if(changed)changed();}];
+        [parent.navigationController pushViewController:page animated:YES];
+    }]];
+    if(unreadable)menu.message=[NSString stringWithFormat:@"%@\n\n%@",menu.message ?: @"",unreadable];
     [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:menu animated:YES completion:nil];
 }

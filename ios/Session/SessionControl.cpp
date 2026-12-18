@@ -38,7 +38,8 @@ SessionControl::SessionControl(std::string id,std::string pin,std::string local,
     if(peerId_.empty() || !hexPin(peerPin_) || !hexPin(localPin_) || !numericHost(address_) ||
        size.width<320 || size.width>7680 || size.width%2 || size.height<240 || size.height>4320 ||
        size.refreshMilliHz<=0 || size.refreshMilliHz>1000000 ||
-       (size.lensProfile!="none" && size.lensProfile!="shinecon-fit-d" && size.lensProfile!="cardboard-default"))throw std::runtime_error("Invalid paired panel");
+       // "custom": the Custom viewer (row 1106); the computer's panel service takes the id as it is and echoes it.
+       (size.lensProfile!="none" && size.lensProfile!="shinecon-fit-d" && size.lensProfile!="cardboard-default" && size.lensProfile!="custom"))throw std::runtime_error("Invalid paired panel");
     panel_={{"version",1},{"identity",localPin_},{"name",size.tracked?"iStereoVR":"Flat Headset"},{"width",size.width},{"height",size.height},
             {"refreshMilliHz",size.refreshMilliHz},{"scale",1.0},{"widthMm",0},{"heightMm",0},{"splitEye",true},{"lensProfile",size.lensProfile},
             // This app takes a picture of any size up to its panel on HEVC and H.264, each eye fitted by one factor

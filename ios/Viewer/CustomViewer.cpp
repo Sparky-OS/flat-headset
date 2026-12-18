@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "CustomViewer.hpp"
+#include "../ThirdParty/nlohmann/json.hpp"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <stdexcept>
+namespace flatheadset::custom {
+namespace {
+using Json=nlohmann::json;
+bool finite(const Geometry& g){for(double v:{g.left,g.right,g.top,g.bottom,g.middle,g.gap,g.k1,g.k2})if(!std::isfinite(v))return false;return true;}
+std::string number(double v){char text[32];std::snprintf(text,sizeof(text),"%.1f",v);return text;}
+}
+Geometry starting(int panelWidth,int panelHeight) {
+    Geometry g;g.panelWidth=panelWidth;g.panelHeight=panelHeight;
+    g.left=0;g.right=panelWidth;g.top=0;g.bottom=panelHeight;g.middle=panelWidth/2.0;g.gap=0;
+    return g;
+}
+Layout layout(const Geometry& g) {
+    Layout out;
+    const double ew=g.panelWidth/2.0,eh=g.panelHeight;
+    if(!(ew>0) || !(eh>0))return out;
+    const double inner[2]={g.middle-g.gap/2,g.middle+g.gap/2};
+    const double wide[2]={inner[0]-g.left,g.right-inner[1]},high=g.bottom-g.top;
+    // One factor for both eyes and both directions: the largest picture that fits both eyes' spaces.
+    const double scale=std::max(0.0,std::min({wide[0]/ew,wide[1]/ew,high/eh}));
+    const double pw=scale*ew,ph=scale*eh;
+    out.scale=scale;
+    out.eyes[0]={g.left+(wide[0]-pw)/2,g.top+(high-ph)/2,pw,ph};
+    out.eyes[1]={inner[1]+(wide[1]-pw)/2,g.top+(high-ph)/2,pw,ph};
+    return out;
+}
+FHCustom fit(const Geometry& g) {
+    const auto l=layout(g);const double ew=g.panelWidth/2.0;
+    return {static_cast<float>(l.eyes[0].x),static_cast<float>(l.eyes[1].x),static_cast<float>(l.eyes[0].y),static_cast<float>(l.eyes[0].width),
+            static_cast<float>(l.eyes[0].height),static_cast<float>(g.k1),static_cast<float>(g.k2),static_cast<float>(4.0/(ew*ew+double(g.panelHeight)*g.panelHeight))};
+}
+std::string problem(const Geometry& g) {
+    if(g.panelWidth<2 || g.panelWidth%2 || g.panelHeight<1 || g.panelWidth>16384 || g.panelHeight>16384)return "the panel's size is not one this app shows";
+    if(!finite(g))return "a number is not finite";
+    const double w=g.panelWidth,h=g.panelHeight,minW=MinimumEyeWidth*w,minH=MinimumHeight*h;
+    if(g.left<0 || g.right>w)return "the left and right borders must lie on the panel, from 0 to "+number(w);
+    if(g.top<0 || g.bottom>h)return "the top and bottom borders must lie on the panel, from 0 to "+number(h);
+    if(g.gap<0)return "the middle's spacing is below zero";
+    if(g.middle-g.gap/2-g.left<minW-1e-9)return "the left eye's space is narrower than a tenth of the panel's width";
+    if(g.right-(g.middle+g.gap/2)<minW-1e-9)return "the right eye's space is narrower than a tenth of the panel's width";
+    if(g.bottom-g.top<minH-1e-9)return "the space between the top and bottom borders is less than a fifth of the panel's height";
+    if(std::fabs(g.k1)>1 || std::fabs(g.k2)>1)return "the curve's numbers must be from -1 to 1";
+    return {};
+}
+const char* targetName(Target t) {
+    switch(t){case Target::None:return "nothing";case Target::Middle:return "the middle's place";case Target::Spacing:return "the middle's spacing";
+        case Target::Left:return "the left border";case Target::Right:return "the right border";case Target::Top:return "the top border";case Target::Bottom:return "the bottom border";}
+    return "nothing";
+}
+Editor::Editor(Geometry g,double line):g_(g),start_(g),line_(line){}
+Target Editor::begin(double x,double y) {
+    start_=g_;x0_=x;y0_=y;target_=Target::None;
+    const auto& g=g_;
+    if(x<0 || y<0 || x>g.panelWidth || y>g.panelHeight)return target_;
+    if(std::fabs(x-g.middle)<=line_)target_=Target::Middle;
+    else if(std::fabs(x-g.left)<=line_)target_=Target::Left;
+    else if(std::fabs(x-g.right)<=line_)target_=Target::Right;
+    else if(std::fabs(y-g.top)<=line_)target_=Target::Top;
+    else if(std::fabs(y-g.bottom)<=line_)target_=Target::Bottom;
+    else if(std::fabs(x-g.middle)<=g.panelWidth/4.0 && x>g.left && x<g.right && y>g.top && y<g.bottom){target_=Target::Spacing;side_=x>g.middle?1:-1;}
+    return target_;
+}
+void Editor::move(double x,double y) {
+    const double dx=x-x0_,dy=y-y0_,w=g_.panelWidth,h=g_.panelHeight,minW=MinimumEyeWidth*w,minH=MinimumHeight*h;
+    Geometry n=start_;
+    auto clamp=[](double v,double lo,double hi){return hi<lo?lo:std::min(hi,std::max(lo,v));};
+    switch(target_) {
+        case Target::None:return;
+        // Only the middle moves: the outer borders stay, each eye's picture is centred again in its own space.
+        case Target::Middle:n.middle=clamp(start_.middle+dx,n.left+n.gap/2+minW,n.right-n.gap/2-minW);break;
+        // Only the spacing changes, even about the middle; the outer borders stay.
+        case Target::Spacing:n.gap=clamp(start_.gap+2*side_*dx,0,2*std::min(n.middle-n.left-minW,n.right-n.middle-minW));break;
+        case Target::Left:n.left=clamp(start_.left+dx,0,n.middle-n.gap/2-minW);break;
+        case Target::Right:n.right=clamp(start_.right+dx,n.middle+n.gap/2+minW,w);break;
+        case Target::Top:n.top=clamp(start_.top+dy,0,n.bottom-minH);break;
+        case Target::Bottom:n.bottom=clamp(start_.bottom+dy,n.top+minH,h);break;
+    }
+    if(problem(n).empty())g_=n;
+}
+void Editor::end(){target_=Target::None;}
+
+bool drawCalibrationScene(std::uint32_t width,std::uint32_t height,std::uint8_t* rgba,std::size_t stride,std::size_t capacity) {
+    if(!rgba || width<2 || (width&1) || !height || stride<static_cast<std::size_t>(width)*4 || height>std::numeric_limits<std::size_t>::max()/stride || capacity<stride*height)return false;
+    const double ew=width/2.0,k=height/1080.0;
+    auto put=[&](long x,long y,std::uint8_t r,std::uint8_t g,std::uint8_t b){
+        if(x<0 || y<0 || x>=static_cast<long>(width) || y>=static_cast<long>(height))return;
+        auto* p=rgba+static_cast<std::size_t>(y)*stride+static_cast<std::size_t>(x)*4;p[0]=r;p[1]=g;p[2]=b;p[3]=255;
+    };
+    // The clip's background and its grid, a line every 90 pixels of a 1080-line eye from the eye's own top left.
+    const double cell=90*k;
+    for(std::uint32_t y=0;y<height;++y)for(std::uint32_t x=0;x<width;++x) {
+        const double lx=std::fmod(x,ew),ly=y;
+        const bool grid=std::fmod(lx,cell)<1 || std::fmod(ly,cell)<1;
+        if(grid)put(x,y,45,52,63);else put(x,y,28,32,40);
+    }
+    // Its three spheres at the 3-second frame: blue behind the grid (z 4), amber at it (z 3, no disparity), green in
+    // front; each eye from its own camera 0.065 apart, 700 pixels of focal length for a 1080-line eye.
+    const double t=3.0;
+    struct Ball { double z,x,y; std::uint8_t r,g,b; };
+    const Ball balls[3]={{4.0,-.6,.25,80,160,240},{3.0,.6,-.3,245,180,75},{1.7+.35*std::sin(t*.6),.4*std::sin(t*.8),.2*std::cos(t*.8),160,220,155}};
+    for(unsigned eye=0;eye<2;++eye) {
+        const double origin=eye*ew;
+        for(const auto& b:balls) {
+            const double focal=700*k,disparity=focal*.065*(1/b.z-1/3.0);
+            const double cx=origin+ew/2+focal*b.x/b.z+(eye==0?1:-1)*disparity/2,cy=height/2.0+focal*b.y/b.z,r=focal*.24/b.z;
+            const double hx=cx-r*.325,hy=cy-r*.325,hr=r*.225,ring=std::max(1.0,3*k);
+            for(long y=static_cast<long>(cy-r)-1;y<=static_cast<long>(cy+r)+1;++y)for(long x=static_cast<long>(cx-r)-1;x<=static_cast<long>(cx+r)+1;++x) {
+                if(x<origin || x>=origin+ew)continue; // Each eye's own half only.
+                const double d=std::hypot(x+.5-cx,y+.5-cy);
+                if(d>r)continue;
+                if(d>r-ring)put(x,y,230,230,230);
+                else if(std::hypot(x+.5-hx,y+.5-hy)<=hr)put(x,y,std::min(255,b.r+25),std::min(255,b.g+25),std::min(255,b.b+25));
+                else put(x,y,b.r,b.g,b.b);
+            }
+        }
+        // The eye's mark, L or R, as the test picture draws it (Pattern.cpp): language-independent.
+        const std::uint8_t letters[2][7]={{16,16,16,16,16,16,31},{30,17,17,30,20,18,17}};
+        const long scale=std::max(1L,static_cast<long>(std::lround(6*k)));
+        for(long gy=0;gy<7;++gy)for(long gx=0;gx<5;++gx)if(letters[eye][gy]&(1u<<(4-gx)))
+            for(long y=0;y<scale;++y)for(long x=0;x<scale;++x)put(static_cast<long>(origin+160*k)+gx*scale+x,static_cast<long>(100*k)+gy*scale+y,225,225,225);
+    }
+    return true;
+}
+double stepCurve(double k1,int steps) {
+    const double v=std::round((k1+steps*CurveStep)*100)/100;
+    return std::min(CurveMost,std::max(CurveLeast,v));
+}
+std::string curveLabel(double k1) {
+    char text[32];
+    const double v=std::round(k1*100)/100;
+    std::snprintf(text,sizeof(text),v==0?"%.2f":"%+.2f",v==0?0.0:v);
+    const struct {double k;const char* letter;} october[]={{0,"A"},{.12,"B"},{-.12,"C"},{.13,"D"},{.14,"E"}};
+    for(const auto& o:october)if(std::fabs(v-o.k)<1e-9)return std::string(text)+" · "+o.letter;
+    return text;
+}
+
+namespace {
+[[noreturn]] void refuse(const std::string& what){throw std::invalid_argument(what);}
+void only(const Json& object,std::initializer_list<const char*> names,const std::string& where) {
+    for(const auto& item:object.items()) {
+        bool known=false;for(const char* n:names)known=known || item.key()==n;
+        if(!known)refuse(where+": unknown member "+item.key());
+    }
+    for(const char* n:names)if(!object.contains(n))refuse(where+": "+n+" is missing");
+}
+const Json& object(const Json& parent,const char* name,const std::string& where) {
+    const auto& v=parent.at(name);if(!v.is_object())refuse(where+": "+name+" is not a JSON object");return v;
+}
+double real(const Json& parent,const char* name,const std::string& where) {
+    const auto& v=parent.at(name);
+    if(!v.is_number())refuse(where+": "+name+" is not a number");
+    const double d=v.get<double>();if(!std::isfinite(d))refuse(where+": "+name+" is not a finite number");
+    return d;
+}
+}
+std::vector<Profile> parseProfiles(const std::string& text) {
+    Json root;
+    try{root=Json::parse(text);}catch(const std::exception& error){refuse(std::string("not JSON: ")+error.what());}
+    if(!root.is_object())refuse("the file is not a JSON object");
+    only(root,{"format","version","profiles"},"the file");
+    if(!root.at("format").is_string() || root.at("format").get<std::string>()!="flatheadset-viewer-profiles")refuse("the file's format is not flatheadset-viewer-profiles");
+    if(!root.at("version").is_number_integer() || root.at("version").get<long long>()!=1)refuse("the file's version is not 1");
+    if(!root.at("profiles").is_array())refuse("profiles is not a JSON array");
+    std::vector<Profile> out;
+    for(std::size_t i=0;i<root.at("profiles").size();++i) {
+        const auto& p=root.at("profiles")[i];
+        std::string where="profile "+std::to_string(i+1);
+        if(!p.is_object())refuse(where+" is not a JSON object");
+        if(p.contains("viewer") && p.at("viewer").is_string())where+=" ("+p.at("viewer").get<std::string>()+")";
+        only(p,{"viewer","phone","outer","middle","curve"},where);
+        Profile profile;
+        if(!p.at("viewer").is_string() || p.at("viewer").get<std::string>().empty() || p.at("viewer").get<std::string>().size()>200)refuse(where+": viewer is not a name");
+        profile.viewer=p.at("viewer").get<std::string>();
+        const auto& phone=object(p,"phone",where);only(phone,{"model","panelWidth","panelHeight"},where+", phone");
+        if(!phone.at("model").is_string() || phone.at("model").get<std::string>().empty())refuse(where+": phone.model is not a name");
+        if(!phone.at("panelWidth").is_number_integer() || !phone.at("panelHeight").is_number_integer())refuse(where+": the panel's size is not two whole numbers");
+        profile.phone=phone.at("model").get<std::string>();
+        auto& g=profile.geometry;
+        const auto pw=phone.at("panelWidth").get<long long>(),ph=phone.at("panelHeight").get<long long>();
+        if(pw<1 || pw>16384 || ph<1 || ph>16384)refuse(where+": the panel's size is not one this app shows");
+        g.panelWidth=static_cast<int>(pw);g.panelHeight=static_cast<int>(ph);
+        const auto& outer=object(p,"outer",where);only(outer,{"left","right","top","bottom"},where+", outer");
+        g.left=real(outer,"left",where);g.right=real(outer,"right",where);g.top=real(outer,"top",where);g.bottom=real(outer,"bottom",where);
+        const auto& middle=object(p,"middle",where);only(middle,{"place","spacing"},where+", middle");
+        g.middle=real(middle,"place",where);g.gap=real(middle,"spacing",where);
+        const auto& curve=object(p,"curve",where);only(curve,{"k1","k2"},where+", curve");
+        g.k1=real(curve,"k1",where);g.k2=real(curve,"k2",where);
+        if(const auto why=problem(g);!why.empty())refuse(where+": "+why);
+        if(find(out,profile.viewer,profile.phone,g.panelWidth,g.panelHeight))refuse(where+": the same viewer is kept twice for this phone");
+        out.push_back(profile);
+    }
+    return out;
+}
+std::string profilesText(const std::vector<Profile>& profiles) {
+    Json list=Json::array();
+    for(const auto& p:profiles) {
+        const auto& g=p.geometry;
+        list.push_back({{"viewer",p.viewer},{"phone",{{"model",p.phone},{"panelWidth",g.panelWidth},{"panelHeight",g.panelHeight}}},
+            {"outer",{{"left",g.left},{"right",g.right},{"top",g.top},{"bottom",g.bottom}}},{"middle",{{"place",g.middle},{"spacing",g.gap}}},
+            {"curve",{{"k1",g.k1},{"k2",g.k2}}}});
+    }
+    Json root={{"format","flatheadset-viewer-profiles"},{"version",1},{"profiles",list}};
+    return root.dump(2)+"\n";
+}
+const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight) {
+    for(const auto& p:profiles)if(p.viewer==viewer && p.phone==phone && p.geometry.panelWidth==panelWidth && p.geometry.panelHeight==panelHeight)return &p;
+    return nullptr;
+}
+std::vector<Profile> saved(std::vector<Profile> profiles,const Profile& p,bool& replaced) {
+    replaced=false;
+    for(auto& q:profiles)if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight){q=p;replaced=true;return profiles;}
+    profiles.push_back(p);
+    return profiles;
+}
+}

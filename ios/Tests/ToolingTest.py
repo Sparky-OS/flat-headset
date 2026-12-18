@@ -32,6 +32,28 @@ with tempfile.TemporaryDirectory() as scratch:
     else:
         raise AssertionError('Missing Spanish key was accepted')
     print('PASS: removing one Spanish key fails the localization gate')
+    # Row 762i, continuation 3: a sentence still in English only is read through FHText, never NSLocalizedString (which
+    # would show the key's name in the nine other languages), and is moved to KEYS when its translations come.
+    shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
+    page = root / 'Sources/CustomViewerPage.mm'
+    page.write_text(page.read_text().replace('FHText(@"custom_save")', 'NSLocalizedString(@"custom_save",nil)'))
+    try:
+        catalogs.check(root)
+    except ValueError as error:
+        assert 'custom_save' in str(error) and 'FHText' in str(error)
+    else:
+        raise AssertionError('An English-only key read with NSLocalizedString was accepted')
+    shutil.rmtree(root / 'Sources'); shutil.copytree(ROOT / 'Sources', root / 'Sources')
+    german = root / 'Resources/de.lproj/Localizable.strings'
+    german.write_text(german.read_text() + '"custom_save" = "Profil speichern";\n')
+    try:
+        catalogs.check(root)
+    except ValueError as error:
+        assert 'custom_save' in str(error)
+    else:
+        raise AssertionError('A translated key still listed as English only was accepted')
+    shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
+    print('PASS: an English-only sentence must be read through FHText and leaves the list when it is translated')
     info = {'CFBundleDisplayName': 'Flat Headset', 'CFBundleIdentifier': 'org.sparkyos.flatheadset',
             'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0', 'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
             'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'CFBundleIconName': 'AppIcon'}},

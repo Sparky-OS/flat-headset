@@ -149,6 +149,7 @@ int main(int argc,char** argv) {
     // through rig-acquire (row.sh) with the descriptor this receiver wrote, as the KDE Connect plugin would pass it.
     const bool tracked=a.count("tracked") && a["tracked"]=="1";
     PanelSize panelSize{width,height,std::stoi(a["millihz"])};panelSize.tracked=tracked;
+    if(a.count("lens"))panelSize.lensProfile=a["lens"]; // FH_RIG_LENS: the viewer's id in the descriptor (custom, row 1106).
     SessionControl control(peer.id,peerPin,localPin,"127.0.0.1",panelSize);
     control.authorize(peerPin);
     control.receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","capabilities"},{"supports_remote_desktop",true},{"supports_virt_mon",true},{"nativePanelVersion",1}}),0);

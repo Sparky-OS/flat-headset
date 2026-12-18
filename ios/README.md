@@ -173,6 +173,35 @@ No mode changes the RDP dimensions, eye order, separation or output format.
 - **Shinecon fitted (D):** use the existing Android `headset_fitted.frag` mapping and strength 0.13, including its integer centre, diagonal-normalized radius and half-pixel operations. This is the previously checked fit for one adjustable viewer and Android phone placement, not a universal Shinecon calibration. The iPhone UI explicitly asks to check alignment through the lenses before using it. It is not composed with QR correction.
 - **Cardboard QR profile:** use the actual profile parameters and pinned Cardboard inverse-distortion mesh. Cardboard v1 is an explicit choice, not a substitute for an invalid imported profile. Import accepts the full `google.com/cardboard/cfg?p=` link without network access; expand a short link separately first. The separate Cardboard profile program and its scanner are still to follow.
 
+- **Custom viewer** (row 1106): for a viewer with no QR code or lens profile. The person sets by touch the middle's place (a touch on the middle line, slid), the middle's spacing (a slide beside the line, on the picture), and each outer border alone (left of the left eye, right of the right eye, top, bottom); then the calibration scene (October's scene: a grid at the screen, a blue sphere behind it, an amber one at it, a green one in front) gives the lens curve in steps of 0.01, with October's letters A 0, B +0.12, C -0.12, D +0.13, E +0.14 on their steps; then "Save profile". Each eye's whole picture keeps its shape: one factor for both eyes and both directions, centred in its own space; widening the middle changes only the spacing. The rules are in `Viewer/CustomViewer.hpp`, the mapping in `Viewer/Sampling.h` (`customSample`, the same in Metal), and `custom-viewer-test` holds them.
+
+### The saved viewer profiles
+
+`Documents/viewer-profiles.json` holds the Custom viewer's profiles, kept per viewer and phone. It is the person's own data: only "Save profile" writes it, a profile of the same viewer and phone is replaced only when the person says so, and a file that cannot be read is never written over (the menu and the save say why). The panel descriptor names the viewer `custom`.
+
+```json
+{
+  "format": "flatheadset-viewer-profiles",
+  "version": 1,
+  "profiles": [
+    {
+      "viewer": "VR Shinecon",
+      "phone": {"model": "iPhone10,5", "panelWidth": 1920, "panelHeight": 1080},
+      "outer": {"left": 30.0, "right": 1920.0, "top": 0.0, "bottom": 1080.0},
+      "middle": {"place": 960.0, "spacing": 120.0},
+      "curve": {"k1": 0.13, "k2": 0.0}
+    }
+  ]
+}
+```
+
+- `viewer`: the name the person gave; with `phone`, the profile's key.
+- `phone`: `model` is the phone's model identifier (`uname` machine), `panelWidth` and `panelHeight` the landscape panel in pixels; a profile is offered only on a phone of that model and panel, and refused, never stretched, on another.
+- `outer`: the four borders in panel pixels from the panel's top left corner, the left eye's half first.
+- `middle`: `place` is the middle line's x in panel pixels, `spacing` the width of the middle, half on each side of the line.
+- `curve`: FFmpeg lenscorrection's k1 and k2 about each eye's picture, the radius in units of half the diagonal of the eye's half of the panel (as the fitted viewer's curve and October's clips).
+- Each eye's space keeps at least a tenth of the panel's width and a fifth of its height; the curve's numbers are from -1 to 1. Any other member, a missing one, a wrong type, a number not finite or the same viewer twice for one phone refuses the file with the reason.
+
 The geometry source, exact default profile and phone DPI table are documented in [ThirdParty/Cardboard/README.md](ThirdParty/Cardboard/README.md).
 Unknown physical screen dimensions or invalid profiles produce a localized refusal; no DPI or optical coefficient is guessed.
 Both corrected paths retain a full-panel viewport and sample only the selected eye's texels; QR geometry uses separate half-panel scissors and fitted samples outside the eye are black.

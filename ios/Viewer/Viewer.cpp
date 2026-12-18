@@ -25,7 +25,7 @@ float phoneDpi(const std::string& model){
     return 0;
 }
 const char* Viewer::profileId() const {
-    switch(mode){case LensMode::None:return "none";case LensMode::ShineconFitD:return "shinecon-fit-d";case LensMode::Cardboard:return "cardboard-default";}
+    switch(mode){case LensMode::None:return "none";case LensMode::ShineconFitD:return "shinecon-fit-d";case LensMode::Cardboard:return "cardboard-default";case LensMode::Custom:return "custom";}
     invalid();
 }
 cardboard::DeviceParams parseViewer(const std::vector<uint8_t>& bytes){
@@ -64,6 +64,7 @@ std::vector<uint8_t> viewerBytes(const std::string& url){
 }
 std::shared_ptr<const Viewer> makeViewer(LensMode mode,const std::string& qr,int width,int height,float dpi){
     if(width<2 || width%2 || height<1 || width>16384 || height>16384)invalid();
+    // The Custom viewer needs its saved profile (makeCustomViewer).
     if(mode!=LensMode::None && mode!=LensMode::ShineconFitD && mode!=LensMode::Cardboard)invalid();
     auto result=std::make_shared<Viewer>();result->mode=mode;result->width=width;result->height=height;
     if(mode!=LensMode::Cardboard)return result;
@@ -81,6 +82,15 @@ std::shared_ptr<const Viewer> makeViewer(LensMode mode,const std::string& qr,int
         }
         for(int i=0;i<mesh.n_indices;++i){if(mesh.indices[i]<0 || mesh.indices[i]>=mesh.n_vertices)invalid();dst.indices.push_back(static_cast<uint32_t>(mesh.indices[i]));}
     }
+    return result;
+}
+std::shared_ptr<const Viewer> makeCustomViewer(const custom::Profile& profile,int width,int height){
+    const auto& g=profile.geometry;
+    if(g.panelWidth!=width || g.panelHeight!=height)
+        throw std::runtime_error("the profile "+profile.viewer+" was saved for a "+std::to_string(g.panelWidth)+"x"+std::to_string(g.panelHeight)+" panel, this one is "+std::to_string(width)+"x"+std::to_string(height));
+    if(const auto why=custom::problem(g);!why.empty())throw std::runtime_error("the profile "+profile.viewer+": "+why);
+    auto result=std::make_shared<Viewer>();result->mode=LensMode::Custom;result->width=width;result->height=height;
+    result->custom=custom::fit(g);result->customName=profile.viewer;
     return result;
 }
 }

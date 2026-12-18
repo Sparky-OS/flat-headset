@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#import "CustomViewerPage.h"
+#import <MetalKit/MetalKit.h>
+#import "Text.h"
+#import "ViewerSettings.h"
+#include "Pattern.hpp"
+#include "../Session/SessionLog.hpp"
+#include <cstdio>
+#include <memory>
+#include <utility>
+#include <vector>
+using namespace flatheadset;
+namespace {
+// A touch zone's half width in points: Apple's 44-point touch target, halved (our choice, row 1106).
+constexpr CGFloat LineZonePoints=22;
+id<MTLTexture> texture(id<MTLDevice> device,std::uint32_t width,std::uint32_t height,bool scene) {
+    const std::size_t stride=static_cast<std::size_t>(width)*4;std::vector<std::uint8_t> pixels(stride*height);
+    const bool drawn=scene?custom::drawCalibrationScene(width,height,pixels.data(),stride,pixels.size()):makeTestPicture(width,height,pixels.data(),stride,pixels.size());
+    if(!drawn)return nil;
+    for(std::size_t i=0;i<pixels.size();i+=4)std::swap(pixels[i],pixels[i+2]); // RGBA to Metal's BGRA.
+    MTLTextureDescriptor* descriptor=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width height:height mipmapped:NO];
+    descriptor.usage=MTLTextureUsageShaderRead;descriptor.storageMode=MTLStorageModeShared;
+    id<MTLTexture> out=[device newTextureWithDescriptor:descriptor];
+    [out replaceRegion:MTLRegionMake2D(0,0,width,height) mipmapLevel:0 withBytes:pixels.data() bytesPerRow:stride];
+    return out;
+}
+UILabel* label(CGFloat size) {
+    UILabel* l=[[UILabel alloc] init];l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.textColor=UIColor.whiteColor;
+    l.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];l.font=[UIFont systemFontOfSize:size];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=0.5;
+    return l;
+}
+}
+@interface FHCustomViewerController () <MTKViewDelegate>
+@end
+@implementation FHCustomViewerController {
+    std::unique_ptr<custom::Editor> _editor;
+    custom::Geometry _start;
+    NSString* _name;
+    void (^_saved)(NSString*);
+    BOOL _scene, _failed;
+    MTKView* _metal;
+    id<MTLCommandQueue> _queue;
+    id<MTLRenderPipelineState> _pipeline;
+    id<MTLTexture> _picture, _sceneTexture;
+    UIView* _lines[5];   // The middle line, then the left, right, top and bottom borders.
+    UILabel* _help;
+    UILabel* _curve[2];  // The curve's value in each eye's picture, at the same place in both (row 1078).
+    UIView* _bar;        // The scene page's hand-worked controls along the bottom of the phone's screen.
+    UIButton* _placeButtons[2];
+    UIButton* _sceneButtons[4];
+    CGFloat _pixelsPerPoint, _zonePixels;
+}
+- (instancetype)initWithGeometry:(const custom::Geometry&)geometry name:(NSString*)name saved:(void (^)(NSString*))saved {
+    self=[super initWithNibName:nil bundle:nil];
+    if(self){_start=geometry;_name=[name copy];_saved=[saved copy];}
+    return self;
+}
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskLandscape;}
+- (BOOL)prefersStatusBarHidden {return YES;}
+- (UIButton*)button:(NSString*)title action:(SEL)action in:(UIView*)parent {
+    UIButton* b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];
+    b.titleLabel.numberOfLines=0;b.titleLabel.textAlignment=NSTextAlignmentCenter;b.backgroundColor=[UIColor colorWithWhite:0.12 alpha:0.9];
+    [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[parent addSubview:b];
+    return b;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];self.view.backgroundColor=UIColor.blackColor;
+    _editor=std::make_unique<custom::Editor>(_start,1);
+    id<MTLDevice> device=MTLCreateSystemDefaultDevice();
+    _metal=[[MTKView alloc] initWithFrame:self.view.bounds device:device];_metal.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    _metal.colorPixelFormat=MTLPixelFormatBGRA8Unorm;_metal.autoResizeDrawable=NO;_metal.opaque=YES;
+    _metal.delegate=self;_metal.paused=YES;_metal.enableSetNeedsDisplay=YES;_metal.userInteractionEnabled=NO;
+    [self.view addSubview:_metal];
+    // The middle line yellow, the outer borders blue; none of them takes a touch (the page reads the touches itself).
+    for(int i=0;i<5;++i) {
+        _lines[i]=[[UIView alloc] init];_lines[i].userInteractionEnabled=NO;[self.view addSubview:_lines[i]];
+        _lines[i].backgroundColor=i==0?[UIColor colorWithRed:1 green:0.85 blue:0.2 alpha:1]:[UIColor colorWithRed:0.2 green:0.8 blue:1 alpha:1];
+    }
+    _help=label(15);[self.view addSubview:_help];
+    for(int eye=0;eye<2;++eye){_curve[eye]=label(17);[self.view addSubview:_curve[eye]];}
+    // The place page has no bar: a bar along an edge would cover the border on that edge. Its two buttons stand apart,
+    // so every border can be touched beside them; the scene page, where touches set nothing, has its bar.
+    _bar=[[UIView alloc] init];_bar.backgroundColor=[UIColor colorWithWhite:0.12 alpha:0.55];[self.view addSubview:_bar];
+    _placeButtons[0]=[self button:NSLocalizedString(@"decoder_go_back",nil) action:@selector(goBack) in:self.view];
+    _placeButtons[1]=[self button:FHText(@"custom_scene_button") action:@selector(showScene) in:self.view];
+    _sceneButtons[0]=[self button:FHText(@"custom_place_button") action:@selector(showPlace) in:_bar];
+    _sceneButtons[1]=[self button:FHText(@"custom_curve_less") action:@selector(lessCurve) in:_bar];
+    _sceneButtons[2]=[self button:FHText(@"custom_curve_more") action:@selector(moreCurve) in:_bar];
+    _sceneButtons[3]=[self button:FHText(@"custom_save") action:@selector(save) in:_bar];
+    if(!device){[self fail:@"metal_unavailable"];return;}
+    _queue=[device newCommandQueue];id<MTLLibrary> library=[device newDefaultLibrary];
+    MTLRenderPipelineDescriptor* descriptor=[MTLRenderPipelineDescriptor new];
+    descriptor.vertexFunction=[library newFunctionWithName:@"fullPanel"];descriptor.fragmentFunction=[library newFunctionWithName:@"customPixel"];
+    descriptor.colorAttachments[0].pixelFormat=_metal.colorPixelFormat;
+    NSError* error=nil;
+    if(_queue && descriptor.vertexFunction && descriptor.fragmentFunction)_pipeline=[device newRenderPipelineStateWithDescriptor:descriptor error:&error];
+    if(!_pipeline){[self fail:@"renderer_failed"];return;}
+    SessionLog::shared().write("custom viewer: the picture's place, from "+std::string(_name.length?"the profile "+std::string(_name.UTF8String):std::string("the whole panel")));
+}
+// Nothing is drawn behind the person's back: a page that cannot draw says so and offers only Go back.
+- (void)fail:(NSString*)key {
+    _failed=YES;_metal.hidden=YES;_help.text=NSLocalizedString(key,nil);
+    for(UIButton* b:_sceneButtons)b.hidden=YES;
+    _placeButtons[1].hidden=YES;
+}
+- (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];[self.navigationController setNavigationBarHidden:YES animated:NO];}
+- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[self.navigationController setNavigationBarHidden:NO animated:NO];}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    const CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;
+    if(w<h || !self.view.window)return;
+    const CGRect native=self.view.window.screen.nativeBounds;
+    const auto panelWidth=static_cast<std::uint32_t>(MAX(native.size.width,native.size.height)),panelHeight=static_cast<std::uint32_t>(MIN(native.size.width,native.size.height));
+    _pixelsPerPoint=panelWidth/w;
+    if(_editor->geometry().panelWidth!=static_cast<int>(panelWidth) || _editor->geometry().panelHeight!=static_cast<int>(panelHeight)) {
+        // A profile of another panel never reaches this page (the menu lists this phone's only); a new viewer starts here.
+        _editor->setGeometry(custom::starting(panelWidth,panelHeight));
+    }
+    if(_zonePixels!=LineZonePoints*_pixelsPerPoint){_zonePixels=LineZonePoints*_pixelsPerPoint;_editor=std::make_unique<custom::Editor>(_editor->geometry(),_zonePixels);}
+    _metal.drawableSize=CGSizeMake(panelWidth,panelHeight);
+    if(!_failed && !_picture) {
+        _picture=texture(_metal.device,panelWidth,panelHeight,false);_sceneTexture=texture(_metal.device,panelWidth,panelHeight,true);
+        if(!_picture || !_sceneTexture){[self fail:@"renderer_failed"];}
+    }
+    const CGFloat barHeight=h*custom::BarHeight;
+    _bar.frame=CGRectMake(0,h-barHeight,w,barHeight);
+    const CGFloat buttonWidth=w*0.22,buttonHeight=MIN(h*0.16-8,60);
+    for(int i=0;i<2;++i)_placeButtons[i].frame=CGRectMake(w*(0.25+0.5*i)-buttonWidth/2,h-buttonHeight-6,buttonWidth,buttonHeight);
+    for(int i=0;i<4;++i)_sceneButtons[i].frame=CGRectMake(i*w/4+6,4,w/4-12,barHeight-8);
+    _help.frame=CGRectMake(w*0.12,h*0.03,w*0.76,h*0.16);
+    [self refresh];
+}
+// Everything the geometry places: the lines, the curve's labels, the buttons of the page shown, and the picture.
+- (void)refresh {
+    if(!_pixelsPerPoint)return;
+    const auto& g=_editor->geometry();const CGFloat k=1/_pixelsPerPoint,h=self.view.bounds.size.height;
+    _lines[0].frame=CGRectMake(g.middle*k-1,0,2,h);
+    _lines[1].frame=CGRectMake(g.left*k,0,2,h);_lines[2].frame=CGRectMake(g.right*k-2,0,2,h);
+    _lines[3].frame=CGRectMake(0,g.top*k,self.view.bounds.size.width,2);_lines[4].frame=CGRectMake(0,g.bottom*k-2,self.view.bounds.size.width,2);
+    for(UIView* line:_lines)line.hidden=_scene || _failed;
+    if(!_failed)_help.text=_scene?FHText(@"custom_scene_help"):FHText(@"custom_place_help");
+    const auto l=custom::layout(g);
+    NSString* curve=[NSString stringWithFormat:FHText(@"custom_curve"),@(custom::curveLabel(g.k1).c_str())];
+    for(int eye=0;eye<2;++eye) {
+        const auto& r=l.eyes[eye];
+        _curve[eye].frame=CGRectMake(r.x*k+r.width*k*0.2,(r.y+r.height*0.22)*k,r.width*k*0.6,r.height*k*0.09);
+        _curve[eye].text=curve;_curve[eye].hidden=!_scene || _failed;
+    }
+    for(UIButton* b:_placeButtons)b.hidden=_scene;
+    _bar.hidden=!_scene;
+    for(UIButton* b:_sceneButtons)b.hidden=!_scene || _failed;
+    if(_failed)_placeButtons[0].hidden=NO;
+    [_metal setNeedsDisplay];
+}
+- (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if(_scene || _failed || !_pixelsPerPoint)return;
+    const CGPoint p=[touches.anyObject locationInView:self.view];
+    const auto target=_editor->begin(p.x*_pixelsPerPoint,p.y*_pixelsPerPoint);
+    if(target!=custom::Target::None)SessionLog::shared().write(std::string("custom viewer: moving ")+custom::targetName(target));
+}
+- (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    if(_scene || _failed || _editor->target()==custom::Target::None)return;
+    const CGPoint p=[touches.anyObject locationInView:self.view];
+    _editor->move(p.x*_pixelsPerPoint,p.y*_pixelsPerPoint);[self refresh];
+}
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_editor->end();}
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_editor->end();}
+- (void)goBack {[self.navigationController popViewControllerAnimated:YES];}
+- (void)showScene {_scene=YES;[self refresh];}
+- (void)showPlace {_scene=NO;[self refresh];}
+- (void)stepCurve:(int)steps {
+    auto g=_editor->geometry();g.k1=custom::stepCurve(g.k1,steps);_editor->setGeometry(g);[self refresh];
+}
+- (void)lessCurve {[self stepCurve:-1];}
+- (void)moreCurve {[self stepCurve:1];}
+- (void)tell:(NSString*)message {
+    UIAlertController* alert=[UIAlertController alertControllerWithTitle:nil message:message preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+// "Save profile": the viewer's name, then the file; the same name on this phone is replaced only when the person says so.
+- (void)save {
+    UIAlertController* ask=[UIAlertController alertControllerWithTitle:FHText(@"custom_name") message:FHText(@"custom_name_note") preferredStyle:UIAlertControllerStyleAlert];
+    NSString* suggested=_name.length?_name:FHText(@"custom_default_name");
+    [ask addTextFieldWithConfigurationHandler:^(UITextField* field){field.text=suggested;}];
+    __weak UIAlertController* weakAsk=ask;__weak FHCustomViewerController* weak=self;
+    [ask addAction:[UIAlertAction actionWithTitle:FHText(@"custom_save") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
+        NSString* name=[weakAsk.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        [weak saveAs:name.length?name:suggested confirmed:NO];
+    }]];
+    [ask addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:ask animated:YES completion:nil];
+}
+- (void)saveAs:(NSString*)name confirmed:(BOOL)confirmed {
+    const custom::Profile profile{name.UTF8String ?: "",[FHViewerSettings phoneModel].UTF8String ?: "",_editor->geometry()};
+    NSString* error=nil;const auto profiles=[FHViewerSettings profilesOrError:&error];
+    if(error){[self tell:error];return;}
+    const auto& g=profile.geometry;
+    if(!confirmed && custom::find(profiles,profile.viewer,profile.phone,g.panelWidth,g.panelHeight)) {
+        UIAlertController* replace=[UIAlertController alertControllerWithTitle:nil message:[NSString stringWithFormat:FHText(@"custom_replace"),name] preferredStyle:UIAlertControllerStyleAlert];
+        __weak FHCustomViewerController* weak=self;
+        [replace addAction:[UIAlertAction actionWithTitle:FHText(@"custom_replace_action") style:UIAlertActionStyleDestructive handler:^(UIAlertAction* a){[weak saveAs:name confirmed:YES];}]];
+        [replace addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
+        [self presentViewController:replace animated:YES completion:nil];
+        return;
+    }
+    BOOL replaced=NO;
+    if(![FHViewerSettings saveProfile:profile replaced:&replaced error:&error]){[self tell:error];return;}
+    char line[200];
+    std::snprintf(line,sizeof(line),"; outer %.0f %.0f %.0f %.0f, middle %.0f spacing %.0f, curve %.2f %.2f",g.left,g.right,g.top,g.bottom,g.middle,g.gap,g.k1,g.k2);
+    SessionLog::shared().write("custom viewer: saved as "+profile.viewer+line);
+    if(_saved)_saved(name);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {}
+- (void)drawInMTKView:(MTKView*)view {
+    id<MTLTexture> source=_scene?_sceneTexture:_picture;
+    if(_failed || !_pipeline || !source)return;
+    id<CAMetalDrawable> drawable=view.currentDrawable;MTLRenderPassDescriptor* pass=view.currentRenderPassDescriptor;
+    if(!drawable || !pass || source.width!=drawable.texture.width || source.height!=drawable.texture.height)return;
+    const FHCustom fit=custom::fit(_editor->geometry());
+    id<MTLCommandBuffer> command=[_queue commandBuffer];id<MTLRenderCommandEncoder> encoder=[command renderCommandEncoderWithDescriptor:pass];
+    if(!command || !encoder){[self fail:@"render_failed"];return;}
+    [encoder setRenderPipelineState:_pipeline];[encoder setFragmentTexture:source atIndex:0];
+    [encoder setFragmentBytes:&fit length:sizeof(fit) atIndex:0];
+    [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+    [encoder endEncoding];[command presentDrawable:drawable];[command commit];
+}
+@end

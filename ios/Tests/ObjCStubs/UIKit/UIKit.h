@@ -392,3 +392,33 @@ extern NSString* UIApplicationLaunchOptionsShortcutItemKey;
 constexpr uint64_t NSEC_PER_SEC = 1000000000ULL;
 uint64_t dispatch_time(uint64_t, int64_t);
 void dispatch_after(uint64_t, dispatch_queue_t, void (^)(void));
+// Row 762i, continuation 3 (the Custom viewer, Sources/Text.h's FHText, the viewer profiles file): the names
+// Text.h, ViewerSettings.mm and CustomViewerPage.mm call. Authored doubles, not Apple's SDK.
+@interface NSBundle (FHCustomViewerSyntax)
+- (NSString*)localizedStringForKey:(NSString*)key value:(NSString*)value table:(NSString*)table;
+- (NSString*)pathForResource:(NSString*)name ofType:(NSString*)type;
++ (instancetype)bundleWithPath:(NSString*)path;
+@end
+@interface NSData (FHCustomViewerSyntax)
++ (instancetype)dataWithBytes:(const void*)bytes length:(NSUInteger)length;
+- (BOOL)writeToFile:(NSString*)path atomically:(BOOL)atomically;
+@end
+@interface UIAlertController (FHCustomViewerSyntax)
+@property(copy) NSString* message;
+@end
+@interface UIColor (FHCustomViewerSyntax)
++ (UIColor*)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
+@end
+@interface NSSet<ObjectType> : NSObject <NSFastEnumeration>
+@property(readonly) ObjectType anyObject;
+@end
+@interface UITouch : NSObject
+- (CGPoint)locationInView:(UIView*)view;
+@end
+@interface NSCharacterSet (FHCustomViewerSyntax)
+@property(class,readonly) NSCharacterSet* whitespaceAndNewlineCharacterSet;
+@end
+@interface NSString (FHCustomViewerSyntax)
+- (NSString*)stringByTrimmingCharactersInSet:(NSCharacterSet*)set;
+@end
+enum { UIAlertActionStyleDestructive = 2 };

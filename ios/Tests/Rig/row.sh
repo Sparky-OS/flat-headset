@@ -97,7 +97,7 @@ if [ "${FH_RIG_TRACKED:-0}" = 1 ]; then
   qdbus6 2>/dev/null | grep -q 'org\.kde\.krdp\.PanelSessions$' || { echo "the panel service did not start" >&2; exit 3; }
   qdbus6 org.kde.krdp.PanelSessions /PanelSessions > "$out/panel-service.introspect" 2>&1 || true
   cputime() { awk '{print $14+$15}' "/proc/$1/stat" 2>/dev/null || echo 0; }
-  "$bin/rig-session" --tracked=1 --motion="${FH_RIG_MOTION:?}" --decoded="$decoded" --panel=1920x1080 --millihz=60000 \
+  "$bin/rig-session" --tracked=1 ${FH_RIG_LENS:+--lens="$FH_RIG_LENS"} --motion="${FH_RIG_MOTION:?}" --decoded="$decoded" --panel=1920x1080 --millihz=60000 \
     --seconds="$seconds" --layout="$link" --codec="$codec" --out="$out" > "$out/receiver.log" 2>&1 & receiver=$!
   for _ in $(seq 1 120); do [ -f "$out/panel-request.json" ] && break; sleep .25; done
   "$bin/rig-acquire" "$out/panel-request.json" "$out/acquire-reply.json" > "$out/acquire.log" 2>&1 & pids+=($!)

@@ -15,6 +15,13 @@ KEYS = {'Localizable.strings': {'pair_in_kdeconnect','viewer_scanned_confirm','v
         'stereopose_lost', 'stereopose_invalid', 'stereopose_recenter', 'stereopose_disconnected',
         'stereopose_recenter_action', 'stereopose_pc_missing', 'stereopose_source_game', 'stereopose_source_compass'},
         'InfoPlist.strings': {'CFBundleDisplayName', 'CFBundleName', 'NSLocalNetworkUsageDescription'}}
+# Row 762i, continuation 3: sentences added in English only. The translation lane adds them to the other nine catalogs
+# and moves each key from here to KEYS. The app reads them through FHText (Sources/Text.h), which shows the English
+# sentence until the person's catalog has the key, never the key's name.
+ENGLISH_ONLY = {'viewer_custom', 'viewer_fit_align', 'custom_place_help', 'custom_scene_button', 'custom_place_button',
+                'custom_scene_help', 'custom_curve_less', 'custom_curve_more', 'custom_curve', 'custom_save', 'custom_name',
+                'custom_name_note', 'custom_default_name', 'custom_replace', 'custom_replace_action', 'custom_save_failed',
+                'custom_profiles_unreadable'}
 # A value's format specifiers (%@, %d) must be the English value's, in the same order, or the app prints garbage.
 SPECIFIER = re.compile(r'%(?:\d+\$)?[@dsuxf]')
 PAIR = re.compile(r'\s*("(?:[^"\\]|\\.)*")\s*=\s*("(?:[^"\\]|\\.)*")\s*;')
@@ -46,20 +53,25 @@ def check(root=ROOT):
                 for key, value in values.items():
                     if key in english and SPECIFIER.findall(value) != SPECIFIER.findall(english[key]):
                         raise ValueError(f'{language}/{filename}: {key} has format {SPECIFIER.findall(value)}, English has {SPECIFIER.findall(english[key])}')
-            if values.keys() != required:
-                raise ValueError(f'{language}/{filename}: missing {required - values.keys()}, extra {values.keys() - required}')
+            expected = required | ENGLISH_ONLY if filename == 'Localizable.strings' and language == 'en' else required
+            if values.keys() != expected:
+                raise ValueError(f'{language}/{filename}: missing {expected - values.keys()}, extra {values.keys() - expected}')
             if filename == 'InfoPlist.strings' and {values[k] for k in ('CFBundleDisplayName', 'CFBundleName')} != {'Flat Headset'}:
                 raise ValueError(f'{language}: product name must remain Flat Headset')
     source = '\n'.join(p.read_text() for p in (root / 'Sources').glob('*.mm'))
     used = set(re.findall(r'(?:failWithKey:|NSLocalizedString\()@"([a-z0-9_]+)"', source))
-    if used != KEYS['Localizable.strings']:
-        raise ValueError(f'Native source/catalog key mismatch: {used}')
+    english_first = set(re.findall(r'FHText\(@"([a-z0-9_]+)"\)', source))
+    if used | english_first != KEYS['Localizable.strings'] | ENGLISH_ONLY:
+        raise ValueError(f'Native source/catalog key mismatch: {(used | english_first) ^ (KEYS["Localizable.strings"] | ENGLISH_ONLY)}')
+    if used & ENGLISH_ONLY:
+        raise ValueError(f'Read with NSLocalizedString while only English has them (use FHText): {sorted(used & ENGLISH_ONLY)}')
     print('| Key | ' + ' | '.join(LANGUAGES) + ' |')
     print('| --- | ' + ' | '.join('---' for _ in LANGUAGES) + ' |')
     for filename, keys in KEYS.items():
         for key in sorted(keys):
             print('| ' + filename + ': ' + key + ' | ' + ' | '.join('yes' for _ in LANGUAGES) + ' |')
-    print(f'PASS: all {sum(map(len, KEYS.values()))} keys in all 10 native catalogs')
+    print(f'WAITING: {len(ENGLISH_ONLY)} keys in English only, for the translation lane: {", ".join(sorted(ENGLISH_ONLY))}')
+    print(f'PASS: all {sum(map(len, KEYS.values()))} keys in all 10 native catalogs; {len(ENGLISH_ONLY)} in English only, read through FHText')
 
 
 if __name__ == '__main__':

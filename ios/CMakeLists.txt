@@ -78,6 +78,12 @@ if(FH_KRDP_SOURCE)
 endif()
 
 add_subdirectory(Viewer)
+# Row 1106: the Custom viewer (geometry, touch, sampling, the calibration scene, the saved profile); row 1104's tray rule.
+add_executable(custom-viewer-test Tests/CustomViewerTest.cpp)
+target_link_libraries(custom-viewer-test PRIVATE viewer)
+target_compile_features(custom-viewer-test PRIVATE cxx_std_17)
+target_compile_options(custom-viewer-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME custom-viewer COMMAND custom-viewer-test)
 add_executable(viewer-test Tests/ViewerTest.cpp)
 target_link_libraries(viewer-test PRIVATE viewer)
 target_compile_options(viewer-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)

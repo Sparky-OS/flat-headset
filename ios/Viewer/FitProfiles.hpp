@@ -11,8 +11,17 @@ namespace flatheadset {
 // both directions and stands 0.05225 of the eye's width outward: no black at each eye's own outer side, 55 px above
 // and below, 176 px between the two pictures.
 inline constexpr FHFit FHFitApplePlus{0.13f,0.0f,0.952f,0.952f,0.05225f};
-inline FHFit builtInFit(int panelLongSide,int panelShortSide,float dpi) {
-    if(panelLongSide==1920 && panelShortSide==1080 && dpi==401.0f)return FHFitApplePlus;
-    return FHFitBuiltIn;
+// The fit found for this screen, or nullptr when it has none of its own.
+inline const FHFit* ownFit(int panelLongSide,int panelShortSide,float dpi) {
+    if(panelLongSide==1920 && panelShortSide==1080 && dpi==401.0f)return &FHFitApplePlus;
+    return nullptr;
 }
+inline FHFit builtInFit(int panelLongSide,int panelShortSide,float dpi) {
+    const FHFit* own=ownFit(panelLongSide,panelShortSide,dpi);
+    return own?*own:FHFitBuiltIn;
+}
+// Row 1104, Daniel, 2026-12-06: "align all corners of the phone with the viewer corner - it's centered", told to this
+// iPhone's person where an arrow would be: the phone fills the fitted viewer's tray, so it has no arrow and needs none.
+// Which phones fill the tray has no recorded design beyond this iPhone: only a screen with a fit of its own is told.
+inline bool fillsFittedViewerTray(int panelLongSide,int panelShortSide,float dpi) {return ownFit(panelLongSide,panelShortSide,dpi)!=nullptr;}
 }

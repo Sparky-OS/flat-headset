@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-add_library(viewer STATIC Viewer.cpp
+add_library(viewer STATIC Viewer.cpp CustomViewer.cpp
     ../ThirdParty/Cardboard/lens_distortion.cc
     ../ThirdParty/Cardboard/distortion_mesh.cc
     ../ThirdParty/Cardboard/polynomial_radial_distortion.cc
