@@ -236,6 +236,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     // Round 8, R6-2: only the desktop screen goes (its session stops below). The Custom viewer page stays as it is, with
     // any change not saved yet: iOS gives an app no moment to ask at the Home button, a lock or a call, so nothing is
     // asked and nothing is lost; if iOS ends the app meanwhile, the page's unsaved state goes with it (ios/README.md).
+    // Round 9, settled point 4: the desktop is told first, so its brightness give-back says "(the app was left)" whichever
+    // of the two background observers iOS calls first (Apple does not document their order); the pop then finds nothing
+    // left to give back.
+    [_desktop appWasLeft];
     if([self.navigationController.topViewController isKindOfClass:FHDesktopController.class])[self.navigationController popToViewController:self animated:NO];
     if(!_run || !session){[self disconnect];return;}
     __weak FHComputersController* weak=self;
