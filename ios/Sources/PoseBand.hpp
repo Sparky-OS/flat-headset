@@ -9,9 +9,11 @@ class PoseBand {
 public:
     struct Labels {
         virtual ~Labels()=default;
-        // The band's three lines: the state's text, the source and its rate, the recenter line.
+        // The band's three lines: the state's text, the source and its rate, and (round 8) the menu's line: the volume
+        // buttons open the menu, each press also changing the phone's volume, or that the volume cannot be read.
         virtual void show(pose::StatusText text,std::uint16_t source,std::uint16_t rate)=0;
-        // Nothing drawn while tracking works (row 1090, "In the final version no texts ok?"); the rows keep their tap.
+        // Nothing drawn while tracking works (row 1090, "In the final version no texts ok?"). The band takes no touch since
+        // round 8: the menu recenters (settled point 6 of continuation 8).
         virtual void setQuiet(bool quiet)=0;
     };
     // A status from the pose channel: kept, and shown at once when the labels exist, or when they are attached (a status
