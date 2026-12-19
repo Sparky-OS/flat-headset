@@ -194,6 +194,27 @@ int main() {
         check(saved(two,made("Third"),replaced)==Reason::None,"a third profile is added");
         check(profilesText(two).find("}"" ,\n\n\t ""{")!=std::string::npos,"the person's own spacing between two profiles is kept after a save");
     });
+    // Round 8, R6-4 of the second reading: a save keeps the file's own bytes before the list and after it (the members'
+    // order, their spacing, line ends), as read; only the byte-order mark is not written (RFC 8259, 8.1).
+    isolated("a save keeps the file's own top level",[]{
+        const std::string head="\xef\xbb\xbf{ \"profiles\"\t:\r\n  [",after="\r\n ,\"version\" : 1 ,\r\n\"format\":\"flatheadset-viewer-profiles\"\r\n}\r\n";
+        const std::string text=head+"1 ,\t\n\r 2\r\n]"+after;
+        try {
+            auto f=readProfiles(text);
+            std::string written;ProfileFile back;
+            if(saveAndRead(f,"Added",written,back)) {
+                const std::string kept=head.substr(3);
+                check(written.compare(0,kept.size(),kept)==0,"the bytes before the list are the file's own, the mark left out (got \""+written.substr(0,kept.size())+"\")");
+                check(written.size()>=after.size() && written.compare(written.size()-after.size(),after.size(),after)==0,
+                      "the bytes after the list are the file's own (got \""+written.substr(written.size()>after.size()+8?written.size()-after.size()-8:0)+"\")");
+                check(written.find("1 ,\t\n\r 2")!=std::string::npos && has(back,"Added") && back.skipped.size()==2,"the entries keep their spacing, and the added profile is read back");
+            }
+            auto unchanged=readProfiles(text);
+            check(profilesText(unchanged)==text.substr(3),"a file saved without a change is its own bytes, the mark left out");
+            auto empty=readProfiles("{\"format\":\"flatheadset-viewer-profiles\",\n \"version\":1,\n \"profiles\":[ ]\n}");
+            check(profilesText(empty)=="{\"format\":\"flatheadset-viewer-profiles\",\n \"version\":1,\n \"profiles\":[ ]\n}","an empty list keeps its own bytes too");
+        } catch(const FileFault& fault){check(false,std::string("the file is refused whole: ")+fault.what());}
+    });
     // Round 6, finding 8: a curve set by hand outside the buttons' range (-0.20 to +0.30) moves only toward the range, so
     // "Bow lines inward" never bows them less inward (and the reverse); a press away from it changes nothing and is said.
     isolated("a hand-made curve outside the buttons' range",[]{

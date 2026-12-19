@@ -4,9 +4,18 @@
 // The computer's clock runs 3 s ahead of the phone's. KRdp's canonical head orientation (look -Z, up +Y) is compared with
 // the head path the motion file was made from. Red controls: KRdp told mounting 3, quaternions sent w first, and the
 // attitude turned the other way; each must miss the path.
+// Continuation 8, MENU_KEY (docs/pose-channel-menu-keys.md): the same run with a phone that offers the menu keys and KRdp
+// as it is (a computer without them), with the rig's stand-in for a computer that has them (Tests/MenuKeyStandIn.hpp,
+// between KRdp and the phone), and with a phone that does not offer them; each session must be the plain run's. What an
+// older phone does with a MENU_KEY a computer sends against the rule, and what KRdp does with one sent to it, are shown.
+// The file also builds against a phone without the menu keys (9fe392d8): every phone there is the old one.
 #include "../Session/Pose.hpp"
+#include "MenuKeyStandIn.hpp"
 #include "MotionFixture.hpp"
 #include "stereotracking/Session.h"
+#if __has_include("../Session/PoseMenuKeys.hpp")
+#define FH_MENU_KEYS 1
+#endif
 #include <cstdlib>
 #include <deque>
 #include <iostream>
@@ -20,8 +29,13 @@ struct Consumer : KRdp::StereoPoseConsumer {
     void invalidateSource(const KRdp::TrackingSource&,KRdp::TrackingReason) noexcept override {++invalidated;}
     void unregisterSource(const KRdp::TrackingSource&) noexcept override {}
 };
-struct Result { std::size_t poses=0,posesAfterRestart=0; double maxError=0; std::uint64_t maxOrigin=0; bool sawStale=false,sawActiveAfterPause=false,sawRecenterPrompt=false,timeMapped=true; unsigned starts=0; };
-Result run(const std::vector<test::MotionSample>& samples,test::Fault fault,std::uint16_t krdpMount) {
+struct Result { std::size_t poses=0,posesAfterRestart=0; double maxError=0; std::uint64_t maxOrigin=0; bool sawStale=false,sawActiveAfterPause=false,sawRecenterPrompt=false,timeMapped=true; unsigned starts=0;
+    bool offered=false,chosen=false,phoneClosed=false,refusedInvalid=false; std::uint64_t keysSent=0,keysDelivered=0; };
+// MENU: the phone has the menu (it offers the menu keys). STANDIN: the stand-in computer sits between KRdp and the phone
+// and presses up for 0.6 s at 3 s and down briefly at 4 s; REGARDLESS: it sends them even where the session did not
+// choose them.
+struct Way { bool menu=false,standIn=false,regardless=false; };
+Result run(const std::vector<test::MotionSample>& samples,test::Fault fault,std::uint16_t krdpMount,Way way={}) {
     const std::uint64_t offset=3000000000ULL;
     std::uint64_t phone=5000000000ULL;
     std::deque<std::vector<std::uint8_t>> toPc,toPhone;
@@ -31,6 +45,7 @@ Result run(const std::vector<test::MotionSample>& samples,test::Fault fault,std:
     st::Session pc(grant,42,{60,15,krdpMount},7,consumer,[&](std::span<const uint8_t> b){toPhone.emplace_back(b.begin(),b.end());return true;},phone+offset);
     test::FixtureSensor sensor(samples,fault);
     Result result;bool paused=false;
+    test::MenuKeySender standIn;
     pose::Client client(sensor,[&](const std::vector<std::uint8_t>& m){toPc.push_back(m);return true;},
         [&](pose::State s,pose::Reason r){
             if(pose::statusText(s,r)==pose::StatusText::Stale)result.sawStale=true;
@@ -38,18 +53,35 @@ Result run(const std::vector<test::MotionSample>& samples,test::Fault fault,std:
             // A restarted sensor has a new source epoch: KRdp asks for a recenter (SensorRestarted), as on Android.
             if(paused && r==pose::Reason::SensorRestarted && pose::statusText(s,r)==pose::StatusText::Recenter)result.sawRecenterPrompt=true;
         },[&]{return phone;},{9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9},{5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5});
+#ifdef FH_MENU_KEYS
+    if(way.menu)client.acceptMenuKeys([&](const pose::MenuKeyEvent&){++result.keysDelivered;});
+#endif
     client.setResumed(true);client.open();
     for(int ms=0;ms<12000 && !client.closed() && !pc.closed();++ms) {
         phone+=1000000ULL;
         if(ms==6000)client.requestRecenter();
         if(ms==9000){client.setResumed(false);paused=true;}
         if(ms==9500)client.setResumed(true);
-        if(ms==9800)client.requestRecenter(); // The person, told "Face forward and recenter", taps the band.
+        if(ms==9800)client.requestRecenter(); // The person, told "Face forward and recenter", recenters.
         sensor.feed(client,phone);client.pump();
-        while(!toPc.empty()){auto m=std::move(toPc.front());toPc.pop_front();pc.receive(m,phone+offset);}
+        while(!toPc.empty()){auto m=std::move(toPc.front());toPc.pop_front();if(way.standIn)standIn.fromPhone(m.data(),m.size());pc.receive(m,phone+offset);}
         pc.tick(phone+offset);
-        while(!toPhone.empty()){auto m=std::move(toPhone.front());toPhone.pop_front();client.receive(m.data(),m.size(),phone);}
+        while(!toPhone.empty()) {
+            auto m=std::move(toPhone.front());toPhone.pop_front();
+            if(way.standIn)m=standIn.toPhone(m.data(),m.size());
+            client.receive(m.data(),m.size(),phone);
+        }
+        if(way.standIn && (ms==3000 || ms==3600 || ms==4000 || ms==4100)) {
+            using K=test::MenuKeySender::Key;
+            const auto key=standIn.key(ms<4000?K::Up:K::Down,ms==3000 || ms==4000,phone+offset,way.regardless);
+            if(!key.empty())client.receive(key.data(),key.size(),phone);
+        }
     }
+    // Offered and chosen as the stand-in computer saw them, or, with KRdp alone, as the phone's own facts say.
+    result.offered=standIn.offered();result.chosen=standIn.chosen();result.keysSent=standIn.sent();result.phoneClosed=client.closed();
+#ifdef FH_MENU_KEYS
+    if(!way.standIn){result.offered=client.facts().menuKeysOffered;result.chosen=client.facts().menuKeysSelected;}
+#endif
     result.poses=consumer.poses.size();result.starts=sensor.starts();
     if(std::getenv("POSE_LOOPBACK_SECONDS")) {
         std::array<unsigned,13> perSecond{};
@@ -69,6 +101,10 @@ Result run(const std::vector<test::MotionSample>& samples,test::Fault fault,std:
     if(client.closed())std::cerr<<"note: the phone's channel closed during the run\n";
     return result;
 }
+bool sameSession(const Result& a,const Result& b) {
+    return a.poses==b.poses && a.posesAfterRestart==b.posesAfterRestart && a.maxError==b.maxError && a.maxOrigin==b.maxOrigin && a.sawStale==b.sawStale
+        && a.sawActiveAfterPause==b.sawActiveAfterPause && a.sawRecenterPrompt==b.sawRecenterPrompt && a.timeMapped==b.timeMapped && a.starts==b.starts && a.phoneClosed==b.phoneClosed;
+}
 }
 int main(int argc,char** argv) {
     if(argc!=2){std::cerr<<"usage: pose-loopback-test head-motion.rec\n";return 2;}
@@ -81,6 +117,29 @@ int main(int argc,char** argv) {
     if(green.maxOrigin!=3){std::cerr<<"FAIL: the phone's two recenters did not start origins 2 and 3\n";++failures;}
     if(!green.sawStale || !green.sawActiveAfterPause || green.starts!=2){std::cerr<<"FAIL: pause and resume were not told, or the sensor did not restart\n";++failures;}
     if(!green.sawRecenterPrompt || green.posesAfterRestart<100){std::cerr<<"FAIL: after the restart KRdp did not ask for a recenter, or took no pose after it\n";++failures;}
+    // MENU_KEY, continuation 8: each session as the plain one; the keys only where both sides have them.
+    auto menuSay=[&](const char* name,const Result& r){say(name,r);std::cout<<"  menu keys: offered "<<(r.offered?"yes":"no")<<", chosen "<<(r.chosen?"yes":"no")
+        <<", sent "<<r.keysSent<<", delivered "<<r.keysDelivered<<", phone channel "<<(r.phoneClosed?"closed":"open")<<"\n";};
+    const auto phoneWithMenu=run(samples,test::Fault::None,1,{true,false,false});menuSay("a phone with the menu, KRdp as it is",phoneWithMenu);
+    if(!sameSession(green,phoneWithMenu) || phoneWithMenu.chosen){std::cerr<<"FAIL: a phone that offers the menu keys changed KRdp's session\n";++failures;}
+    const auto withStandIn=run(samples,test::Fault::None,1,{true,true,false});menuSay("a phone with the menu, the stand-in computer with the menu keys",withStandIn);
+    if(!sameSession(green,withStandIn)){std::cerr<<"FAIL: the menu keys changed the session\n";++failures;}
+    if(!withStandIn.offered || !withStandIn.chosen || withStandIn.keysSent!=4 || withStandIn.keysDelivered!=4){std::cerr<<"FAIL: the four keys did not reach the phone's menu\n";++failures;}
+    const auto oldPhone=run(samples,test::Fault::None,1,{false,true,false});menuSay("a phone without the menu, the stand-in computer with the menu keys",oldPhone);
+    if(!sameSession(green,oldPhone) || oldPhone.offered || oldPhone.chosen || oldPhone.keysSent!=0){std::cerr<<"FAIL: a phone without the menu keys was sent one or its session changed\n";++failures;}
+    // What a phone without the capability does with a MENU_KEY all the same: it refuses it, and its channel ends.
+    const auto broken=run(samples,test::Fault::None,1,{false,true,true});menuSay("a phone without the menu, a computer sending MENU_KEY against the rule",broken);
+    if(!broken.phoneClosed || broken.keysSent==0){std::cerr<<"FAIL: the phone without the menu keys took a MENU_KEY\n";++failures;}
+    // What KRdp does with a MENU_KEY sent to it (the direction is the computer's to the phone only): it fails the session.
+    {
+        Consumer consumer;KRdp::TrackingGrant grant;grant.peerToken=42;grant.remoteInputApproved=true;grant.active=std::make_shared<std::atomic_bool>(true);
+        std::vector<std::vector<std::uint8_t>> out;
+        st::Session pc(grant,42,{60,15,1},7,consumer,[&](std::span<const uint8_t> b){out.emplace_back(b.begin(),b.end());return true;},1000);
+        std::vector<std::uint8_t> key(40,0);const char magic[4]={'S','D','P','1'};std::copy(magic,magic+4,key.begin());key[4]=1;key[6]=7;key[8]=40;key[32]=1;key[34]=1;
+        const bool taken=pc.receive(key,2000);
+        std::cout<<"KRdp given a MENU_KEY: "<<(taken?"taken":"refused")<<", session "<<(pc.closed()?"closed":"open")<<", its last message type "<<(out.empty()?0:out.back()[6])<<"\n";
+        if(taken || !pc.closed()){std::cerr<<"FAIL: KRdp took a MENU_KEY\n";++failures;}
+    }
     for(const auto& [name,fault,mount]:{std::tuple{"red, KRdp told mounting 3",test::Fault::None,std::uint16_t(3)},
                                          std::tuple{"red, quaternion w first",test::Fault::WFirst,std::uint16_t(1)},
                                          std::tuple{"red, attitude turned reference to device",test::Fault::Inverse,std::uint16_t(1)}}) {

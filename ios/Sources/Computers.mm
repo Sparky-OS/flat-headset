@@ -9,6 +9,7 @@
 #include "../Session/SessionLog.hpp"
 #include "../Session/PoseLink.hpp"
 #include "CatchSettings.hpp"
+#include "OsdMenu.hpp"
 #include <netdb.h>
 #include <algorithm>
 #include <atomic>
@@ -85,9 +86,11 @@ void requireSharedTrust(NSString* group,const std::string& peer,const SharedTrus
 struct Run {
     std::atomic<bool> canceled{false}, approved{false}, leaving{false};std::atomic<int> action{0};std::mutex mutex;int fd=-1;
     std::shared_ptr<RdpSession> rdp;
-    // Under MUTEX: the Catch settings read at the latest Catch, and iStereoVR's pose link of the running session.
+    // Under MUTEX: the Catch settings read at the latest Catch, and iStereoVR's pose link of the running session with the
+    // menu keys its computer sends (MENU_KEY, round 8), which the desktop screen applies to its menu.
     CatchSettings settings;
     std::shared_ptr<PoseLink> pose;
+    std::shared_ptr<osd::MessageKeys> menuKeys;
     void stopRdp(){std::shared_ptr<RdpSession> session;{std::lock_guard<std::mutex> lock(mutex);session=rdp;}if(session)session->stop();}
     void stop(){canceled=true;approved=false;stopRdp();std::lock_guard<std::mutex> lock(mutex);if(fd>=0)shutdown(fd,SHUT_RDWR);}
     void closeSocket(){std::lock_guard<std::mutex> lock(mutex);if(fd>=0){close(fd);fd=-1;}}
@@ -230,7 +233,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     if(_run){std::lock_guard<std::mutex> lock(_run->mutex);session=session || _run->rdp!=nullptr;}
     SessionLog::shared().write(session?"the app was left (Home button or another app): the desktop session stops":"the app was left: the link to the computer closes");
     _wasInBackground=YES;
-    if(self.navigationController.topViewController!=self)[self.navigationController popToViewController:self animated:NO];
+    // Round 8, R6-2: only the desktop screen goes (its session stops below). The Custom viewer page stays as it is, with
+    // any change not saved yet: iOS gives an app no moment to ask at the Home button, a lock or a call, so nothing is
+    // asked and nothing is lost; if iOS ends the app meanwhile, the page's unsaved state goes with it (ios/README.md).
+    if([self.navigationController.topViewController isKindOfClass:FHDesktopController.class])[self.navigationController popToViewController:self animated:NO];
     if(!_run || !session){[self disconnect];return;}
     __weak FHComputersController* weak=self;
     _leaving=[UIApplication.sharedApplication beginBackgroundTaskWithName:@"Stop the desktop session" expirationHandler:^{
@@ -257,7 +263,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     ++_generation;if(_run)_run->stop();_run.reset();[_browser stop];
     for(NSNetService* service in _services){service.delegate=nil;[service stop];}
     [_services removeAllObjects];[_peers removeAllObjects];[self.tableView reloadData];
-    if(self.presentedViewController)[self dismissViewControllerAnimated:NO completion:nil];_status.text=NSLocalizedString(@"disconnected",nil);
+    // Round 8, R6-2: only this screen's own questions go; a question of a page above it (the Custom viewer's name for Save
+    // profile, its replace question) stays with what the person typed.
+    if(self.presentedViewController && self.navigationController.topViewController==self)[self dismissViewControllerAnimated:NO completion:nil];
+    _status.text=NSLocalizedString(@"disconnected",nil);
 }
 // Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
 - (void)catchDesktop {
@@ -370,13 +379,13 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             auto publish=[&](SessionStatus status){
                 __weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;
                 std::shared_ptr<Frames> frames;std::shared_ptr<DecoderChoice> choice;std::shared_ptr<HeadsetVideo> headset;
-                std::shared_ptr<PoseLink> poseLink;CatchSettings settings;
+                std::shared_ptr<PoseLink> poseLink;std::shared_ptr<osd::MessageKeys> menuKeys;CatchSettings settings;
                 SessionLog::shared().write(std::string("status: ")+statusName(status));
                 // HEVC that could not be used ends the session with its reason, and "Use H.264" is offered after going back.
                 NSString* codecFailed=status==SessionStatus::Failed && failure==RdpSession::Failure::Codec?
                     [NSString stringWithFormat:NSLocalizedString(@"headset_hevc_failed",nil),text(codecReason)]:nil;
                 NSString* failed=status==SessionStatus::Failed?failureMessage(codecFailed?:failureText(failure),failureName):nil;
-                {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();headset=run->rdp->headsetVideo();}poseLink=run->pose;settings=run->settings;}
+                {std::lock_guard<std::mutex> lock(run->mutex);if(run->rdp){frames=run->rdp->frames();choice=run->rdp->decoderChoice();headset=run->rdp->headsetVideo();}poseLink=run->pose;menuKeys=run->menuKeys;settings=run->settings;}
                 dispatch_async(dispatch_get_main_queue(), ^{
                     FHComputersController* strong=recipient;if(!strong || strong->_generation!=epoch || task->canceled)return;
                     NSString* message=failed?:sessionText(status);strong->_status.text=message;
@@ -385,7 +394,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     if(running && frames && frames->active() && !strong->_desktop && strong.navigationController.topViewController==strong) {
                         FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer headset:headset catchSettings:settings];
                         desktop.onStop=^{task->stopRdp();task->action=5;};strong->_desktop=desktop;
-                        if(poseLink){[desktop usePose:poseLink];[desktop showPoseState:strong->_poseState reason:strong->_poseReason source:strong->_poseSource rate:strong->_poseRate];}
+                        if(poseLink){[desktop usePose:poseLink menuKeys:menuKeys];[desktop showPoseState:strong->_poseState reason:strong->_poseReason source:strong->_poseSource rate:strong->_poseRate];}
                         __weak FHComputersController* owner=strong;
                         desktop.onCodecNotice=^(NSString* notice){FHComputersController* o=owner;if(o)o->_codecNotice=notice;};
                         [strong.navigationController pushViewController:desktop animated:NO];
@@ -433,7 +442,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                         checkTrust();
                         // The codec is read at each grant, so a change applies from the next desktop caught.
                         // iStereoVR: Core Motion behind the pose channel, in the same RDP session (Session/PoseLink.hpp).
-                        std::shared_ptr<PoseLink> poseLink;
+                        std::shared_ptr<PoseLink> poseLink;std::shared_ptr<osd::MessageKeys> menuKeys;
                         if(tracked) {
                             CatchSettings settings;{std::lock_guard<std::mutex> lock(run->mutex);settings=run->settings;}
                             NSString* record=nil;
@@ -453,13 +462,18 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                                 });
                             });
                             *link=poseLink;
+                            // Round 8: the menu takes the keys of the computer's controller (MENU_KEY on the pose channel,
+                            // docs/pose-channel-menu-keys.md), so HELLO offers them; set before the channel can open. The
+                            // pose worker hands each key to this queue; the desktop screen applies them on its menu timer.
+                            menuKeys=std::make_shared<osd::MessageKeys>();
+                            poseLink->setMenuKeys([menuKeys](const pose::MenuKeyEvent& e){menuKeys->push(e.key==pose::MenuKeyCode::Up?osd::Key::Up:osd::Key::Down,e.pressed,e.cancelled);});
                         }
                         auto session=std::make_shared<RdpSession>(std::move(grant),[FHViewerSettings codec],HeadsetVideo::DecoderFactory{},poseLink);
                         {std::lock_guard<std::mutex> lock(run->mutex);
                             // Forget/background may race the reply. Publish and start under
                             // the same lock that stopRdp uses to obtain the active adapter.
                             if(!run->approved || run->canceled){control.revoke();authorized=false;session->stop();continue;}
-                            run->rdp=session;run->pose=poseLink;session->start();
+                            run->rdp=session;run->pose=poseLink;run->menuKeys=menuKeys;session->start();
                         }
                     }
                     const auto status=control.status();

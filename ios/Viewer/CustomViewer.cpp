@@ -416,6 +416,9 @@ ProfileFile readProfiles(const std::string& text) {
         slot.skipped=true;slot.index=out.skipped.size();out.order.push_back(slot);out.skipped.push_back(std::move(skipped));
     }
     if(!entries.empty()){out.tailFromFile=true;out.tail=text.substr(entries.back().end,list->end-1-entries.back().end);}
+    else{out.tailFromFile=true;out.tail=text.substr(list->begin+1,list->end-1-(list->begin+1));}
+    // Round 8, R6-4: the bytes before the list and after it, as read (the mark left out), for a save.
+    out.topFromFile=true;out.head=text.substr(mark,list->begin+1-mark);out.after=text.substr(list->end);
     return out;
 }
 namespace {
@@ -427,7 +430,7 @@ Json profileJson(const Profile& p) {
 }
 }
 std::string profilesText(const ProfileFile& file) {
-    std::string out="{\n  \"format\": \"flatheadset-viewer-profiles\",\n  \"version\": 1,\n  \"profiles\": [";
+    std::string out=file.topFromFile?file.head:"{\n  \"format\": \"flatheadset-viewer-profiles\",\n  \"version\": 1,\n  \"profiles\": [";
     std::size_t written=0;
     std::vector<bool> usedProfile(file.profiles.size()),usedSkipped(file.skipped.size());
     // The bytes before an entry: those it was read with (round 6, finding 11), when they fit its place (a comma before
@@ -452,7 +455,8 @@ std::string profilesText(const ProfileFile& file) {
     }
     for(std::size_t k=0;k<file.profiles.size();++k)if(!usedProfile[k])good(k,nullptr);
     for(std::size_t k=0;k<file.skipped.size();++k)if(!usedSkipped[k])put(nullptr,file.skipped[k].raw);
-    out+=!written?"]\n}\n":(file.tailFromFile?file.tail:std::string("\n  "))+"]\n}\n";
+    out+=file.tailFromFile?file.tail:std::string(written?"\n  ":"");
+    out+=file.topFromFile?"]"+file.after:std::string("]\n}\n");
     return out;
 }
 Reason writable(const ProfileFile& file,std::string& text,long long* at) {

@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Message de pose invalide";
 "stereopose_recenter" = "Regardez devant et recentrez";
 "stereopose_disconnected" = "PC déconnecté";
-"stereopose_recenter_action" = "Touchez ici pour recentrer";
 "stereopose_pc_missing" = "Récepteur de pose du PC indisponible";
 "stereopose_source_game" = "Rotation sans boussole · %d Hz";
 "stereopose_source_compass" = "Cap de boussole · %d Hz";

@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Invalid pose message";
 "stereopose_recenter" = "Face forward and recenter";
 "stereopose_disconnected" = "PC disconnected";
-"stereopose_recenter_action" = "Tap here to recenter";
 "stereopose_pc_missing" = "PC pose receiver unavailable";
 "stereopose_source_game" = "Game rotation vector · %d Hz";
 "stereopose_source_compass" = "Compass heading · %d Hz";
@@ -95,7 +94,7 @@
 "custom_curve_end_inward" = "The lines bow no further inward: this is the curve’s end.";
 "custom_curve_end_outward" = "The lines bow no further outward: this is the curve’s end.";
 "custom_name_invalid" = "Use a name of 1 to 64 characters.";
-"custom_full" = "The profiles file holds 100 viewer profiles, the most it can, counting those made on other phones, those made for the other side and those that cannot be used. To replace one, save under the name of a profile made on this phone for this side; or remove one from viewer-profiles.json in the Files app (On My iPhone, Flat Headset).";
+"custom_full" = "The profiles file holds %@ entries and takes at most 100, counting those made on other phones, those made for the other side and those that cannot be used. To replace one, save under the name of a profile made on this phone for this side; or remove entries from viewer-profiles.json in the Files app (On My iPhone, Flat Headset) until fewer than 100 are left.";
 "custom_reason_write" = "it gave no reason.";
 "custom_save_no_folder" = "The profile could not be saved: this app’s folder on the phone was not found. Nothing was written; the viewer you set is still on this page.";
 "custom_save_refused" = "The profile was not saved: %@. Nothing was written; the viewer you set is still on this page.";
@@ -128,7 +127,7 @@
 "custom_other_panel" = "The viewer profile “%@” was made on a screen of another size. Make a Custom viewer on this phone.";
 "custom_other_phone" = "The viewer profile “%@” was made on another phone model with a screen of this size. Make a Custom viewer on this phone.";
 "custom_other_orientation" = "The viewer profile “%@” was made with the phone turned the other way round in the viewer. Turn the phone around, or make a Custom viewer for this side.";
-"custom_reason_file_json_at" = "the file is not JSON (reading stopped at byte %@)";
+"custom_reason_file_json_at" = "the file is not JSON (reading stopped at byte %@, counting the first byte as 1)";
 "custom_profiles_skipped_more" = "and %@ more are kept as they are.";
 "custom_leave_question" = "Leave without saving this viewer?";
 "custom_leave" = "Leave";
@@ -136,3 +135,10 @@
 "custom_reset_note" = "This profile’s pictures are too small for this page, so it starts from the whole screen; saving under its name replaces the profile.";
 "custom_curve_beyond_inward" = "This curve is past the buttons’ end of -0.20: Bow lines outward steps it back.";
 "custom_curve_beyond_outward" = "This curve is past the buttons’ end of +0.30: Bow lines inward steps it back.";
+"osd_recenter" = "Recenter";
+"osd_brightness" = "Brightness";
+"osd_brightness_level" = "Brightness %@%%";
+"osd_volume_band" = "Volume buttons open the menu. Each press also changes the phone’s volume.";
+"osd_volume_unreadable" = "The phone’s volume cannot be read now, so the volume buttons cannot open the menu.";
+"osd_up_not_seen" = "Volume up is not seen near the top of the volume: press volume down until this line goes.";
+"osd_down_not_seen" = "Volume down is not seen near the bottom of the volume: press volume up until this line goes.";

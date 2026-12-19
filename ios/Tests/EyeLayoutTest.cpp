@@ -10,7 +10,7 @@ using namespace flatheadset;
 int main() {
     int failures=0;
     auto check=[&](bool ok,const std::string& what){if(!ok){std::fprintf(stderr,"FAIL %s\n",what.c_str());++failures;}};
-    const char* names[]={"status","decoder question","codec notice","pose band"};
+    const char* names[]={"status","decoder question","codec notice","pose band","menu"};
     for(const auto [width,height]:{std::pair{736.0,414.0},std::pair{1920.0,1080.0}}) {
         for(const auto element:EyeElements) {
             const auto [left,right]=inBothEyes(element,width,height);

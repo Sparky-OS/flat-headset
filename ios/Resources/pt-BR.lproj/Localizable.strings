@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Mensagem de orientação inválida";
 "stereopose_recenter" = "Olhe à frente e recentralize";
 "stereopose_disconnected" = "PC desconectado";
-"stereopose_recenter_action" = "Toque aqui para recentralizar";
 "stereopose_pc_missing" = "Receptor de orientação do PC indisponível";
 "stereopose_source_game" = "Rotação sem bússola · %d Hz";
 "stereopose_source_compass" = "Direção da bússola · %d Hz";

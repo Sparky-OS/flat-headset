@@ -9,16 +9,18 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include "PoseMenuKeys.hpp"
 #include "RateMeter.hpp"
 // KRdp's pose channel, "Sparky.StereoDroid.Pose.1", as the Android receiver speaks it (StereoPoseController.java and
-// PoseWire.java of the Android arm): taken as it is, with no field changed or added. Every message has a 32-byte
+// PoseWire.java of the Android arm): taken as it is, with one addition behind a capability, MENU_KEY (PoseMenuKeys.hpp,
+// docs/pose-channel-menu-keys.md); a phone that does not offer it sends and accepts today's bytes. Every message has a 32-byte
 // little-endian envelope: "SDP1", u16 version 1, u16 type, u32 total length, u32 epoch, u64 sequence, u64 time in ns;
 // at most 4096 bytes. This is the iPhone's side; the sensor is an interface (Core Motion on the phone, a recorded
 // motion file on the host), and every time is the phone's own clock in nanoseconds, the clock its readings carry.
 namespace flatheadset::pose {
 inline constexpr const char* ChannelName="Sparky.StereoDroid.Pose.1";
 inline constexpr std::size_t MaxMessage=4096;
-enum class Type : std::uint16_t { Hello=1, Select=2, Pose=3, ClockRequest=4, ClockResponse=5, Status=6 };
+enum class Type : std::uint16_t { Hello=1, Select=2, Pose=3, ClockRequest=4, ClockResponse=5, Status=6, MenuKey=MenuKeyType };
 enum class State : std::uint16_t { Pending, Active, Paused, Unavailable, Error, Stopped };
 enum class Reason : std::uint16_t { None, NoSensor, UnsupportedVersion, PermissionDenied, CameraUnavailable, EncoderUnavailable,
     TrackerUnavailable, TimingUnavailable, StaleInput, InvalidMessage, CalibrationRequired, PeerDisconnected, SensorRestarted };
@@ -26,15 +28,17 @@ enum class Reason : std::uint16_t { None, NoSensor, UnsupportedVersion, Permissi
 inline constexpr std::uint16_t GameRotationVector=15, RotationVector=11;
 struct Message { Type type; std::uint32_t epoch; std::uint64_t sequence, timeNs; std::vector<std::uint8_t> payload; };
 std::vector<std::uint8_t> encode(Type type,std::uint32_t epoch,std::uint64_t sequence,std::uint64_t timeNs,const std::vector<std::uint8_t>& payload);
-// The phone receives SELECT, CLOCK_REQUEST and STATUS only, framed across reads, with PoseWire.receive's rules.
+// The phone receives SELECT, CLOCK_REQUEST and STATUS only, framed across reads, with PoseWire.receive's rules; and
+// MENU_KEY with its 8-byte payload, only once the phone has offered the menu keys (acceptMenuKeys), as today otherwise.
 class Framer {
 public:
+    void acceptMenuKeys(bool accept){menuKeys_=accept;}
     // False at the first malformed byte; the framing then stays failed. UNSUPPORTED is set for another version.
     bool feed(const std::uint8_t* data,std::size_t size,std::vector<Message>& out,bool& unsupported);
 private:
     std::array<std::uint8_t,MaxMessage> storage_{};
     std::size_t used_=0,expected_=32;
-    bool failed_=false;
+    bool failed_=false,menuKeys_=false;
 };
 // Finite, and its norm within 1 % of one (KRdp's and PoseWire's bound).
 bool validQuaternion(const std::array<float,4>& xyzw);
@@ -70,9 +74,14 @@ public:
     using Writer=std::function<bool(const std::vector<std::uint8_t>&)>;
     using Listener=std::function<void(State,Reason)>;
     using Clock=std::function<std::uint64_t()>;
+    using MenuKeys=std::function<void(const MenuKeyEvent&)>;
     Client(Sensor& sensor,Writer writer,Listener listener,Clock clock,std::array<std::uint8_t,16> nonce,std::array<std::uint8_t,16> bootNonce);
     ~Client();
     Client(const Client&)=delete;
+    // Before open: the phone has the on-screen menu and takes the computer's menu keys (MENU_KEY). HELLO then offers the
+    // capability, and each key the computer sends goes to KEYS from the worker's pump, under the client's lock. Without it
+    // HELLO and every rule are today's.
+    void acceptMenuKeys(MenuKeys keys);
     // The channel opened: HELLO goes out (its time is the phone's clock).
     void open();
     // Bytes from the computer, received at RECEIVEDNS on the phone's clock. False: malformed; the next pump tells and closes.
@@ -86,7 +95,8 @@ public:
     // The channel closed or the session ends: the sensor is released.
     void close();
     bool closed() const;
-    struct Facts { bool selected=false; std::uint16_t source=0,rate=0,mounting=0; std::uint32_t epoch=0,sourceEpoch=0; std::uint64_t published=0; };
+    struct Facts { bool selected=false; std::uint16_t source=0,rate=0,mounting=0; std::uint32_t epoch=0,sourceEpoch=0; std::uint64_t published=0;
+        bool menuKeysOffered=false,menuKeysSelected=false; std::uint64_t menuKeys=0; };
     Facts facts() const;
     // The selected source and rate without the client's lock: the listener runs under that lock, so a listener that
     // needs them (the iPhone's status band) reads them here; facts() from a listener would deadlock.
@@ -105,6 +115,10 @@ private:
     std::mutex latestMutex_;
     std::optional<Reading> latest_;
     Framer framer_;
+    MenuKeys menuKeys_;
+    MenuKeyOrder keyOrder_;
+    bool menuKeysSelected_=false;
+    std::uint64_t menuKeysReceived_=0;
     std::deque<Control> controls_;
     bool stopped_=false,selected_=false,resumed_=false,wasResumed_=false,lifecycleChanged_=true,recenterRequested_=false;
     bool protocolFailed_=false,sensorRunning_=false,haveIncoming_=false;
@@ -126,5 +140,6 @@ private:
     void startSensor();
     void stopSensor();
     void closeLocked();
+    void menuKey(const Control& control);
 };
 }

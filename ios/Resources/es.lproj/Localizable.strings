@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Mensaje de orientación no válido";
 "stereopose_recenter" = "Mira al frente y vuelve a centrar";
 "stereopose_disconnected" = "PC desconectado";
-"stereopose_recenter_action" = "Toca aquí para volver a centrar";
 "stereopose_pc_missing" = "Receptor de orientación del PC no disponible";
 "stereopose_source_game" = "Rotación sin brújula · %d Hz";
 "stereopose_source_compass" = "Rumbo de la brújula · %d Hz";

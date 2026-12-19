@@ -14,9 +14,10 @@ enum class EyeElement {
     Status,          // "Waiting for the desktop picture…", "Software decoding…", every session status and failure.
     DecoderQuestion, // The hardware decoder failed: the question the person answers with the buttons.
     CodecNotice,     // HEVC not offered, or not usable on this phone: H.264 is shown.
-    PoseBand,        // iStereoVR: the head tracking state, its source and rate, and the recenter line.
+    PoseBand,        // iStereoVR: the head tracking state, its source and rate, and the volume buttons line (round 8).
+    Menu,            // iStereoVR's on-screen menu (OsdMenu.hpp): recenter and brightness, only while it is open.
 };
-inline constexpr std::array<EyeElement,4> EyeElements{EyeElement::Status,EyeElement::DecoderQuestion,EyeElement::CodecNotice,EyeElement::PoseBand};
+inline constexpr std::array<EyeElement,5> EyeElements{EyeElement::Status,EyeElement::DecoderQuestion,EyeElement::CodecNotice,EyeElement::PoseBand,EyeElement::Menu};
 // The element's place inside one eye, in fractions of that eye's width and the panel's height.
 inline EyeRect eyePlace(EyeElement element) {
     switch(element) {
@@ -27,6 +28,8 @@ inline EyeRect eyePlace(EyeElement element) {
         case EyeElement::CodecNotice:return {0.06,0.08,0.88,0.28};
         // As the Android arm's PoseStatusView: a band along the bottom, 12 points in from each eye's sides.
         case EyeElement::PoseBand:return {0.03,0.83,0.94,0.17};
+        // In the middle of each eye's picture, above the band (round 7; our placement).
+        case EyeElement::Menu:return {0.20,0.27,0.60,0.42};
     }
     return {};
 }

@@ -20,6 +20,7 @@ PoseLink::PoseLink(std::shared_ptr<pose::Sensor> sensor,pose::Client::Clock cloc
     worker_=std::thread([this]{run();});
 }
 PoseLink::~PoseLink(){stop();}
+void PoseLink::setMenuKeys(pose::Client::MenuKeys keys){std::lock_guard<std::mutex> lock(mutex_);menuKeys_=std::move(keys);}
 bool PoseLink::opened(const void* channel,Writer writer) {
     std::shared_ptr<pose::Client> client;
     {
@@ -36,6 +37,7 @@ bool PoseLink::opened(const void* channel,Writer writer) {
             listener_(s,r,source,rate);
         };
         client=std::make_shared<pose::Client>(*sensor_,sent,told,clock_,randomBytes(),bootNonce_);
+        if(menuKeys_)client->acceptMenuKeys(menuKeys_);
         client->setResumed(resumed_);
         std::atomic_store(&client_,client);
     }
