@@ -473,3 +473,20 @@ extern NSString* const NSFileSize;
 @interface UIViewController (FHRound5Syntax)
 - (void)setNeedsUpdateOfSupportedInterfaceOrientations;
 @end
+// Round 6: the Custom viewer's page reads every touch itself, shows a button pressed, and holds the navigation's back
+// gestures off while it is shown (SDK names: UIControl's highlighted, UIGestureRecognizer's enabled, UINavigationController's
+// interactivePopGestureRecognizer, NSObject's respondsToSelector: and valueForKey:).
+@interface UIButton (FHRound6Syntax)
+@property BOOL highlighted;
+@end
+@interface UIGestureRecognizer (FHRound6Syntax)
+@property BOOL enabled;
+@end
+@interface UINavigationController (FHRound6Syntax)
+@property(readonly) UIGestureRecognizer* interactivePopGestureRecognizer;
+@end
+@interface NSObject (FHRound6Syntax)
+- (BOOL)respondsToSelector:(SEL)selector;
+- (id)valueForKey:(NSString*)key;
+@end
+SEL NSSelectorFromString(NSString* name);

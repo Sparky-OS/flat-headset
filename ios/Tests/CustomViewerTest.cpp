@@ -264,7 +264,7 @@ int main() {
         std::string text;
         check(writable(file,text)==Reason::None && readOrFail(text).profiles.size()==2,"a file Save would write is read back whole");
         Skipped big;big.number=3;big.reason=Reason::EntryLarge;big.raw="{\"pad\":\""+std::string(MaxFileBytes,'x')+"\"}";
-        file.skipped.push_back(big);file.order.push_back({true,0});
+        file.skipped.push_back(big);Slot slot;slot.skipped=true;slot.index=file.skipped.size()-1;file.order.push_back(slot);
         check(writable(file,text)==Reason::SaveTooLarge,"a save that would make the file larger than the reader takes is refused before writing");
     }
     // 13. The curve buttons (round 4, finding 9): "Bow lines outward" (+1) bows a straight line of the picture further

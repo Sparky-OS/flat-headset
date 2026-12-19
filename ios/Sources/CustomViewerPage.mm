@@ -30,15 +30,26 @@ UILabel* label(CGFloat size,CGFloat smallest) {
     l.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];l.font=[UIFont systemFontOfSize:size];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=smallest/size;
     return l;
 }
+// What each button does; both eyes' copies of a button carry the same one (its tag).
+enum Action : NSInteger { ActGoBack=1, ActScene, ActInward, ActOutward, ActPlace, ActSave, ActStay, ActLeave };
 }
 @interface FHCustomViewerController () <MTKViewDelegate>
 @end
 @implementation FHCustomViewerController {
     std::unique_ptr<custom::Editor> _editor;
-    custom::Geometry _start;
+    // START: what the menu gave; OPENED: what the page opened with, after its own minimum (round 6: "Go back" asks when
+    // the geometry is no longer OPENED).
+    custom::Geometry _start, _opened;
     NSString* _name;
     void (^_saved)(NSString*);
-    BOOL _scene, _failed;
+    BOOL _scene, _failed, _openedSet;
+    // RESET: the profile's pictures were smaller than the page can show, so the page started from the whole panel, which
+    // is said in both eyes until the person changes something (round 6, finding 5). ASKING: "Go back" with work not saved
+    // asks "Leave without saving this viewer?" in both eyes, with "Stay" and "Leave" (round 6, finding 3).
+    BOOL _reset, _asking, _popWasEnabled, _panWasEnabled;
+    // The touch in progress (custom::Touch: a button acts only on a tap) and the buttons it was given, in its order.
+    custom::Touch _touch;
+    NSArray<UIButton*>* _touchButtons;
     MTKView* _metal;
     id<MTLCommandQueue> _queue;
     id<MTLRenderPipelineState> _pipeline;
@@ -52,6 +63,9 @@ UILabel* label(CGFloat size,CGFloat smallest) {
     // The page's whole set of buttons in each eye, in custom::pageRects' order (round 5, N2): a touch on either eye's does the same.
     UIButton* _placeButtons[2][2];
     UIButton* _sceneButtons[2][4];
+    // The question's answers in each eye, at the place page's two places: "Stay" where "Go back" was, so a second tap
+    // there does not leave (round 6).
+    UIButton* _askButtons[2][2];
     NSString* _curveEnd;  // Set when a press found the curve at its end: said in the help until the next press.
     CGFloat _pixelsPerPoint, _zonePixels;
 }
@@ -62,10 +76,13 @@ UILabel* label(CGFloat size,CGFloat smallest) {
 }
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskLandscape;}
 - (BOOL)prefersStatusBarHidden {return YES;}
-- (UIButton*)button:(NSString*)title action:(SEL)action in:(UIView*)parent {
+- (UIButton*)button:(NSString*)title action:(SEL)action tag:(NSInteger)tag in:(UIView*)parent {
     UIButton* b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];
     b.titleLabel.numberOfLines=0;b.titleLabel.textAlignment=NSTextAlignmentCenter;b.backgroundColor=[UIColor colorWithWhite:0.12 alpha:0.9];
     b.titleLabel.font=[UIFont systemFontOfSize:15];b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=13.0/15;
+    // The page reads every touch itself (round 6, finding 3): a button acts only on a tap, and a touch that travels is a
+    // slide wherever it began. The action stays on the button for accessibility's own activation (not seen on a phone).
+    b.tag=tag;b.userInteractionEnabled=NO;
     [b addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];[parent addSubview:b];
     return b;
 }
@@ -84,13 +101,15 @@ UILabel* label(CGFloat size,CGFloat smallest) {
     }
     for(int eye=0;eye<2;++eye){_help[eye]=label(15,12);[self.view addSubview:_help[eye]];_curve[eye]=label(17,13);[self.view addSubview:_curve[eye]];}
     for(int eye=0;eye<2;++eye) {
-        _placeButtons[eye][0]=[self button:NSLocalizedString(@"decoder_go_back",nil) action:@selector(goBack) in:self.view];
-        _placeButtons[eye][1]=[self button:FHText(@"custom_scene_button") action:@selector(showScene) in:self.view];
+        _placeButtons[eye][0]=[self button:NSLocalizedString(@"decoder_go_back",nil) action:@selector(goBack) tag:ActGoBack in:self.view];
+        _placeButtons[eye][1]=[self button:FHText(@"custom_scene_button") action:@selector(showScene) tag:ActScene in:self.view];
         // Named by what straight lines do through the lenses, true at every value (round 4, finding 9).
-        _sceneButtons[eye][0]=[self button:FHText(@"custom_curve_inward") action:@selector(bowInward) in:self.view];
-        _sceneButtons[eye][1]=[self button:FHText(@"custom_curve_outward") action:@selector(bowOutward) in:self.view];
-        _sceneButtons[eye][2]=[self button:FHText(@"custom_place_button") action:@selector(showPlace) in:self.view];
-        _sceneButtons[eye][3]=[self button:FHText(@"custom_save") action:@selector(save) in:self.view];
+        _sceneButtons[eye][0]=[self button:FHText(@"custom_curve_inward") action:@selector(bowInward) tag:ActInward in:self.view];
+        _sceneButtons[eye][1]=[self button:FHText(@"custom_curve_outward") action:@selector(bowOutward) tag:ActOutward in:self.view];
+        _sceneButtons[eye][2]=[self button:FHText(@"custom_place_button") action:@selector(showPlace) tag:ActPlace in:self.view];
+        _sceneButtons[eye][3]=[self button:FHText(@"custom_save") action:@selector(save) tag:ActSave in:self.view];
+        _askButtons[eye][0]=[self button:FHText(@"custom_stay") action:@selector(stay) tag:ActStay in:self.view];
+        _askButtons[eye][1]=[self button:FHText(@"custom_leave") action:@selector(leave) tag:ActLeave in:self.view];
     }
     if(!device){[self fail:@"metal_unavailable"];return;}
     _queue=[device newCommandQueue];id<MTLLibrary> library=[device newDefaultLibrary];
@@ -106,10 +125,28 @@ UILabel* label(CGFloat size,CGFloat smallest) {
 - (void)fail:(NSString*)key {
     _failed=YES;_metal.hidden=YES;
     for(UILabel* l:_help)l.text=NSLocalizedString(key,nil);
-    for(int eye=0;eye<2;++eye){for(UIButton* b:_sceneButtons[eye])b.hidden=YES;_placeButtons[eye][1].hidden=YES;}
+    for(int eye=0;eye<2;++eye){for(UIButton* b:_sceneButtons[eye])b.hidden=YES;for(UIButton* b:_askButtons[eye])b.hidden=YES;_placeButtons[eye][1].hidden=YES;}
 }
-- (void)viewWillAppear:(BOOL)animated {[super viewWillAppear:animated];[self.navigationController setNavigationBarHidden:YES animated:NO];}
-- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];[self.navigationController setNavigationBarHidden:NO animated:NO];}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];[self.navigationController setNavigationBarHidden:YES animated:NO];
+    // The navigation's own ways back leave without the question: the swipe from the screen's leading edge, where the left
+    // border's touch zone is, and on systems that have it a horizontal pan anywhere in the view (Apple's UINavigationController
+    // page: interactivePopGestureRecognizer, interactiveContentPopGestureRecognizer). Both are held off while this page is
+    // shown (round 6); the second is asked for by name, so no system version is assumed. Neither was seen on a phone.
+    UIGestureRecognizer* back=self.navigationController.interactivePopGestureRecognizer;
+    _popWasEnabled=back.enabled;back.enabled=NO;
+    UIGestureRecognizer* pan=[self backPan];
+    _panWasEnabled=pan.enabled;pan.enabled=NO;
+}
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];[self.navigationController setNavigationBarHidden:NO animated:NO];
+    self.navigationController.interactivePopGestureRecognizer.enabled=_popWasEnabled;
+    [self backPan].enabled=_panWasEnabled;
+}
+- (UIGestureRecognizer*)backPan {
+    UINavigationController* navigation=self.navigationController;
+    return [navigation respondsToSelector:NSSelectorFromString(@"interactiveContentPopGestureRecognizer")]?[navigation valueForKey:@"interactiveContentPopGestureRecognizer"]:nil;
+}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;
@@ -123,12 +160,20 @@ UILabel* label(CGFloat size,CGFloat smallest) {
     }
     if(_zonePixels!=custom::PageLinePoints*_pixelsPerPoint) {
         _zonePixels=custom::PageLinePoints*_pixelsPerPoint;
-        // A profile whose pictures are smaller than the pages need (made by hand) is not drawn under the buttons: the page
-        // starts from the whole panel and the log says so; the profile itself stays in the file until a save (round 5, N7).
+        // A profile whose pictures are smaller than the pages need (made by hand, or at Standard's smallest under Display
+        // Zoom) is not drawn under the buttons: the page starts from the whole panel and says so in both eyes, with what
+        // a save does (round 6, finding 5); the profile itself stays in the file until a save (round 5, N7).
         custom::Geometry g=_editor->geometry();
-        if(!custom::pageFits(g,_zonePixels)){SessionLog::shared().write("custom viewer: the profile's pictures are smaller than this page needs; starting from the whole panel");g=custom::starting(panelWidth,panelHeight);g.k1=_editor->geometry().k1;}
+        if(!custom::pageFits(g,_zonePixels)) {
+            SessionLog::shared().write("custom viewer: the profile's pictures are smaller than this page needs; starting from the whole panel, said on the page");
+            g=custom::starting(panelWidth,panelHeight);g.k1=_editor->geometry().k1;
+            _reset=_name.length>0;
+        }
+        // A touch in progress lets go of the editor it was given before that editor is replaced.
+        _touch.cancel();_touch=custom::Touch();
         _editor=std::make_unique<custom::Editor>(g,_zonePixels);
     }
+    if(!_openedSet){_opened=_editor->geometry();_openedSet=YES;}
     _metal.drawableSize=CGSizeMake(panelWidth,panelHeight);
     if(!_failed && !_picture) {
         _picture=texture(_metal.device,panelWidth,panelHeight,false);_sceneTexture=texture(_metal.device,panelWidth,panelHeight,true);
@@ -147,35 +192,106 @@ UILabel* label(CGFloat size,CGFloat smallest) {
     const auto page=custom::pageRects(g,_scene);
     auto points=[k](const custom::Rect& r){return CGRectMake(r.x*k,r.y*k,r.width*k,r.height*k);};
     NSString* curve=[NSString stringWithFormat:FHText(@"custom_curve"),@(custom::curveValue(g.k1).c_str())];
+    // The help in both eyes: on the scene page a curve set by hand outside the buttons' range says which button steps
+    // it back (round 6, finding 8), then a press at the curve's end, then the page's help; on the place page the
+    // question, then the reset note before the help until the person changes something (round 6, findings 3 and 5).
+    NSString* help=nil;
+    if(_scene) {
+        const int beyond=custom::curveBeyond(g.k1);
+        help=beyond<0?FHText(@"custom_curve_beyond_inward"):beyond>0?FHText(@"custom_curve_beyond_outward"):(_curveEnd ?: FHText(@"custom_scene_help"));
+    } else if(_asking)help=FHText(@"custom_leave_question");
+    else if(_reset && !custom::unsaved(_opened,g))help=[NSString stringWithFormat:@"%@\n%@",FHText(@"custom_reset_note"),FHText(@"custom_place_help")];
+    else help=FHText(@"custom_place_help");
     for(int eye=0;eye<2;++eye) {
         _help[eye].frame=points(page.help[eye]);
-        if(!_failed)_help[eye].text=_scene?(_curveEnd ?: FHText(@"custom_scene_help")):FHText(@"custom_place_help");
+        if(!_failed)_help[eye].text=help;
         _curve[eye].frame=points(page.curve[eye]);
         _curve[eye].text=curve;_curve[eye].hidden=!_scene || _failed;
     }
     const std::size_t each=custom::buttonsPerEye(_scene);
     for(int eye=0;eye<2;++eye) {
-        for(int i=0;i<2;++i){_placeButtons[eye][i].hidden=_scene || (_failed && i==1);if(!_scene)_placeButtons[eye][i].frame=points(page.buttons[eye*each+i]);}
+        for(int i=0;i<2;++i) {
+            _placeButtons[eye][i].hidden=_scene || _asking || (_failed && i==1);
+            _askButtons[eye][i].hidden=_scene || !_asking || _failed;
+            if(!_scene){_placeButtons[eye][i].frame=points(page.buttons[eye*each+i]);_askButtons[eye][i].frame=_placeButtons[eye][i].frame;}
+        }
         for(int i=0;i<4;++i){_sceneButtons[eye][i].hidden=!_scene || _failed;if(_scene)_sceneButtons[eye][i].frame=points(page.buttons[eye*each+i]);}
         if(_failed && _scene){_placeButtons[eye][0].hidden=NO;}
     }
     [_metal setNeedsDisplay];
 }
+// The buttons shown now, both eyes', in one list for custom::Touch.
+- (NSArray<UIButton*>*)shownButtons {
+    NSMutableArray<UIButton*>* shown=[NSMutableArray array];
+    for(int eye=0;eye<2;++eye) {
+        for(UIButton* b:_placeButtons[eye])if(!b.hidden)[shown addObject:b];
+        for(UIButton* b:_askButtons[eye])if(!b.hidden)[shown addObject:b];
+        for(UIButton* b:_sceneButtons[eye])if(!b.hidden)[shown addObject:b];
+    }
+    return shown;
+}
+// A finger resting on a button shows it pressed in both eyes (round 6): the twin carries the same tag.
+- (void)showPressed {
+    const int k=_touch.pressed();
+    const NSInteger tag=k>=0 && k<static_cast<int>(_touchButtons.count)?_touchButtons[k].tag:0;
+    for(int eye=0;eye<2;++eye) {
+        for(UIButton* b:_placeButtons[eye])b.highlighted=tag && b.tag==tag;
+        for(UIButton* b:_askButtons[eye])b.highlighted=tag && b.tag==tag;
+        for(UIButton* b:_sceneButtons[eye])b.highlighted=tag && b.tag==tag;
+    }
+}
+// Every touch is the page's own (round 6, finding 3): custom::Touch turns it into a tap on a button or a slide for the
+// editor, by the travel settled at review (more than TapTravelPoints, 10 points, is a slide).
 - (void)touchesBegan:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    if(_scene || _failed || !_pixelsPerPoint)return;
-    const CGPoint p=[touches.anyObject locationInView:self.view];
-    const auto target=_editor->begin(p.x*_pixelsPerPoint,p.y*_pixelsPerPoint);
-    if(target!=custom::Target::None)SessionLog::shared().write(std::string("custom viewer: moving ")+custom::targetName(target));
+    if(!_pixelsPerPoint)return;
+    const CGPoint p=[touches.anyObject locationInView:self.view];const CGFloat k=_pixelsPerPoint;
+    _touchButtons=[self shownButtons];
+    std::vector<custom::Rect> rects;
+    for(UIButton* b in _touchButtons){const CGRect f=b.frame;rects.push_back({f.origin.x*k,f.origin.y*k,f.size.width*k,f.size.height*k});}
+    // Only the place page slides; the scene page, the question and a page that cannot draw have buttons only.
+    const bool slides=!_scene && !_failed && !_asking;
+    _touch=custom::Touch(slides?_editor.get():nullptr,std::move(rects),custom::TapTravelPoints*k);
+    _touch.begin(p.x*k,p.y*k);
+    if(slides && !_touch.onButton() && _editor->target()!=custom::Target::None)SessionLog::shared().write(std::string("custom viewer: moving ")+custom::targetName(_editor->target()));
+    [self showPressed];
 }
 - (void)touchesMoved:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
-    if(_scene || _failed || _editor->target()==custom::Target::None)return;
+    if(!_pixelsPerPoint)return;
     const CGPoint p=[touches.anyObject locationInView:self.view];
-    _editor->move(p.x*_pixelsPerPoint,p.y*_pixelsPerPoint);[self refresh];
+    if(_touch.move(p.x*_pixelsPerPoint,p.y*_pixelsPerPoint) && !_scene && !_failed && !_asking && _editor->target()!=custom::Target::None)
+        SessionLog::shared().write(std::string("custom viewer: moving ")+custom::targetName(_editor->target())+", the slide began on a button");
+    [self showPressed];[self refresh];
 }
-- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_editor->end();}
-- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_editor->end();}
-- (void)goBack {[self.navigationController popViewControllerAnimated:YES];}
-- (void)showScene {_scene=YES;SessionLog::shared().write("custom viewer: the calibration scene, curve "+custom::curveLabel(_editor->geometry().k1));[self refresh];}
+- (void)touchesEnded:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {
+    const CGPoint p=[touches.anyObject locationInView:self.view];
+    const int k=_touch.end(p.x*_pixelsPerPoint,p.y*_pixelsPerPoint);
+    UIButton* pressed=k>=0 && k<static_cast<int>(_touchButtons.count)?_touchButtons[k]:nil;
+    _touchButtons=nil;[self showPressed];[self refresh];
+    if(pressed)[self act:pressed.tag];
+}
+- (void)touchesCancelled:(NSSet<UITouch*>*)touches withEvent:(UIEvent*)event {_touch.cancel();_touchButtons=nil;[self showPressed];[self refresh];}
+- (void)act:(NSInteger)action {
+    switch(action) {
+        case ActGoBack:[self goBack];break;
+        case ActScene:[self showScene];break;
+        case ActInward:[self bowInward];break;
+        case ActOutward:[self bowOutward];break;
+        case ActPlace:[self showPlace];break;
+        case ActSave:[self save];break;
+        case ActStay:[self stay];break;
+        case ActLeave:[self leave];break;
+        default:break;
+    }
+}
+// Work not saved is never dropped unasked (round 6, finding 3; settled: "Leave without saving this viewer?", "Leave",
+// "Stay", in both eyes).
+- (void)goBack {
+    if(!_failed && custom::unsaved(_opened,_editor->geometry())){_asking=YES;SessionLog::shared().write("custom viewer: Go back with changes not saved, asked");[self refresh];return;}
+    [self.navigationController popViewControllerAnimated:YES];
+}
+- (void)leave {SessionLog::shared().write("custom viewer: left without saving");_asking=NO;[self.navigationController popViewControllerAnimated:YES];}
+- (void)stay {_asking=NO;[self refresh];}
+- (void)showScene {_scene=YES;_asking=NO;SessionLog::shared().write("custom viewer: the calibration scene, curve "+custom::curveLabel(_editor->geometry().k1));[self refresh];}
 - (void)showPlace {_scene=NO;_curveEnd=nil;[self refresh];}
 - (void)stepCurve:(int)steps {
     auto g=_editor->geometry();

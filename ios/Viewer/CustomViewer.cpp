@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 namespace flatheadset::custom {
 namespace {
 using Json=nlohmann::json;
@@ -134,11 +135,21 @@ bool drawCalibrationScene(std::uint32_t width,std::uint32_t height,std::uint8_t*
     }
     return true;
 }
+int curveBeyond(double k1){return k1<CurveLeast-1e-9?-1:k1>CurveMost+1e-9?1:0;}
 double stepCurve(double k1,int steps) {
     const double v=std::round((k1+steps*CurveStep)*100)/100;
+    // Outside the buttons' range only a press toward it moves the curve (round 6, finding 8).
+    if(const int beyond=curveBeyond(k1);beyond!=0) {
+        if(steps==0 || (steps>0)==(beyond>0))return k1;
+        return beyond<0?std::min(CurveMost,v):std::max(CurveLeast,v);
+    }
     return std::min(CurveMost,std::max(CurveLeast,v));
 }
-bool curveAtLimit(double k1,int steps){return steps!=0 && stepCurve(k1,steps)==std::round(k1*100)/100 && (k1<=CurveLeast+1e-9 || k1>=CurveMost-1e-9);}
+bool curveAtLimit(double k1,int steps) {
+    if(steps==0)return false;
+    if(const int beyond=curveBeyond(k1);beyond!=0)return (steps>0)==(beyond>0);
+    return stepCurve(k1,steps)==std::round(k1*100)/100 && (k1<=CurveLeast+1e-9 || k1>=CurveMost-1e-9);
+}
 std::string curveValue(double k1) {
     char text[32];
     const double v=std::round(k1*100)/100;
@@ -170,7 +181,7 @@ const char* reasonName(Reason r) {
         case Reason::Room:return "its borders leave an eye too little room";
         case Reason::Curve:return "its curve is outside -1 to 1";
         case Reason::OrientationUnknown:return "its orientation is not landscapeLeft or landscapeRight";
-        case Reason::Twice:return "another profile of this phone has the same name";
+        case Reason::Twice:return "an earlier profile of this phone for the same side has the same name";
         case Reason::Beyond:return "the file holds more than 100 profiles";
         case Reason::EntryNotJson:return "it is not JSON this app can read (a number too large, a broken value)";
         case Reason::EntryLarge:return "it is longer than 64 KiB";
@@ -224,27 +235,37 @@ bool utf8(const std::string& text) {
 // The file's structure, read by its bytes with no recursion (round 5, N1, N4, N5): JSON whitespace, a string's end, a
 // value's end and how deeply it nests. A value's own text is checked by the JSON library afterwards, entry by entry.
 constexpr std::size_t Npos=std::string::npos;
-std::size_t blank(const std::string& t,std::size_t i){while(i<t.size() && (t[i]==' ' || t[i]=='\t' || t[i]=='\n' || t[i]=='\r'))++i;return i;}
+bool space(char c){return c==' ' || c=='\t' || c=='\n' || c=='\r';}
+std::size_t blank(const std::string& t,std::size_t i){while(i<t.size() && space(t[i]))++i;return i;}
+// The bytes that are structure: the bracket pass counts the quotes and brackets, and a plain value (a number, true, false,
+// null, or bytes that are none of these) ends at any of them, so the pass that finds a value's end and the pass that
+// splits a list into entries cut at the same bytes (round 6, finding 1: "x[" had been one entry to one pass and part of
+// a nested array to the other). They are RFC 8259's six structural characters (section 2), the quotation mark that
+// begins a string, and whitespace.
+bool structure(char c){return c==',' || c==':' || c=='{' || c=='}' || c=='[' || c==']' || c=='"' || space(c);}
 std::size_t stringEnd(const std::string& t,std::size_t i) {
     for(++i;i<t.size();++i){if(t[i]=='\\'){++i;continue;}if(t[i]=='"')return i+1;}
     return Npos;
 }
-std::size_t valueEnd(const std::string& t,std::size_t i,std::size_t& depth) {
-    depth=0;
+// The end of the value at I, or Npos with STOP at the byte where it could not go on (a closing bracket of the wrong kind,
+// or the end of the text), so a refusal names the byte where reading stopped.
+std::size_t valueEnd(const std::string& t,std::size_t i,std::size_t& depth,std::size_t& stop) {
+    depth=0;stop=i;
     if(i>=t.size())return Npos;
-    if(t[i]=='"')return stringEnd(t,i);
+    if(t[i]=='"'){const auto e=stringEnd(t,i);if(e==Npos)stop=t.size();return e;}
     if(t[i]=='{' || t[i]=='[') {
         std::vector<char> open;
         for(;i<t.size();++i) {
             const char c=t[i];
-            if(c=='"'){const auto e=stringEnd(t,i);if(e==Npos)return Npos;i=e-1;}
+            if(c=='"'){const auto e=stringEnd(t,i);if(e==Npos){stop=t.size();return Npos;}i=e-1;}
             else if(c=='{' || c=='['){open.push_back(c);depth=std::max(depth,open.size());}
-            else if(c=='}' || c==']'){if(open.empty() || (c=='}')!=(open.back()=='{'))return Npos;open.pop_back();if(open.empty())return i+1;}
+            else if(c=='}' || c==']'){if(open.empty() || (c=='}')!=(open.back()=='{')){stop=i;return Npos;}open.pop_back();if(open.empty())return i+1;}
         }
+        stop=t.size();
         return Npos;
     }
     const auto start=i;
-    while(i<t.size() && t[i]!=',' && t[i]!='}' && t[i]!=']' && t[i]!=' ' && t[i]!='\t' && t[i]!='\n' && t[i]!='\r')++i;
+    while(i<t.size() && !structure(t[i]))++i;
     return i==start?Npos:i;
 }
 struct Span { std::size_t begin=0,end=0,depth=0; };
@@ -305,8 +326,11 @@ ProfileFile readProfiles(const std::string& text) {
     if(text.size()>MaxFileBytes)throw FileFault(Reason::FileTooLarge,-1);
     if(!utf8(text))throw FileFault(Reason::FileNotText,-1);
     auto broken=[](std::size_t at){return FileFault(Reason::FileNotJson,static_cast<long long>(at));};
+    // A byte-order mark before the text is skipped (round 6, finding 6; RFC 8259, 8.1: a parser may ignore it). A save
+    // writes the file without it, as 8.1 asks of a writer.
+    const std::size_t mark=text.compare(0,3,"\xef\xbb\xbf")==0?3:0;
     // The top level: one object of three members, each value found by its bytes.
-    std::size_t i=blank(text,0);
+    std::size_t i=blank(text,mark),stop=0;
     if(i>=text.size() || text[i]!='{')throw i>=text.size()?broken(i):FileFault(Reason::FileNotProfiles,-1);
     std::vector<std::pair<std::string,Span>> members;
     i=blank(text,i+1);
@@ -318,7 +342,7 @@ ProfileFile readProfiles(const std::string& text) {
         try{key=Json::parse(text.substr(i,keyEnd-i)).get<std::string>();}catch(const Json::exception&){throw broken(i);}
         i=blank(text,keyEnd);if(i>=text.size() || text[i]!=':')throw broken(i);
         i=blank(text,i+1);
-        Span value;value.begin=i;value.end=valueEnd(text,i,value.depth);if(value.end==Npos)throw broken(i);
+        Span value;value.begin=i;value.end=valueEnd(text,i,value.depth,stop);if(value.end==Npos)throw broken(stop);
         members.emplace_back(key,value);
         i=blank(text,value.end);
         if(i<text.size() && text[i]==','){i=blank(text,i+1);continue;}
@@ -340,22 +364,28 @@ ProfileFile readProfiles(const std::string& text) {
     if(!v.is_number_integer())throw FileFault(Reason::FileNotProfiles,-1);
     if(v.get<long long>()>1)throw FileFault(Reason::FileNewer,-1);
     if(v.get<long long>()!=1 || text[list->begin]!='[')throw FileFault(Reason::FileNotProfiles,-1);
-    // The list's entries, each by its bytes; each is parsed alone, so one entry's fault never reaches the others.
-    std::vector<Span> entries;
+    // The list's entries, each by its bytes; each is parsed alone, so an entry that is itself well-formed JSON cannot reach
+    // the others. The list must close at the byte the first pass found for its end, or the two passes disagree and the
+    // whole file is refused (round 6, finding 1). The bytes before each entry and after the last are kept for a save.
+    std::vector<Span> entries;std::vector<std::size_t> starts;
     i=blank(text,list->begin+1);
-    if(text[i]==']')i=blank(text,i+1);
+    std::size_t gap=list->begin+1;
+    if(i==list->end-1 && text[i]==']'){}
     else for(;;) {
-        Span e;e.begin=i;e.end=valueEnd(text,i,e.depth);if(e.end==Npos)throw broken(i);
-        entries.push_back(e);
+        Span e;e.begin=i;e.end=valueEnd(text,i,e.depth,stop);if(e.end==Npos)throw broken(stop);
+        if(e.end>list->end-1)throw broken(list->end-1);
+        entries.push_back(e);starts.push_back(gap);gap=e.end;
         i=blank(text,e.end);
-        if(i<list->end && text[i]==','){i=blank(text,i+1);continue;}
-        if(i<list->end && text[i]==']')break;
+        if(i<list->end-1 && text[i]==','){i=blank(text,i+1);continue;}
+        if(i==list->end-1 && text[i]==']')break;
         throw broken(i);
     }
     ProfileFile out;std::size_t number=0;
-    for(const auto& e:entries) {
+    for(std::size_t k=0;k<entries.size();++k) {
+        const auto& e=entries[k];
         ++number;
         Skipped skipped;skipped.number=number;skipped.raw=text.substr(e.begin,e.end-e.begin);
+        Slot slot;slot.fromFile=true;slot.before=text.substr(starts[k],e.begin-starts[k]);
         Profile profile;Reason why=Reason::None;Json entry;bool parsed=false;
         if(number>MaxProfiles)why=Reason::Beyond;
         else if(skipped.raw.size()>MaxEntryBytes)why=Reason::EntryLarge;
@@ -366,16 +396,26 @@ ProfileFile readProfiles(const std::string& text) {
         }
         if(why==Reason::None && find(out.profiles,profile.viewer,profile.phone,profile.geometry.panelWidth,profile.geometry.panelHeight,&profile.orientation))
             why=Reason::Twice;
-        if(why==Reason::None){out.order.push_back({false,out.profiles.size()});out.profiles.push_back(profile);continue;}
+        if(why==Reason::None) {
+            slot.skipped=false;slot.index=out.profiles.size();out.order.push_back(slot);
+            out.profiles.push_back(profile);out.profileRaw.push_back(skipped.raw);
+            continue;
+        }
         skipped.reason=why;
-        // Its name only when it is one a person can read; otherwise the page names it by its number.
+        // Its name only when it is one a person can read; otherwise the page names it by its number. Its side when it
+        // names one the app knows, so a Catch tells this side's skipped profile first (round 6, finding 7).
         if(parsed && entry.is_object() && entry.contains("viewer") && entry.at("viewer").is_string()) {
             const auto name=entry.at("viewer").get<std::string>();
             const auto n=characters(name);
             if(n>=1 && n<=256)skipped.viewer=name;
         }
-        out.order.push_back({true,out.skipped.size()});out.skipped.push_back(skipped);
+        if(parsed && entry.is_object() && entry.contains("orientation") && entry.at("orientation").is_string()) {
+            const auto side=entry.at("orientation").get<std::string>();
+            if(side=="landscapeLeft" || side=="landscapeRight"){skipped.sideKnown=true;skipped.side=side=="landscapeLeft"?Orientation::LandscapeLeft:Orientation::LandscapeRight;}
+        }
+        slot.skipped=true;slot.index=out.skipped.size();out.order.push_back(slot);out.skipped.push_back(std::move(skipped));
     }
+    if(!entries.empty()){out.tailFromFile=true;out.tail=text.substr(entries.back().end,list->end-1-entries.back().end);}
     return out;
 }
 namespace {
@@ -387,29 +427,38 @@ Json profileJson(const Profile& p) {
 }
 }
 std::string profilesText(const ProfileFile& file) {
-    std::vector<std::string> entries;
+    std::string out="{\n  \"format\": \"flatheadset-viewer-profiles\",\n  \"version\": 1,\n  \"profiles\": [";
+    std::size_t written=0;
     std::vector<bool> usedProfile(file.profiles.size()),usedSkipped(file.skipped.size());
-    auto good=[&](std::size_t k){
-        // Indented one step inside the list, as the rest of the file.
-        std::string text=profileJson(file.profiles[k]).dump(2),out;
-        for(char c:text){out.push_back(c);if(c=='\n')out+="    ";}
-        entries.push_back(out);usedProfile[k]=true;
+    // The bytes before an entry: those it was read with (round 6, finding 11), when they fit its place (a comma before
+    // every entry but the first); otherwise the app's own spacing.
+    auto put=[&](const Slot* slot,const std::string& entry){
+        const bool kept=slot && slot->fromFile && (slot->before.find(',')!=std::string::npos)==(written>0);
+        out+=kept?slot->before:(written?",\n    ":"\n    ");
+        out+=entry;++written;
+    };
+    auto good=[&](std::size_t k,const Slot* slot){
+        usedProfile[k]=true;
+        // A profile not changed since it was read goes back as its bytes; a new or replaced one is indented one step
+        // inside the list, as the rest of the file.
+        if(k<file.profileRaw.size() && !file.profileRaw[k].empty()){put(slot,file.profileRaw[k]);return;}
+        std::string text=profileJson(file.profiles[k]).dump(2),entry;
+        for(char c:text){entry.push_back(c);if(c=='\n')entry+="    ";}
+        put(slot,entry);
     };
     for(const auto& s:file.order) {
-        if(!s.skipped && s.index<file.profiles.size() && !usedProfile[s.index])good(s.index);
-        else if(s.skipped && s.index<file.skipped.size() && !usedSkipped[s.index]){entries.push_back(file.skipped[s.index].raw);usedSkipped[s.index]=true;}
+        if(!s.skipped && s.index<file.profiles.size() && !usedProfile[s.index])good(s.index,&s);
+        else if(s.skipped && s.index<file.skipped.size() && !usedSkipped[s.index]){usedSkipped[s.index]=true;put(&s,file.skipped[s.index].raw);}
     }
-    for(std::size_t k=0;k<file.profiles.size();++k)if(!usedProfile[k])good(k);
-    for(std::size_t k=0;k<file.skipped.size();++k)if(!usedSkipped[k])entries.push_back(file.skipped[k].raw);
-    std::string out="{\n  \"format\": \"flatheadset-viewer-profiles\",\n  \"version\": 1,\n  \"profiles\": [";
-    for(std::size_t k=0;k<entries.size();++k)out+=(k?",\n    ":"\n    ")+entries[k];
-    out+=entries.empty()?"]\n}\n":"\n  ]\n}\n";
+    for(std::size_t k=0;k<file.profiles.size();++k)if(!usedProfile[k])good(k,nullptr);
+    for(std::size_t k=0;k<file.skipped.size();++k)if(!usedSkipped[k])put(nullptr,file.skipped[k].raw);
+    out+=!written?"]\n}\n":(file.tailFromFile?file.tail:std::string("\n  "))+"]\n}\n";
     return out;
 }
-Reason writable(const ProfileFile& file,std::string& text) {
+Reason writable(const ProfileFile& file,std::string& text,long long* at) {
     text=profilesText(file);
     if(text.size()>MaxFileBytes)return Reason::SaveTooLarge;
-    try{readProfiles(text);}catch(const FileFault& fault){return fault.reason==Reason::FileTooLarge?Reason::SaveTooLarge:fault.reason;}
+    try{readProfiles(text);}catch(const FileFault& fault){if(at)*at=fault.at;return fault.reason==Reason::FileTooLarge?Reason::SaveTooLarge:fault.reason;}
     return Reason::None;
 }
 const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,const Orientation* side) {
@@ -423,16 +472,75 @@ Reason saved(ProfileFile& file,const Profile& p,bool& replaced) {
     if(p.phone.size()>MaxModelBytes)return Reason::PhoneLong;
     if(p.phone.empty() || characters(p.phone)<0)return Reason::Phone;
     if(const auto why=geometryReason(p.geometry);why!=Reason::None)return why;
-    // One name once per side (round 5, N8): a profile for the other side is another profile.
-    for(auto& q:file.profiles)if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight && q.orientation==p.orientation){q=p;replaced=true;return Reason::None;}
+    // One name once per side (round 5, N8): a profile for the other side is another profile. A replaced profile is
+    // written anew; its place and the bytes before it stay.
+    file.profileRaw.resize(file.profiles.size());
+    for(std::size_t k=0;k<file.profiles.size();++k) {
+        auto& q=file.profiles[k];
+        if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight && q.orientation==p.orientation)
+            {q=p;file.profileRaw[k].clear();replaced=true;return Reason::None;}
+    }
     if(file.profiles.size()+file.skipped.size()>=MaxProfiles)return Reason::Full;
-    file.order.push_back({false,file.profiles.size()});file.profiles.push_back(p);
+    Slot slot;slot.index=file.profiles.size();file.order.push_back(slot);file.profiles.push_back(p);file.profileRaw.emplace_back();
     return Reason::None;
 }
 Reason useReason(const Profile& p,int panelWidth,int panelHeight,Orientation now) {
     if(p.geometry.panelWidth!=panelWidth || p.geometry.panelHeight!=panelHeight)return Reason::OtherPanel;
     if(const auto why=geometryReason(p.geometry);why!=Reason::None)return why;
     return p.orientation==now?Reason::None:Reason::OtherOrientation;
+}
+CatchFind findForCatch(const ProfileFile& file,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,const Orientation* side) {
+    CatchFind out;
+    if(const auto* p=find(file.profiles,viewer,phone,panelWidth,panelHeight,side)) {
+        out.profile=p;
+        out.reason=side?useReason(*p,panelWidth,panelHeight,*side):geometryReason(p->geometry);
+        return out;
+    }
+    auto skippedFor=[&](bool thisSide)->const Skipped*{
+        for(const auto& s:file.skipped)
+            if(s.viewer==viewer && (!side || thisSide==(!s.sideKnown || s.side==*side)))return &s;
+        return nullptr;
+    };
+    if(const auto* s=skippedFor(true)){out.skipped=s;out.reason=s->reason;return out;}
+    if(side && find(file.profiles,viewer,phone,panelWidth,panelHeight)){out.reason=Reason::OtherOrientation;return out;}
+    if(const auto* s=side?skippedFor(false):nullptr){out.skipped=s;out.reason=s->reason;return out;}
+    bool otherModel=false,otherSize=false;
+    for(const auto& p:file.profiles) {
+        if(p.viewer!=viewer)continue;
+        if(p.phone!=phone && p.geometry.panelWidth==panelWidth && p.geometry.panelHeight==panelHeight)otherModel=true;
+        else otherSize=true;
+    }
+    out.reason=otherModel?Reason::OtherPhone:otherSize?Reason::OtherPanel:Reason::Missing;
+    return out;
+}
+std::size_t menuSkippedShown(const ProfileFile& file){return std::min(file.skipped.size(),MenuSkippedNames);}
+Touch::Touch(Editor* editor,std::vector<Rect> buttons,double travel):editor_(editor),buttons_(std::move(buttons)),travel_(travel){}
+namespace {
+bool inside(const Rect& r,double x,double y){return x>=r.x && x<=r.x+r.width && y>=r.y && y<=r.y+r.height;}
+}
+void Touch::begin(double x,double y) {
+    x0_=x;y0_=y;sliding_=false;active_=true;on_=-1;
+    for(std::size_t k=0;k<buttons_.size();++k)if(inside(buttons_[k],x,y)){on_=static_cast<int>(k);break;}
+    if(editor_)editor_->begin(x,y);
+}
+bool Touch::move(double x,double y) {
+    if(!active_)return false;
+    bool turned=false;
+    if(!sliding_ && std::hypot(x-x0_,y-y0_)>travel_){sliding_=true;turned=on_>=0;}
+    // From a button the editor waits for the slide, then takes the whole travel from the first touch.
+    if(editor_ && (on_<0 || sliding_))editor_->move(x,y);
+    return turned;
+}
+int Touch::end(double x,double y) {
+    if(!active_)return -1;
+    active_=false;
+    if(editor_)editor_->end();
+    return !sliding_ && on_>=0 && std::hypot(x-x0_,y-y0_)<=travel_ && inside(buttons_[on_],x,y)?on_:-1;
+}
+void Touch::cancel(){if(active_ && editor_)editor_->end();active_=false;}
+bool unsaved(const Geometry& opened,const Geometry& now) {
+    return opened.panelWidth!=now.panelWidth || opened.panelHeight!=now.panelHeight || opened.left!=now.left || opened.right!=now.right || opened.top!=now.top
+        || opened.bottom!=now.bottom || opened.middle!=now.middle || opened.gap!=now.gap || opened.k1!=now.k1 || opened.k2!=now.k2;
 }
 std::string describe(const Profile& p) {
     const auto& g=p.geometry;char text[400];

@@ -85,9 +85,14 @@ bool drawCalibrationScene(std::uint32_t width,std::uint32_t height,std::uint8_t*
 inline constexpr double CurveStep=0.01,CurveLeast=-0.20,CurveMost=0.30;
 // The two buttons say what the person sees straight lines do, true at every value (round 4, finding 9): a larger k1 pulls
 // a picture's edges in towards its centre, so lines bow outward; a smaller k1 bows them inward. +1 is "Bow lines outward".
+// A curve set by hand outside the buttons' range (the reader takes -1 to 1) moves only toward the range, one step a press,
+// and a press away from it changes nothing, so neither button ever does the opposite of its name (round 6, finding 8).
 double stepCurve(double k1,int steps);
-// Whether a press that steps K1 by STEPS changes nothing because the curve is at its end (round 5, finding N10).
+// Whether a press that steps K1 by STEPS changes nothing because the curve is at its end, or beyond it on that side
+// (round 5, finding N10; round 6).
 bool curveAtLimit(double k1,int steps);
+// Whether K1 lies outside the buttons' range: below it (-1), above it (+1), or not (0). The scene page says so while it does.
+int curveBeyond(double k1);
 // "+0.13", "0.00", "-0.12": the value as the page shows it.
 std::string curveValue(double k1);
 // The value with October's letter when it is one ("+0.13 (D)"), for the log.
@@ -127,24 +132,32 @@ Reason geometryReason(const Geometry& g);
 // written down in ios/README.md.
 inline constexpr const char* ProfilesName="viewer-profiles.json";
 struct Profile { std::string viewer,phone; Geometry geometry; Orientation orientation=Orientation::LandscapeRight; };
-// A profile the reader cannot take: its number in the file (from 1), its name when it has one, why, and its entry as
-// it was, written back unchanged.
-struct Skipped { std::size_t number=0; std::string viewer; Reason reason=Reason::None; std::string raw; };
+// A profile the reader cannot take: its number in the file (from 1), its name when it has one, why, its entry as it was,
+// written back unchanged, and the side it was made for when it says one the app knows (round 6, so a Catch tells this
+// side's skipped profile before the other side's usable one).
+struct Skipped { std::size_t number=0; std::string viewer; Reason reason=Reason::None; std::string raw; bool sideKnown=false; Orientation side=Orientation::LandscapeRight; };
 // ORDER: the file's entries in the order they were read (skipped or not, and the index in its list); a profile added
-// later goes at the end.
-struct Slot { bool skipped=false; std::size_t index=0; };
-struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; std::vector<Slot> order; };
+// later goes at the end. An entry read from the file keeps the bytes that stood before it in the list (BEFORE: after the
+// list's "[" for the first, from the comma on for the others), so a save keeps the spacing between entries (round 6,
+// finding 11). PROFILERAW holds each profile's bytes as read, "" for one added or replaced since: a save writes those
+// bytes for a profile it did not change. TAIL: the bytes between the last entry read and the list's "]".
+struct Slot { bool skipped=false; std::size_t index=0; bool fromFile=false; std::string before; };
+struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; std::vector<Slot> order; std::vector<std::string> profileRaw; bool tailFromFile=false; std::string tail; };
 // A fault of the whole file: its reason, and for FileNotJson the byte where reading stopped.
 struct FileFault : std::runtime_error { Reason reason; long long at; FileFault(Reason r,long long position); };
 // The file's profiles; a profile with a fault is skipped and named, the others are read (round 4, finding 1); throws
 // FileFault for a fault of the whole file and never anything else (round 5, N1: every exception of the JSON library is
-// caught here). The list is split into its entries by its bytes, without recursion, and each entry is parsed alone.
+// caught here). The list is split into its entries by its bytes, without recursion, and each entry is parsed alone, so an
+// entry that is itself well-formed JSON cannot reach the others. The pass that finds the list's end and the pass that
+// splits it take the same bytes for structure, and the list must end at the byte the first pass found, or the whole file
+// is refused (round 6, finding 1). A byte-order mark before the text is skipped (RFC 8259, 8.1).
 ProfileFile readProfiles(const std::string& text);
-// The file's text: the entries in their order, each skipped one as the bytes it was read from.
+// The file's text: the entries in their order, each skipped one, and each profile not changed since it was read, as the
+// bytes it was read from, with the bytes that stood between them (round 6).
 std::string profilesText(const ProfileFile& file);
 // FILE's text into TEXT when the reader reads it back whole (None), or why not (SaveTooLarge for over MaxFileBytes): Save
-// writes only what the reader reads (round 5).
-Reason writable(const ProfileFile& file,std::string& text);
+// writes only what the reader reads (round 5). AT, when given, takes the byte a FileNotJson stopped at.
+Reason writable(const ProfileFile& file,std::string& text,long long* at=nullptr);
 // The profile for VIEWER on PHONE and this panel, made with the phone turned to SIDE (any side when SIDE is null), or nullptr.
 const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,
                     const Orientation* side=nullptr);
@@ -156,6 +169,49 @@ Reason saved(ProfileFile& file,const Profile& p,bool& replaced);
 Reason useReason(const Profile& p,int panelWidth,int panelHeight,Orientation now);
 // The line a Catch writes to the log (round 4, finding 10): the profile's name, phone, panel, orientation and numbers.
 std::string describe(const Profile& p);
+// What a Catch (SIDE: the side the phone is turned to) or the Viewer menu (SIDE null: any side) finds for the Custom
+// viewer VIEWER on PHONE and this panel, and what to tell, in this order (round 6, finding 7): this side's usable profile
+// (None, or its geometry's reason); a skipped profile of that name for this side or of a side it does not say (its
+// reason, SKIPPED set); the other side's usable profile (OtherOrientation); a skipped one for the other side (its
+// reason); one of another model with this screen (OtherPhone); one of another screen size (OtherPanel); none (Missing).
+struct CatchFind { Reason reason=Reason::Missing; const Profile* profile=nullptr; const Skipped* skipped=nullptr; };
+CatchFind findForCatch(const ProfileFile& file,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,const Orientation* side);
+// The Viewer menu names the first MenuSkippedNames skipped profiles and then says how many more are kept (round 6,
+// finding 4: a file of half a million entries must not make a message of a hundred million characters).
+inline constexpr std::size_t MenuSkippedNames=3;
+std::size_t menuSkippedShown(const ProfileFile& file);
+
+// A touch on a page (round 6, finding 3; settled at review: "travel of more than about ten points turns a touch that
+// began on a button into a slide"). A button acts only on a tap: a touch that ends on the button it began on without
+// having travelled more than TapTravelPoints from where it began. A touch that travels further is a slide for the
+// editor wherever it began, a button included, and no button acts; from a button the slide counts from where the finger
+// first touched, so no travel is lost. A touch that begins off every button moves the editor at once, as before.
+inline constexpr double TapTravelPoints=10;
+class Touch {
+public:
+    Touch()=default;
+    // EDITOR: the place page's editor, or nullptr where nothing slides (the scene page, a question); BUTTONS: the
+    // buttons shown, in panel pixels; TRAVEL: TapTravelPoints in panel pixels.
+    Touch(Editor* editor,std::vector<Rect> buttons,double travel);
+    void begin(double x,double y);
+    // True on the move that turned a touch that began on a button into a slide.
+    bool move(double x,double y);
+    // The index in BUTTONS of the button this touch pressed, or -1.
+    int end(double x,double y);
+    void cancel();
+    // The button under a finger that is still a tap (drawn pressed), or -1.
+    int pressed() const {return sliding_ || !active_?-1:on_;}
+    bool onButton() const {return on_>=0;}
+private:
+    Editor* editor_=nullptr;
+    std::vector<Rect> buttons_;
+    double travel_=0,x0_=0,y0_=0;
+    int on_=-1;
+    bool sliding_=false,active_=false;
+};
+// Whether NOW differs from what the page OPENED with in any number it sets: then "Go back" asks before leaving
+// (round 6, finding 3; settled: "Leave without saving this viewer?", "Leave" and "Stay", in both eyes).
+bool unsaved(const Geometry& opened,const Geometry& now);
 
 // Where the pages put their text and buttons, in panel pixels (round 4, findings 6 and 7): every one inside an eye's
 // picture, at least an eighth of the picture's width and a tenth of its height from its edges, so nothing covers the

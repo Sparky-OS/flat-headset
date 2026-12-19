@@ -4,8 +4,10 @@
 // failed check with its signal, and the cases after it still run. Only functions the branch has had since round 4 are
 // used, so the same file shows each fault on the earlier build by what it does.
 #include "../Viewer/CustomViewer.hpp"
+#include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <sys/resource.h>
 #include <cstdlib>
 #include <functional>
 #include <string>
@@ -130,6 +132,86 @@ int main() {
         for(bool scene:{false,true})for(const auto& b:pageRects(g,scene).buttons)if(b.height<44*point-1e-6)++low;
         check(inZone==0,"no button of the place page in a line's touch zone ("+std::to_string(inZone)+" overlaps)");
         check(low==0,"every button at least 44 points high ("+std::to_string(low)+" lower)");
+    });
+    // Round 6, the reading's finding 1: the pass that finds the list's end and the pass that splits its entries take the
+    // same bytes for structure, so a stray bracket or quote after a plain value refuses the whole file (read as not JSON,
+    // never written over) instead of hiding the profiles after it. The reader's three byte cases.
+    isolated("the two passes agree",[]{
+        const std::string head="{\"format\":\"flatheadset-viewer-profiles\",\"version\":1,\"profiles\":";
+        const struct {const char* name;std::string list;long long at;} cases[]={
+            {"x[] before a profile","[x[],"+profile("Kept")+"]",65},
+            {"a\"]\" before a profile","[a\"]\","+profile("Kept")+"]",65},
+            {"a non-breaking space before an array entry","[\xc2\xa0[],"+profile("Kept")+"]",66}};
+        for(const auto& c:cases) {
+            try {
+                const auto f=readProfiles(head+c.list+"}");
+                check(false,std::string(c.name)+": the file was read with "+std::to_string(f.profiles.size())+" profile(s) and "+std::to_string(f.skipped.size())+
+                      " skipped, so the profile after the stray byte "+(has(f,"Kept")?"is read":"is hidden")+"; the whole file must be refused");
+            } catch(const FileFault& fault) {
+                check(fault.reason==Reason::FileNotJson && fault.at==c.at,std::string(c.name)+": the whole file is refused as not JSON at byte "+std::to_string(fault.at)+
+                      " (expected "+std::to_string(c.at)+")");
+            }
+        }
+    });
+    // Round 6, finding 6: a byte-order mark before the file's text is skipped (RFC 8259, 8.1: parsers may ignore it), and a
+    // save does not write one.
+    isolated("byte-order mark",[]{
+        try {
+            auto f=readProfiles("\xef\xbb\xbf"+file(profile("Shinecon")));
+            check(has(f,"Shinecon"),"a file that starts with a byte-order mark is read");
+            std::string text;ProfileFile back;
+            if(saveAndRead(f,"Cardboard",text,back))check(text.compare(0,3,"\xef\xbb\xbf")!=0 && has(back,"Shinecon") && has(back,"Cardboard"),"a save writes it without the mark, both profiles read back");
+        } catch(const FileFault& fault){check(false,std::string("a file that starts with a byte-order mark is refused whole: ")+fault.what());}
+    });
+    // Round 6, finding 9: the 16-level bound itself, with an entry far under 64 KiB: 17 levels are skipped unwalked as too
+    // deep, 16 are walked (and skipped here only for their unknown member).
+    isolated("the 16-level bound",[]{
+        auto nested=[](std::size_t levels){return "{\"viewer\":\"Deep\",\"x\":"+std::string(levels-1,'[')+std::string(levels-1,']')+"}";};
+        const auto deep=readProfiles(file(profile("Shinecon")+","+nested(MaxEntryDepth+1)));
+        check(has(deep,"Shinecon") && deep.skipped.size()==1 && deep.skipped[0].reason==Reason::EntryDeep && deep.skipped[0].raw.size()<100,
+              "an entry of "+std::to_string(MaxEntryDepth+1)+" levels and "+std::to_string(nested(MaxEntryDepth+1).size())+" bytes is skipped as too deep, the other read");
+        const auto fine=readProfiles(file(profile("Shinecon")+","+nested(MaxEntryDepth)));
+        check(fine.skipped.size()==1 && fine.skipped[0].reason==Reason::Entries,"an entry of "+std::to_string(MaxEntryDepth)+" levels is walked (skipped only for its unknown member)");
+    });
+    // Round 6, finding 11: a save keeps the bytes between the entries it did not change, so a compact file does not grow.
+    // 199,999 entries of one byte each: replacing its one profile must keep it near its 400 KB, under the 1 MiB bound.
+    isolated("a save keeps the spacing",[]{
+        std::string list=profile("Shinecon");list.reserve(list.size()+400000);
+        for(int k=0;k<199999;++k)list+=",1";
+        const std::string original=file(list);
+        auto f=readProfiles(original);
+        bool replaced=false;Profile wider=made("Shinecon");wider.geometry.gap=60;
+        check(saved(f,wider,replaced)==Reason::None && replaced,"the profile is replaced in place");
+        std::string text;const auto why=writable(f,text);
+        check(why==Reason::None && text.size()<=original.size()+1024,"after the save the file is "+std::to_string(text.size())+" bytes for "+std::to_string(original.size())+
+              " read, and Save takes it ("+reasonName(why)+")");
+        check(text.find("1,1,1,1")!=std::string::npos,"the one-byte entries keep their spacing");
+        // A hand-made spacing between two profiles is kept too.
+        auto two=readProfiles(file(profile("First")+" ,\n\n\t "+profile("Second")));
+        check(saved(two,made("Third"),replaced)==Reason::None,"a third profile is added");
+        check(profilesText(two).find("}"" ,\n\n\t ""{")!=std::string::npos,"the person's own spacing between two profiles is kept after a save");
+    });
+    // Round 6, finding 8: a curve set by hand outside the buttons' range (-0.20 to +0.30) moves only toward the range, so
+    // "Bow lines inward" never bows them less inward (and the reverse); a press away from it changes nothing and is said.
+    isolated("a hand-made curve outside the buttons' range",[]{
+        check(std::abs(stepCurve(-0.50,-1)+0.50)<1e-9,"at -0.50, Bow lines inward leaves the curve at -0.50 (got "+std::to_string(stepCurve(-0.50,-1))+")");
+        check(std::abs(stepCurve(-0.50,1)+0.49)<1e-9,"at -0.50, Bow lines outward steps it to -0.49 (got "+std::to_string(stepCurve(-0.50,1))+")");
+        check(std::abs(stepCurve(0.60,1)-0.60)<1e-9 && std::abs(stepCurve(0.60,-1)-0.59)<1e-9,"at +0.60, outward leaves it and inward steps it to +0.59 (got "+
+              std::to_string(stepCurve(0.60,1))+" and "+std::to_string(stepCurve(0.60,-1))+")");
+        check(curveAtLimit(-0.50,-1) && !curveAtLimit(-0.50,1) && curveAtLimit(0.60,1) && !curveAtLimit(0.60,-1),"a press away from the range is told as the curve's end, a press toward it is not");
+        check(std::abs(stepCurve(0.13,1)-0.14)<1e-9 && std::abs(stepCurve(-0.20,-1)+0.20)<1e-9 && std::abs(stepCurve(0.30,1)-0.30)<1e-9,"inside the range nothing changed");
+    });
+    // Round 6, finding 4: a file of about half a million one-byte entries (1 MiB) is read in bounded work; the menu
+    // names only the first three skipped (page-touch-test). The time and the memory are printed, not judged.
+    isolated("half a million entries",[]{
+        std::string list="1";while(list.size()+2<MaxFileBytes-80)list+=",1";
+        const auto text=file(list);
+        const auto start=std::chrono::steady_clock::now();
+        const auto f=readProfiles(text);
+        const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
+        rusage use{};getrusage(RUSAGE_SELF,&use);
+        std::printf("half a million entries: %zu bytes, %zu skipped, read in %.0f ms, the process's largest resident size %ld KiB\n",text.size(),f.skipped.size(),ms,use.ru_maxrss);
+        check(f.profiles.empty() && f.skipped.size()==(list.size()+1)/2,"every one of the "+std::to_string(f.skipped.size())+" entries is skipped and kept");
     });
     std::printf(failures?"profile file: %d checks failed\n":"profile file: all checks passed\n",failures);
     return failures?1:0;
