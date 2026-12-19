@@ -142,7 +142,10 @@ struct Skipped { std::size_t number=0; std::string viewer; Reason reason=Reason:
 // finding 11). PROFILERAW holds each profile's bytes as read, "" for one added or replaced since: a save writes those
 // bytes for a profile it did not change. TAIL: the bytes between the last entry read and the list's "]".
 struct Slot { bool skipped=false; std::size_t index=0; bool fromFile=false; std::string before; };
-struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; std::vector<Slot> order; std::vector<std::string> profileRaw; bool tailFromFile=false; std::string tail; };
+// HEAD and AFTER (round 8, R6-4): the file's own bytes before the list's first byte (after a byte-order mark) and after its
+// last, so a save keeps the members' order and spacing; TAIL: those between the last entry and the list's end.
+struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; std::vector<Slot> order; std::vector<std::string> profileRaw; bool tailFromFile=false; std::string tail;
+                     bool topFromFile=false; std::string head,after; };
 // A fault of the whole file: its reason, and for FileNotJson the byte where reading stopped.
 struct FileFault : std::runtime_error { Reason reason; long long at; FileFault(Reason r,long long position); };
 // The file's profiles; a profile with a fault is skipped and named, the others are read (round 4, finding 1); throws
@@ -153,7 +156,8 @@ struct FileFault : std::runtime_error { Reason reason; long long at; FileFault(R
 // is refused (round 6, finding 1). A byte-order mark before the text is skipped (RFC 8259, 8.1).
 ProfileFile readProfiles(const std::string& text);
 // The file's text: the entries in their order, each skipped one, and each profile not changed since it was read, as the
-// bytes it was read from, with the bytes that stood between them (round 6).
+// bytes it was read from, with the bytes that stood between them (round 6), and the file's own bytes before and after the
+// list (round 8); a byte-order mark is not written.
 std::string profilesText(const ProfileFile& file);
 // FILE's text into TEXT when the reader reads it back whole (None), or why not (SaveTooLarge for over MaxFileBytes): Save
 // writes only what the reader reads (round 5). AT, when given, takes the byte a FileNotJson stopped at.

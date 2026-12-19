@@ -200,8 +200,10 @@ No mode changes the RDP dimensions, eye order, separation or output format.
 `Documents/viewer-profiles.json` holds the Custom viewer's profiles, kept per viewer, phone and side: one name once for each landscape side.
 It is the person's own data: only "Save profile" writes it, a profile of the same viewer, phone and side is replaced only when the person says so, a file that cannot be read is never written over, and a save writes only a file the reader reads back whole.
 A profile the app cannot take is kept in the file as the bytes it was read from, in its place in the list, and named in the Viewer menu with its reason (the first three, then how many more); the other profiles stay usable.
-The reader splits the list into its entries by their bytes, without recursion, and reads each entry alone, so no entry can close the app, and an entry that is itself well-formed JSON cannot reach the others. A fault between entries, or inside an entry that is not well-formed (a missing quote or bracket), refuses the whole file, which is then never written over.
-A save writes back every entry it did not change as the bytes it was read from, with the bytes that stood between the entries.
+The reader splits the list into its entries by their bytes, without recursion, and reads each entry alone, so no entry can close the app, and an entry that is itself well-formed JSON cannot reach the others. A fault in the list's own structure refuses the whole file, which is then never written over: a quote or a bracket that does not close inside the list, a quote, bracket, brace or colon right after an entry, or anything between two entries but blanks and one comma (a comma before the list's end included).
+An entry whose bytes stand apart but which is not a profile this app reads (`tru`, which is not JSON; a number; a list) is kept and named with its reason; the profiles around it are read.
+A save writes back every entry it did not change as the bytes it was read from, with the bytes that stood between the entries and the bytes between the last entry and the list's end.
+A save also keeps the file's own bytes before the list and after it (round 8, R6-4): the members' order, their spacing and line ends; a new profile goes after the last entry with the app's spacing; a byte-order mark is not written.
 Every refusal says what failed and what the person can do: the file is found in the Files app, On My iPhone, Flat Headset, and removing it loses only the saved viewer profiles.
 The panel descriptor names the viewer `custom`.
 

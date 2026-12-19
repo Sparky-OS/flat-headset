@@ -123,9 +123,10 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     return FHText(@"custom_reason_entries");
 }
 // The same, with the byte where reading stopped for a file that is not JSON (round 6: the byte is said only where it is
-// known, so no sentence ever shows a raw "%@").
+// known, so no sentence ever shows a raw "%@"). Round 8, R6-6: counted from 1, as the sentence says; the reader's AT
+// counts from 0.
 + (NSString*)sentenceForReason:(custom::Reason)reason at:(long long)at {
-    if(reason==custom::Reason::FileNotJson && at>=0)return [NSString stringWithFormat:FHText(@"custom_reason_file_json_at"),@(at)];
+    if(reason==custom::Reason::FileNotJson && at>=0)return [NSString stringWithFormat:FHText(@"custom_reason_file_json_at"),@(at+1)];
     return [self sentenceForReason:reason];
 }
 + (custom::ProfileFile)profileFileOrError:(NSString**)error {
@@ -177,7 +178,8 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     switch(refusal) {
         case custom::Reason::None:break;
         case custom::Reason::Name:if(error)*error=FHText(@"custom_name_invalid");return NO;
-        case custom::Reason::Full:if(error)*error=FHText(@"custom_full");return NO;
+        // Round 8, R6-3: the sentence says how many entries this file holds (a file made by hand can hold more than 100).
+        case custom::Reason::Full:if(error)*error=[NSString stringWithFormat:FHText(@"custom_full"),@(file.profiles.size()+file.skipped.size())];return NO;
         // Each refusal by its own reason (round 6: a phone model that is too long had been told as missing).
         case custom::Reason::Phone: case custom::Reason::PhoneLong:
             if(error)*error=[NSString stringWithFormat:FHText(@"custom_save_refused"),[self sentenceForReason:refusal]];return NO;

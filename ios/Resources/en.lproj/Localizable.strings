@@ -95,7 +95,7 @@
 "custom_curve_end_inward" = "The lines bow no further inward: this is the curve’s end.";
 "custom_curve_end_outward" = "The lines bow no further outward: this is the curve’s end.";
 "custom_name_invalid" = "Use a name of 1 to 64 characters.";
-"custom_full" = "The profiles file holds 100 viewer profiles, the most it can, counting those made on other phones, those made for the other side and those that cannot be used. To replace one, save under the name of a profile made on this phone for this side; or remove one from viewer-profiles.json in the Files app (On My iPhone, Flat Headset).";
+"custom_full" = "The profiles file holds %@ entries and takes at most 100, counting those made on other phones, those made for the other side and those that cannot be used. To replace one, save under the name of a profile made on this phone for this side; or remove entries from viewer-profiles.json in the Files app (On My iPhone, Flat Headset) until fewer than 100 are left.";
 "custom_reason_write" = "it gave no reason.";
 "custom_save_no_folder" = "The profile could not be saved: this app’s folder on the phone was not found. Nothing was written; the viewer you set is still on this page.";
 "custom_save_refused" = "The profile was not saved: %@. Nothing was written; the viewer you set is still on this page.";
@@ -128,7 +128,7 @@
 "custom_other_panel" = "The viewer profile “%@” was made on a screen of another size. Make a Custom viewer on this phone.";
 "custom_other_phone" = "The viewer profile “%@” was made on another phone model with a screen of this size. Make a Custom viewer on this phone.";
 "custom_other_orientation" = "The viewer profile “%@” was made with the phone turned the other way round in the viewer. Turn the phone around, or make a Custom viewer for this side.";
-"custom_reason_file_json_at" = "the file is not JSON (reading stopped at byte %@)";
+"custom_reason_file_json_at" = "the file is not JSON (reading stopped at byte %@, counting the first byte as 1)";
 "custom_profiles_skipped_more" = "and %@ more are kept as they are.";
 "custom_leave_question" = "Leave without saving this viewer?";
 "custom_leave" = "Leave";
