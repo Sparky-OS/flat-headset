@@ -236,6 +236,8 @@ int main() {
     }
     // 19. Round 9, settled point 1: a step later than iOS's repeat window, that reaches the menu before the timer ended the
     // touch (inside the delivery margin), is no repeat: the first touch is a press, and this step begins a new touch.
+    // A guard of case 18's margin, not a red on 02818788 (that tree already gives two presses here); cutting the rule
+    // that a later step ends the touch turns it red.
     {
         const double later=0.775;
         check(later>VolumeRepeat.firstLatest && later<VolumeRepeat.firstLatest+DeliveryMargin,"0.775 s lies after the window and before the timer ends the touch");
