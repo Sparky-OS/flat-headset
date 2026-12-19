@@ -171,12 +171,16 @@ Daniel's design (2026-12-19) gives it two keys, volume up and volume down:
 - On the main page a press of up or down moves the mark (going round), a hold of up chooses the marked entry (Recenter asks the computer to recenter and closes the menu; Brightness opens its page), a hold of down closes the menu.
 - On the brightness page a bar shows the screen's brightness; a press of up or down moves it to the next tenth above or below (from 47 %, up gives 50 % and down 40 %), a hold of down goes back to the main page, a hold of up does nothing.
 - A hold is a key down for 0.5 s (Apple's own long-press default, `UILongPressGestureRecognizer.minimumPressDuration`); open and left alone for 5 s, the menu closes.
-- The menu's clock runs on a timer of its own, not on drawn frames: it closes on time even when the picture stops. When the picture stops, or a question about decoding takes the screen, the menu closes and takes no key until the picture is back.
+- The menu's clock runs on a timer of its own, not on drawn frames: it closes on time even when the picture stops.
+- The menu closes at once, and takes no key, while the picture is stopped, while a question about decoding takes the screen, and while the link to the computer is lost (the connection dropped, the pose channel closed, or a write to it failed). Each reason ends by itself: the picture back, the question answered, another pose state from the computer. The log says each reason ("menu: closed: the link to the computer was lost") and "menu: can be shown again" when none is left.
+- While a key is down the menu stays open; the 5 s count from the last key.
 
-The two keys come three ways, all at once:
+The two keys come three ways:
 - **The phone's volume buttons**, read as iOS shows them to an app.
 - **A game controller connected to the phone**: its Menu button held with the directional pad's up or down is volume up or volume down (Apple's `GCController`; every extended gamepad has a Menu button, while Options is optional). One controller at a time: the one whose Menu button went down first, until its keys are all up; a controller that leaves with a key down makes no press.
-- **The controller connected to the computer**, where a person playing a VR game holds it: the computer sends the keys on the pose channel as MENU_KEY ([the definition](../docs/pose-channel-menu-keys.md)). A computer without it (KRdp today) and a phone without the menu keep today's bytes.
+- **The controller connected to the computer**, where a person playing a VR game holds it: the computer sends the keys on the pose channel as MENU_KEY ([the definition](../docs/pose-channel-menu-keys.md)). The phone times each key from the moment its message arrives. A computer without it (KRdp today) and a phone without the menu keep today's bytes.
+
+One way works the menu at a time: the way whose key went down first, until all its keys are up. A key of another way meanwhile is not taken, and the log says so ("menu: a key of the computer's controller (down) is not taken: a key of the phone's game controller is down; that way works the menu until its keys are up").
 
 The band's tap to recenter is gone: the menu recenters.
 
@@ -184,8 +188,15 @@ The band's tap to recenter is gone: the menu recenters.
 
 Apple's pages let an app observe the output volume (`AVAudioSession.outputVolume`, key-value observing) and say "Only the user can directly set the system volume". So:
 - **Each press also changes the phone's volume**, and iOS shows its own volume indicator. The band's third line says so, whenever the band speaks: "Volume buttons open the menu. Each press also changes the phone's volume."
-- **A press and a hold are told apart by what iOS sends.** A step of the volume with no other step of the same button within 0.75 s (`VolumeRepeatSeconds`) is a press, acted 0.75 s after it. A second step within 0.75 s means the button is held; the hold acts 0.5 s after the first step, or at once when iOS's repeat came later. Two presses closer than 0.75 s read as a hold. The 0.75 s is ours, measured on no phone yet, and the log line "volume: up held (iOS repeated its step N ms after the first)" shows the phone's own repeat.
-- **A key at the end of the range is not seen**, because iOS sends no change there. Volume up near the top (less than two steps of room) or volume down near the bottom is said under the open menu, in both eyes: "Volume up is not seen near the top of the volume: press volume down until this line goes." Either button still opens the menu.
+- **A hold is iOS's own repeat; any other step is a click, and each click is a press.** The rule is `gap()` in `Sources/VolumeKeys.hpp`, over two numbers: iOS's first repeat delay and its cadence (`VolumeRepeat`). Apple documents neither, and no phone has measured them yet. Until it does, `VolumeRepeat` is today's 0.75 s for both: any second step of the same button within 0.75 s is taken as the repeat, so **two clicks closer than 0.75 s read as a hold**, against "single presses". This is a known departure, until the phone's numbers are in. With them, `VolumeRepeat` becomes `RepeatTiming::measured(delay, cadence, RepeatTolerance)`, one line. `volume-timing-test` shows, for first delays of 0.3 to 1.0 s and cadences of 0.1 to 0.3 s, where clicks 0.3 s apart and a hold can be told apart: everywhere except a first delay of 0.3 s, the clicks' own spacing.
+- **Every step is in the log** with its time and the time since the step before: "volume: step up, 412 ms after the last (to 0.6250, at 100.412 s)". Hold a button for about 2 s and read the lines: the first interval is iOS's first repeat delay, the next ones its cadence.
+- **A press acts when its step is known not to be the repeat**: after the repeat's window (0.75 s today) and 0.05 s more for a late change to arrive (`DeliveryMargin`, ours), or at once when the next step comes sooner or later than iOS repeats. Each step is decided by the time it was observed, not by when it reached the menu.
+- **Only the buttons are keys.** A change counts only while the app is active (not under Control Centre, an alert or the app switcher). When the app is active again, after an audio route change (headphones, Bluetooth) and after an interruption (a call, an alarm), the volume is read again as the new starting point, and nothing acts. A change larger than one step (a slider, another route's volume; more than one and a half times the step, to allow for rounding) is never a key. The step is learned from the changes, and forgotten each time the volume is read again.
+- **The ends of the range are said truthfully**, because iOS sends no change there. In the band's third line, whenever the band speaks, and under the open menu, in both eyes:
+  - at the top, "At the top of the volume, volume up is not seen: press volume down until this line goes.";
+  - one step below the top, where a press of up is seen and its hold is not (the repeat finds no room), "Near the top of the volume, a hold of volume up is not seen, only a press: press volume down until this line goes.";
+  - and the same two for volume down at the bottom.
+  At the top, volume down still opens the menu, and at the bottom volume up does.
 - When the volume cannot be read (the audio session refused), the band's third line says that the volume buttons cannot open the menu; the controllers still can.
 - The audio session is ambient: other apps' sound mixes with ours and is not stopped.
 - Nothing undocumented is used: no hidden volume view, no taking the buttons. `AVCaptureEventInteraction` (iOS 17.2) reports the buttons without changing the volume, but "You can only use this API for capture use cases".
@@ -194,7 +205,9 @@ Apple's pages let an app observe the output volume (`AVAudioSession.outputVolume
 ### The brightness the menu sets
 
 `UIScreen.brightness` stays as set "until the person locks their device".
-The menu keeps the person's own brightness at its first change and sets it back when the tracked session ends, when the desktop screen goes and when the app is left.
+The menu keeps the person's own brightness at its first change and gives it back when the tracked session ends, when the desktop screen goes and when the app is left.
+It gives it back only while the screen still shows what the menu set. A brightness the person (Control Centre) or the phone (auto-brightness) set meanwhile stays, and the log says so: "menu: the brightness is left at 30%, set since the menu's 50% by the person or the phone; 47% is not given back (the app was left)".
+When the menu steps the brightness after such a change, that change becomes the person's own, the one given back later.
 If the app ends abruptly (a crash, or iOS ending it), the menu's brightness stays until the phone is locked, by Apple's rule.
 
 ## Android viewer mathematics
