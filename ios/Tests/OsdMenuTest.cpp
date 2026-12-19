@@ -6,6 +6,7 @@
 // and the menu's parts in its box. The header is new in round 7, so the earlier branch cannot build this test; its red is
 // shown by cutting each rule out of the new code.
 #include "../Sources/OsdMenu.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -114,6 +115,80 @@ int main() {
         check(inside && left.rows[0].y+left.rows[0].height<left.rows[1].y,"both rows inside the box, one under the other");
         check(near(right.fill.x-left.fill.x,368) && near(right.fill.y,left.fill.y) && near(left.fill.width,0.6*left.track.width),"the bar filled to 60%, at the same place in both eyes");
         check(left.rows[0].height>=44,"each row at least 44 points high on the iPhone 8 Plus ("+std::to_string(left.rows[0].height)+")");
+        // Continuation 8: the notice's strip under the box, as wide, above the band, the same in both eyes.
+        const auto band=inBothEyes(EyeElement::PoseBand,736,414);
+        check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,eyes[0].x) && near(left.notice.width,eyes[0].width)
+            && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, at the same place in both eyes");
+    }
+    // 10. Continuation 8: a press and a hold told apart by the key's source (the volume buttons), the notice, and a key
+    // cancelled when its channel ended.
+    {
+        Fake s;Menu m;m.attach(&s);
+        m.pressed(Key::Down,1);
+        check(m.view().page==Page::Main,"pressed(down) on the closed menu opens it");
+        m.pressed(Key::Down,1.5);
+        check(m.view().marked==Entry::Brightness,"pressed(down) moves the mark");
+        m.held(Key::Up,2);
+        check(m.view().page==Page::Brightness,"held(up) chooses the marked entry");
+        m.setNotice(Notice::UpNotSeen);
+        check(s.shown.back().notice==Notice::UpNotSeen && describe(m.view()).find("notice: volume up not seen")!=std::string::npos,"setNotice shows the notice in the open menu");
+        m.busy(6.5);m.tick(7.4);
+        check(m.open(),"busy restarts the five seconds");
+        m.tick(11.6);
+        check(!m.open(),"five seconds after the last key or touch: closed");
+        View closed=m.view();
+        check(describe(closed).find("notice")==std::string::npos,"a closed menu describes no notice");
+        // A key down whose release never comes is cancelled: no hold, no press.
+        Menu c;Fake cs;c.attach(&cs);double t=20;
+        c.keyDown(Key::Up,t);c.cancel(Key::Up);c.tick(t+HoldSeconds+0.1);c.keyUp(Key::Up,t+HoldSeconds+0.2);
+        check(!c.open() && cs.recenters==0,"a cancelled key neither holds nor presses");
+    }
+    // 11. The computer's keys (MENU_KEY) from the pose worker, applied at the screen's frame: down and up, a hold.
+    {
+        Fake s;Menu m;m.attach(&s);MessageKeys k;double t=30;
+        k.push(Key::Up,true,false);k.push(Key::Up,false,false);k.apply(m,t);
+        check(m.view().page==Page::Main,"a pressed and released up in one frame: a press (opens)");
+        k.push(Key::Up,true,false);k.apply(m,t+=0.1);k.apply(m,t+=HoldSeconds);
+        check(s.recenters==1 && !m.open(),"up pressed and held for "+std::to_string(HoldSeconds)+" s: recenter");
+        k.push(Key::Up,false,false);k.apply(m,t+=0.1);
+        k.push(Key::Down,true,false);k.apply(m,t+=0.1);k.push(Key::Down,false,true);k.apply(m,t+=2);
+        check(!m.open(),"down pressed, then cancelled with its channel: nothing opened");
+    }
+    // 12. R7-1: the person's own brightness, kept at the menu's first change, given back when the session ends.
+    {
+        Fake s;s.screen=0.47;Menu m;m.attach(&s);double t=40;
+        m.giveBack("the tracked session ended");
+        check(s.set.empty(),"nothing changed by the menu: nothing given back");
+        m.pressed(Key::Down,t);m.pressed(Key::Down,t+=1);m.held(Key::Up,t+=1);m.pressed(Key::Up,t+=1);m.pressed(Key::Up,t+=1);
+        check(m.ownBrightness() && near(*m.ownBrightness(),0.47) && near(s.screen,0.6),"two presses up from 47%: 50% then 60%, the person's 47% kept");
+        m.giveBack("the tracked session ended");
+        check(near(s.screen,0.47) && !m.ownBrightness(),"given back: the screen at the person's 47% again");
+        check(std::any_of(s.lines.begin(),s.lines.end(),[](const std::string& l){return l.find("given back to 47% (the tracked session ended)")!=std::string::npos;}),"the log says it");
+        m.giveBack("the app was left");
+        check(s.set.size()==3,"given back once only");
+    }
+    // 13. R7-2: the picture stops (or a question takes the screen) with the menu open: it closes and takes no key until
+    // the picture is back; a key down then is dropped.
+    {
+        Fake s;Menu m;m.attach(&s);double t=50;
+        m.pressed(Key::Up,t);m.keyDown(Key::Down,t+=0.1);
+        m.suspend("the picture stopped");
+        check(!m.open() && s.shown.back().page==Page::Closed,"suspended: the open menu closed at once");
+        m.tick(t+=HoldSeconds+0.1);m.keyUp(Key::Down,t+=0.1);m.pressed(Key::Up,t+=0.1);m.held(Key::Up,t+=0.1);
+        m.keyDown(Key::Up,t+=0.1);m.tick(t+=HoldSeconds+0.1);
+        check(!m.open() && s.recenters==0,"keys do nothing while it cannot be shown (the hold that was down is dropped, a key held now neither)");
+        m.resume(t+=1);m.keyUp(Key::Up,t+=0.1);m.tick(t+=0.1);
+        check(!m.open(),"the picture back: a key that went down while it could not be shown makes no press when it comes up");
+        m.pressed(Key::Up,t+=0.1);
+        check(m.open(),"the picture back: a press opens it again");
+    }
+    // 14. R7-7: a controller that leaves with a key down makes no press.
+    {
+        Fake s;Menu m;m.attach(&s);Controller c(m);double t=60;
+        c.state(true,true,false,t);c.cancel();c.state(false,false,false,t+=0.1);m.tick(t+=1);
+        check(!m.open(),"Menu and up down, the controller gone: no press, no hold");
+        c.state(true,true,false,t+=0.1);c.state(false,false,false,t+=0.1);
+        check(m.open(),"the next controller's press works");
     }
     std::printf(failures?"osd menu: %d checks failed\n":"osd menu: all checks passed\n",failures);
     return failures?1:0;
