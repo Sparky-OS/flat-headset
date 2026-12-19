@@ -39,6 +39,14 @@ FHCustom fit(const Geometry& g);
 inline constexpr double MinimumEyeWidth=0.10,MinimumHeight=0.20;
 std::string problem(const Geometry& g);
 
+// What the pages need of a picture (round 5, finding N7), in points: the line zones are 22 points each side of a line
+// (Apple's 44-point touch target, halved), and the scene page's two rows of buttons, each 0.14 of the picture's height,
+// are at least 44 points high when the picture is at least 316 points high. The editor keeps every picture at least that
+// high (and as wide as that height gives it); the reader's own limits stay MinimumEyeWidth and MinimumHeight.
+inline constexpr double PageLinePoints=22,PagePicturePoints=316;
+// Whether the pages fit G's pictures when LINE panel pixels are PageLinePoints points.
+bool pageFits(const Geometry& g,double line);
+
 // Touch (row 1106): what a touch that begins at X, Y moves, and how a slide moves it. Zones in panel pixels:
 //   the middle line: within LINE of it (a touch and a slide places the middle);
 //   an outer boundary: within LINE of it (a slide moves that boundary alone);
@@ -51,7 +59,8 @@ enum class Target { None, Middle, Spacing, Left, Right, Top, Bottom };
 const char* targetName(Target t);
 class Editor {
 public:
-    // LINE: the zone's half width in panel pixels (the page uses 22 points: Apple's 44-point touch target, halved).
+    // LINE: the zone's half width in panel pixels (the page uses 22 points: Apple's 44-point touch target, halved). A
+    // slide also stops where a picture would become smaller than the pages need (PagePicturePoints, round 5).
     Editor(Geometry g,double line);
     Target begin(double x,double y);
     void move(double x,double y);
@@ -77,6 +86,8 @@ inline constexpr double CurveStep=0.01,CurveLeast=-0.20,CurveMost=0.30;
 // The two buttons say what the person sees straight lines do, true at every value (round 4, finding 9): a larger k1 pulls
 // a picture's edges in towards its centre, so lines bow outward; a smaller k1 bows them inward. +1 is "Bow lines outward".
 double stepCurve(double k1,int steps);
+// Whether a press that steps K1 by STEPS changes nothing because the curve is at its end (round 5, finding N10).
+bool curveAtLimit(double k1,int steps);
 // "+0.13", "0.00", "-0.12": the value as the page shows it.
 std::string curveValue(double k1);
 // The value with October's letter when it is one ("+0.13 (D)"), for the log.
@@ -93,40 +104,52 @@ const char* orientationName(Orientation o);
 enum class Reason {
     None,
     // The whole file: it is never written over while one of these holds.
-    FileTooLarge, FileNotText, FileNotJson, FileNotProfiles, FileNewer,
+    FileTooLarge, FileNotText, FileNotJson, FileNotProfiles, FileNewer, FileFolder, FileUnreadable,
     // One profile: it is kept in the file as it is, named, and the others stay usable.
-    Entries, Name, Phone, Panel, Room, Curve, OrientationUnknown, Twice, Beyond,
+    Entries, Name, Phone, PhoneLong, Panel, Room, Curve, OrientationUnknown, Twice, Beyond, EntryNotJson, EntryLarge, EntryDeep,
     // At a Catch, and at Save.
-    Missing, OtherPanel, OtherOrientation, Full };
+    Missing, OtherPanel, OtherPhone, OtherOrientation, Full, SaveTooLarge };
 const char* reasonName(Reason r);
 // The person's rules for a name, the same for "Save profile" and the reader (round 4, finding 1): 1 to 64 characters,
 // UTF-8 text without control characters.
 inline constexpr std::size_t MaxNameCharacters=64,MaxModelBytes=64,MaxProfiles=100,MaxFileBytes=1u<<20;
+// One entry of the list is looked at only when it is at most MaxEntryBytes long and nests at most MaxEntryDepth arrays and
+// objects (a profile is 3 deep); a longer or deeper one is skipped and kept as its bytes, never walked (round 5, N4, N5).
+inline constexpr std::size_t MaxEntryBytes=1u<<16,MaxEntryDepth=16;
 Reason nameReason(const std::string& name);
 // Why a geometry cannot be shown (Panel, Room, Curve), or None; problem() gives the same in English words for logs.
 Reason geometryReason(const Geometry& g);
 
-// The saved profiles: Documents/viewer-profiles.json, kept per viewer and phone ("phone" is the model identifier,
-// such as iPhone10,5, with the panel's size and the orientation it was made in). The file is the person's own data: it
-// is written only by "Save profile", never written over when it cannot be read, and a profile this app cannot take is
-// kept in it as it was. Its format is written down in ios/README.md.
+// The saved profiles: Documents/viewer-profiles.json, kept per viewer, phone ("phone" is the model identifier, such as
+// iPhone10,5, with the panel's size) and the side the phone was turned to: one name once per side (round 5, N8). The file
+// is the person's own data: it is written only by "Save profile", never written over when it cannot be read, and a
+// profile this app cannot take is kept in it as the bytes it was read from, in its place (round 5, N4). Its format is
+// written down in ios/README.md.
 inline constexpr const char* ProfilesName="viewer-profiles.json";
 struct Profile { std::string viewer,phone; Geometry geometry; Orientation orientation=Orientation::LandscapeRight; };
 // A profile the reader cannot take: its number in the file (from 1), its name when it has one, why, and its entry as
 // it was, written back unchanged.
 struct Skipped { std::size_t number=0; std::string viewer; Reason reason=Reason::None; std::string raw; };
-struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; };
+// ORDER: the file's entries in the order they were read (skipped or not, and the index in its list); a profile added
+// later goes at the end.
+struct Slot { bool skipped=false; std::size_t index=0; };
+struct ProfileFile { std::vector<Profile> profiles; std::vector<Skipped> skipped; std::vector<Slot> order; };
 // A fault of the whole file: its reason, and for FileNotJson the byte where reading stopped.
 struct FileFault : std::runtime_error { Reason reason; long long at; FileFault(Reason r,long long position); };
 // The file's profiles; a profile with a fault is skipped and named, the others are read (round 4, finding 1); throws
-// FileFault for a fault of the whole file.
+// FileFault for a fault of the whole file and never anything else (round 5, N1: every exception of the JSON library is
+// caught here). The list is split into its entries by its bytes, without recursion, and each entry is parsed alone.
 ProfileFile readProfiles(const std::string& text);
-// The file's text: the profiles, then the skipped entries exactly as they were.
+// The file's text: the entries in their order, each skipped one as the bytes it was read from.
 std::string profilesText(const ProfileFile& file);
-// The profile for VIEWER on PHONE and this panel, or nullptr.
-const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight);
-// FILE with P in place of the one of the same viewer, phone and panel, or added; REPLACED says which. Refused with the
-// reason (and FILE unchanged) when P's name or geometry would not be read back, or a new profile would pass MaxProfiles.
+// FILE's text into TEXT when the reader reads it back whole (None), or why not (SaveTooLarge for over MaxFileBytes): Save
+// writes only what the reader reads (round 5).
+Reason writable(const ProfileFile& file,std::string& text);
+// The profile for VIEWER on PHONE and this panel, made with the phone turned to SIDE (any side when SIDE is null), or nullptr.
+const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,
+                    const Orientation* side=nullptr);
+// FILE with P in place of the one of the same viewer, phone, panel and side, or added; REPLACED says which. Refused with
+// the reason (and FILE unchanged) when P's name or geometry would not be read back, or a new profile would pass MaxProfiles.
 Reason saved(ProfileFile& file,const Profile& p,bool& replaced);
 // Whether a profile can be used at a Catch on this panel and orientation (None, OtherPanel, OtherOrientation, or its
 // geometry's reason).
@@ -136,11 +159,14 @@ std::string describe(const Profile& p);
 
 // Where the pages put their text and buttons, in panel pixels (round 4, findings 6 and 7): every one inside an eye's
 // picture, at least an eighth of the picture's width and a tenth of its height from its edges, so nothing covers the
-// middle line, a border or a picture's edge, which the person touches and judges. Text for the person in the viewer is
-// drawn once in each eye at the same place in each picture (row 1078): the help on both pages, the curve on the scene
-// page; on the scene page nothing covers the scene's three spheres either. The hand-worked buttons: on the place page "Go back" in the left picture and "Calibration scene" in the right;
-// on the scene page "The picture's place" and "Save profile" in the left, the two curve buttons in the right.
+// middle line, a border or a picture's edge, which the person touches and judges. Everything is drawn once in each eye at
+// the same place in each picture (row 1078; round 5, N2): the help on both pages, the curve on the scene page, and the
+// page's whole set of buttons, a touch on either eye's button doing the same. On the scene page nothing covers the
+// scene's three spheres either. BUTTONS holds the left eye's set, then the right eye's, in the same order: on the place
+// page "Go back", "Calibration scene"; on the scene page "Bow lines inward", "Bow lines outward", "Place the picture",
+// "Save profile" (ButtonsPerEye).
 struct PageRects { std::array<Rect,2> help{},curve{}; std::vector<Rect> buttons; };
+inline std::size_t buttonsPerEye(bool scene){return scene?4:2;}
 PageRects pageRects(const Geometry& g,bool scene);
 inline constexpr double EdgeMarginX=0.125,EdgeMarginY=0.10;
 }

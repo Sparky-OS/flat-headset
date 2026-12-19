@@ -450,3 +450,26 @@ enum : NSUInteger { NSDataWritingAtomic = 1 };
 @property(readonly,copy) NSString* localizedDescription;
 @end
 constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskLandscapeLeft = 16, UIInterfaceOrientationMaskLandscapeRight = 8;
+// Round 5: the profiles file read through its attributes and an error-returning read, a set of listed names, and the
+// orientations asked again when the desktop is shown (SDK names: NSFileManager, NSData, NSMutableSet, UIViewController).
+extern NSString* const NSFileType;
+extern NSString* const NSFileTypeDirectory;
+extern NSString* const NSFileTypeRegular;
+extern NSString* const NSFileSize;
+@interface NSFileManager (FHRound5Syntax)
+- (NSDictionary<NSString*, id>*)attributesOfItemAtPath:(NSString*)path error:(NSError**)error;
+@end
+@interface NSData (FHRound5Syntax)
++ (instancetype)dataWithContentsOfFile:(NSString*)path options:(NSUInteger)options error:(NSError**)error;
+@end
+@interface NSNumber (FHRound5Syntax)
+@property(readonly) unsigned long long unsignedLongLongValue;
+@end
+@interface NSMutableSet<ObjectType> : NSSet<ObjectType>
++ (instancetype)set;
+- (BOOL)containsObject:(ObjectType)object;
+- (void)addObject:(ObjectType)object;
+@end
+@interface UIViewController (FHRound5Syntax)
+- (void)setNeedsUpdateOfSupportedInterfaceOrientations;
+@end

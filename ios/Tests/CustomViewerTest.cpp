@@ -67,7 +67,8 @@ int main() {
         check(g.middle==1160 && outerKept(g,starting(W,H)) && g.gap==0,"the middle moves 200 pixels, the outer borders kept");
         check(near(l.eyes[0].width,760) && near(l.eyes[1].width,760) && near(l.eyes[0].x,200) && near(l.eyes[1].x,1160),"both pictures take the narrower side's size, each centred in its own side");
         e.move(4000,300);
-        check(problem(e.geometry()).empty() && near(e.geometry().middle,1920-192),"the middle stops where the right eye keeps a tenth of the panel's width");
+        // The pages need a picture of at least PagePicturePoints (round 5, N7): the right eye keeps that picture's width.
+        check(problem(e.geometry()).empty() && near(e.geometry().middle,1920-Line*PagePicturePoints/PageLinePoints*(W/2.0)/H),"the middle stops where the right eye keeps the picture the pages need");
     }
     // 4. The four outer borders, one by one: each moves alone.
     {
@@ -206,12 +207,14 @@ int main() {
         for(int i=0;i<100;++i)fine+=saved(file,Profile{"Viewer "+std::to_string(i),"iPhone10,5",g,Orientation::LandscapeRight},replaced)==Reason::None;
         check(fine==100 && saved(file,Profile{"Viewer 100","iPhone10,5",g,Orientation::LandscapeRight},replaced)==Reason::Full && file.profiles.size()==100,
               "100 profiles are saved; the 101st is refused with its reason");
-        check(saved(file,Profile{"Viewer 7","iPhone10,5",g,Orientation::LandscapeLeft},replaced)==Reason::None && replaced,"one of the 100 can still be replaced");
+        check(saved(file,Profile{"Viewer 7","iPhone10,5",g,Orientation::LandscapeRight},replaced)==Reason::None && replaced,"one of the 100 can still be replaced");
+        check(saved(file,Profile{"Viewer 7","iPhone10,5",g,Orientation::LandscapeLeft},replaced)==Reason::Full,"the same name for the other side is another profile, so the 101st, and refused");
         auto big=file;big.profiles.push_back(Profile{"Viewer 100","iPhone10,5",g,Orientation::LandscapeRight});
         const auto read=readOrFail(profilesText(big));
         check(read.profiles.size()==100 && read.skipped.size()==1 && read.skipped[0].reason==Reason::Beyond && read.skipped[0].number==101,
               "a file of 101 profiles: the 101st is skipped, named and kept; the first 100 are read");
-        check(saved(file,Profile{"Long phone",std::string(65,'x'),g,Orientation::LandscapeRight},replaced)==Reason::Phone,"a phone model over 64 bytes is refused");
+        check(saved(file,Profile{"Long phone",std::string(65,'x'),g,Orientation::LandscapeRight},replaced)==Reason::PhoneLong,"a phone model over 64 bytes is refused as too long");
+        check(saved(file,Profile{"No phone","",g,Orientation::LandscapeRight},replaced)==Reason::Phone,"a missing phone model is refused as missing");
     }
     // 12. The pages (round 4, findings 6 and 7): every text and button inside a picture, off its edges, the middle line and
     // the borders; the help and the curve once in each eye, at the same place in each picture.
@@ -224,7 +227,10 @@ int main() {
             std::vector<Rect> all(page.help.begin(),page.help.end());
             if(scene)all.insert(all.end(),page.curve.begin(),page.curve.end());
             all.insert(all.end(),page.buttons.begin(),page.buttons.end());
-            if(page.buttons.size()!=(scene?4u:2u))++bad;
+            // The page's whole set in each eye, at the same place in each picture (round 5, N2).
+            const auto each=buttonsPerEye(scene);
+            if(page.buttons.size()!=2*each)++bad;
+            else for(std::size_t k=0;k<each;++k)if(!near(page.buttons[k].x-l.eyes[0].x,page.buttons[each+k].x-l.eyes[1].x) || !near(page.buttons[k].y,page.buttons[each+k].y))++bad;
             for(const auto& r:all) {
                 ++rects;bool inside=false;
                 for(const auto& pic:l.eyes)inside=inside || (r.x>=pic.x+EdgeMarginX*pic.width-1e-6 && r.x+r.width<=pic.x+pic.width-EdgeMarginX*pic.width+1e-6
@@ -244,6 +250,22 @@ int main() {
             }
         }
         check(cases>=60 && bad==0,"in "+std::to_string(cases)+" pages, "+std::to_string(rects)+" texts and buttons: each inside a picture off its edges, none over the middle line, a border or the scene's spheres, the help and curve at the same place in both eyes ("+std::to_string(bad)+" wrong)");
+    }
+    // 12b. Round 5: the curve's ends are said, Save writes only what the reader reads, a profile is found for its side.
+    {
+        check(curveAtLimit(CurveLeast,-1) && curveAtLimit(CurveMost,1) && !curveAtLimit(CurveLeast,1) && !curveAtLimit(0.13,1) && !curveAtLimit(0.13,-1),
+              "a press at either end of the curve is told as the end; every other press moves it");
+        ProfileFile file;bool replaced=false;const auto g=starting(W,H);
+        saved(file,Profile{"Left","iPhone10,5",g,Orientation::LandscapeLeft},replaced);
+        saved(file,Profile{"Left","iPhone10,5",g,Orientation::LandscapeRight},replaced);
+        const auto left=Orientation::LandscapeLeft,right=Orientation::LandscapeRight;
+        const auto* a=find(file.profiles,"Left","iPhone10,5",W,H,&left);const auto* b=find(file.profiles,"Left","iPhone10,5",W,H,&right);
+        check(a && b && a!=b && a->orientation==left && b->orientation==right,"one name kept once per side, each found for its own side");
+        std::string text;
+        check(writable(file,text)==Reason::None && readOrFail(text).profiles.size()==2,"a file Save would write is read back whole");
+        Skipped big;big.number=3;big.reason=Reason::EntryLarge;big.raw="{\"pad\":\""+std::string(MaxFileBytes,'x')+"\"}";
+        file.skipped.push_back(big);file.order.push_back({true,0});
+        check(writable(file,text)==Reason::SaveTooLarge,"a save that would make the file larger than the reader takes is refused before writing");
     }
     // 13. The curve buttons (round 4, finding 9): "Bow lines outward" (+1) bows a straight line of the picture further
     // outward and "Bow lines inward" (-1) further inward, at every value on both sides of zero. Read through the app's own

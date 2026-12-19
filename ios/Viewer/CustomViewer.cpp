@@ -68,7 +68,12 @@ Target Editor::begin(double x,double y) {
     return target_;
 }
 void Editor::move(double x,double y) {
-    const double dx=x-x0_,dy=y-y0_,w=g_.panelWidth,h=g_.panelHeight,minW=MinimumEyeWidth*w,minH=MinimumHeight*h;
+    const double dx=x-x0_,dy=y-y0_,w=g_.panelWidth,h=g_.panelHeight;
+    // The pages' own minimum picture (round 5, N7), never more than the slide's start already has, so a geometry made
+    // smaller elsewhere can still grow.
+    const double pageH=line_*PagePicturePoints/PageLinePoints,pageW=pageH*(w/2)/h;
+    const double nowW=std::min(start_.middle-start_.gap/2-start_.left,start_.right-(start_.middle+start_.gap/2)),nowH=start_.bottom-start_.top;
+    const double minW=std::max(MinimumEyeWidth*w,std::min(pageW,nowW)),minH=std::max(MinimumHeight*h,std::min(pageH,nowH));
     Geometry n=start_;
     auto clamp=[](double v,double lo,double hi){return hi<lo?lo:std::min(hi,std::max(lo,v));};
     switch(target_) {
@@ -85,6 +90,7 @@ void Editor::move(double x,double y) {
     if(problem(n).empty())g_=n;
 }
 void Editor::end(){target_=Target::None;}
+bool pageFits(const Geometry& g,double line){return problem(g).empty() && layout(g).eyes[0].height>=line*PagePicturePoints/PageLinePoints-1e-6;}
 
 bool drawCalibrationScene(std::uint32_t width,std::uint32_t height,std::uint8_t* rgba,std::size_t stride,std::size_t capacity) {
     if(!rgba || width<2 || (width&1) || !height || stride<static_cast<std::size_t>(width)*4 || height>std::numeric_limits<std::size_t>::max()/stride || capacity<stride*height)return false;
@@ -132,6 +138,7 @@ double stepCurve(double k1,int steps) {
     const double v=std::round((k1+steps*CurveStep)*100)/100;
     return std::min(CurveMost,std::max(CurveLeast,v));
 }
+bool curveAtLimit(double k1,int steps){return steps!=0 && stepCurve(k1,steps)==std::round(k1*100)/100 && (k1<=CurveLeast+1e-9 || k1>=CurveMost-1e-9);}
 std::string curveValue(double k1) {
     char text[32];
     const double v=std::round(k1*100)/100;
@@ -153,19 +160,27 @@ const char* reasonName(Reason r) {
         case Reason::FileNotJson:return "the file is not JSON";
         case Reason::FileNotProfiles:return "the file is not a viewer profiles file";
         case Reason::FileNewer:return "the file was written by a newer version of the app";
+        case Reason::FileFolder:return "a folder has the file's name";
+        case Reason::FileUnreadable:return "the file cannot be opened";
         case Reason::Entries:return "its entries are not the app's";
         case Reason::Name:return "its name is not 1 to 64 characters of text";
-        case Reason::Phone:return "its phone model is missing or too long";
+        case Reason::Phone:return "its phone model is missing or not text";
+        case Reason::PhoneLong:return "its phone model is longer than 64 bytes";
         case Reason::Panel:return "its panel size is not one this app shows";
         case Reason::Room:return "its borders leave an eye too little room";
         case Reason::Curve:return "its curve is outside -1 to 1";
         case Reason::OrientationUnknown:return "its orientation is not landscapeLeft or landscapeRight";
         case Reason::Twice:return "another profile of this phone has the same name";
         case Reason::Beyond:return "the file holds more than 100 profiles";
+        case Reason::EntryNotJson:return "it is not JSON this app can read (a number too large, a broken value)";
+        case Reason::EntryLarge:return "it is longer than 64 KiB";
+        case Reason::EntryDeep:return "it nests more than 16 levels";
         case Reason::Missing:return "this phone keeps no profile of that name";
         case Reason::OtherPanel:return "it was made on a screen of another size";
+        case Reason::OtherPhone:return "it was made on another phone model";
         case Reason::OtherOrientation:return "it was made with the phone turned the other way";
         case Reason::Full:return "this phone keeps 100 profiles already";
+        case Reason::SaveTooLarge:return "the file would be larger than 1 MiB";
     }
     return "unknown";
 }
@@ -189,12 +204,50 @@ long long characters(const std::string& text) {
     }
     return count;
 }
+// Whether TEXT is well-formed UTF-8. Control characters are a matter for the entry that holds them (its name fails the
+// name rule), never for the whole file (round 5, N4: one escaped DEL must not lock out every profile).
 bool utf8(const std::string& text) {
-    // Text with line breaks and tabs is still text: only the code points are checked here.
-    std::string probe;probe.reserve(text.size());
-    for(char c:text)probe.push_back(c=='\n' || c=='\r' || c=='\t'?' ':c);
-    return characters(probe)>=0;
+    std::size_t i=0;const auto* p=reinterpret_cast<const unsigned char*>(text.data());
+    while(i<text.size()) {
+        const unsigned lead=p[i++];unsigned extra=0;std::uint32_t cp=lead;
+        if(lead<0x80)continue;
+        if(lead>=0xc2 && lead<=0xdf){extra=1;cp=lead&0x1f;}
+        else if(lead>=0xe0 && lead<=0xef){extra=2;cp=lead&0x0f;}
+        else if(lead>=0xf0 && lead<=0xf4){extra=3;cp=lead&0x07;}
+        else return false;
+        if(i+extra>text.size())return false;
+        for(unsigned k=0;k<extra;++k){const unsigned c=p[i++];if((c&0xc0)!=0x80)return false;cp=(cp<<6)|(c&0x3f);}
+        if((extra==2 && cp<0x800) || (extra==3 && (cp<0x10000 || cp>0x10ffff)) || (cp>=0xd800 && cp<=0xdfff))return false;
+    }
+    return true;
 }
+// The file's structure, read by its bytes with no recursion (round 5, N1, N4, N5): JSON whitespace, a string's end, a
+// value's end and how deeply it nests. A value's own text is checked by the JSON library afterwards, entry by entry.
+constexpr std::size_t Npos=std::string::npos;
+std::size_t blank(const std::string& t,std::size_t i){while(i<t.size() && (t[i]==' ' || t[i]=='\t' || t[i]=='\n' || t[i]=='\r'))++i;return i;}
+std::size_t stringEnd(const std::string& t,std::size_t i) {
+    for(++i;i<t.size();++i){if(t[i]=='\\'){++i;continue;}if(t[i]=='"')return i+1;}
+    return Npos;
+}
+std::size_t valueEnd(const std::string& t,std::size_t i,std::size_t& depth) {
+    depth=0;
+    if(i>=t.size())return Npos;
+    if(t[i]=='"')return stringEnd(t,i);
+    if(t[i]=='{' || t[i]=='[') {
+        std::vector<char> open;
+        for(;i<t.size();++i) {
+            const char c=t[i];
+            if(c=='"'){const auto e=stringEnd(t,i);if(e==Npos)return Npos;i=e-1;}
+            else if(c=='{' || c=='['){open.push_back(c);depth=std::max(depth,open.size());}
+            else if(c=='}' || c==']'){if(open.empty() || (c=='}')!=(open.back()=='{'))return Npos;open.pop_back();if(open.empty())return i+1;}
+        }
+        return Npos;
+    }
+    const auto start=i;
+    while(i<t.size() && t[i]!=',' && t[i]!='}' && t[i]!=']' && t[i]!=' ' && t[i]!='\t' && t[i]!='\n' && t[i]!='\r')++i;
+    return i==start?Npos:i;
+}
+struct Span { std::size_t begin=0,end=0,depth=0; };
 struct Bad { Reason reason; };
 const Json& member(const Json& object,const char* name){if(!object.is_object() || !object.contains(name))throw Bad{Reason::Entries};return object.at(name);}
 void only(const Json& object,std::initializer_list<const char*> names) {
@@ -217,7 +270,8 @@ Reason readOne(const Json& p,Profile& out) {
         const auto& phone=p.at("phone");only(phone,{"model","panelWidth","panelHeight"});
         if(!phone.at("model").is_string())throw Bad{Reason::Entries};
         out.phone=phone.at("model").get<std::string>();
-        if(out.phone.empty() || out.phone.size()>MaxModelBytes || characters(out.phone)<0)throw Bad{Reason::Phone};
+        if(out.phone.size()>MaxModelBytes)throw Bad{Reason::PhoneLong};
+        if(out.phone.empty() || characters(out.phone)<0)throw Bad{Reason::Phone};
         if(!phone.at("panelWidth").is_number_integer() || !phone.at("panelHeight").is_number_integer())throw Bad{Reason::Entries};
         const auto pw=phone.at("panelWidth").get<long long>(),ph=phone.at("panelHeight").get<long long>();
         if(pw<2 || pw>16384 || ph<1 || ph>16384)throw Bad{Reason::Panel};
@@ -250,51 +304,129 @@ FileFault::FileFault(Reason r,long long position):std::runtime_error(reasonName(
 ProfileFile readProfiles(const std::string& text) {
     if(text.size()>MaxFileBytes)throw FileFault(Reason::FileTooLarge,-1);
     if(!utf8(text))throw FileFault(Reason::FileNotText,-1);
-    Json root;
-    try{root=Json::parse(text);}catch(const Json::parse_error& error){throw FileFault(Reason::FileNotJson,static_cast<long long>(error.byte));}
-    if(!root.is_object() || root.size()!=3 || !root.contains("format") || !root.contains("version") || !root.contains("profiles"))throw FileFault(Reason::FileNotProfiles,-1);
-    if(!root.at("format").is_string() || root.at("format").get<std::string>()!="flatheadset-viewer-profiles")throw FileFault(Reason::FileNotProfiles,-1);
-    if(!root.at("version").is_number_integer())throw FileFault(Reason::FileNotProfiles,-1);
-    const auto version=root.at("version").get<long long>();
-    if(version>1)throw FileFault(Reason::FileNewer,-1);
-    if(version!=1 || !root.at("profiles").is_array())throw FileFault(Reason::FileNotProfiles,-1);
+    auto broken=[](std::size_t at){return FileFault(Reason::FileNotJson,static_cast<long long>(at));};
+    // The top level: one object of three members, each value found by its bytes.
+    std::size_t i=blank(text,0);
+    if(i>=text.size() || text[i]!='{')throw i>=text.size()?broken(i):FileFault(Reason::FileNotProfiles,-1);
+    std::vector<std::pair<std::string,Span>> members;
+    i=blank(text,i+1);
+    if(i<text.size() && text[i]=='}')i=blank(text,i+1);
+    else for(;;) {
+        if(i>=text.size() || text[i]!='"')throw broken(i);
+        const auto keyEnd=stringEnd(text,i);if(keyEnd==Npos)throw broken(i);
+        std::string key;
+        try{key=Json::parse(text.substr(i,keyEnd-i)).get<std::string>();}catch(const Json::exception&){throw broken(i);}
+        i=blank(text,keyEnd);if(i>=text.size() || text[i]!=':')throw broken(i);
+        i=blank(text,i+1);
+        Span value;value.begin=i;value.end=valueEnd(text,i,value.depth);if(value.end==Npos)throw broken(i);
+        members.emplace_back(key,value);
+        i=blank(text,value.end);
+        if(i<text.size() && text[i]==','){i=blank(text,i+1);continue;}
+        if(i<text.size() && text[i]=='}'){i=blank(text,i+1);break;}
+        throw broken(i);
+    }
+    if(i!=text.size())throw broken(i);
+    const Span* format=nullptr;const Span* version=nullptr;const Span* list=nullptr;
+    for(const auto& [key,span]:members) {
+        const Span** slot=key=="format"?&format:key=="version"?&version:key=="profiles"?&list:nullptr;
+        if(!slot || *slot)throw FileFault(Reason::FileNotProfiles,-1);
+        *slot=&span;
+    }
+    if(!format || !version || !list)throw FileFault(Reason::FileNotProfiles,-1);
+    auto scalar=[&](const Span& s){if(s.depth>0)throw FileFault(Reason::FileNotProfiles,-1);
+        try{return Json::parse(text.substr(s.begin,s.end-s.begin));}catch(const Json::exception&){throw broken(s.begin);}};
+    const Json f=scalar(*format),v=scalar(*version);
+    if(!f.is_string() || f.get<std::string>()!="flatheadset-viewer-profiles")throw FileFault(Reason::FileNotProfiles,-1);
+    if(!v.is_number_integer())throw FileFault(Reason::FileNotProfiles,-1);
+    if(v.get<long long>()>1)throw FileFault(Reason::FileNewer,-1);
+    if(v.get<long long>()!=1 || text[list->begin]!='[')throw FileFault(Reason::FileNotProfiles,-1);
+    // The list's entries, each by its bytes; each is parsed alone, so one entry's fault never reaches the others.
+    std::vector<Span> entries;
+    i=blank(text,list->begin+1);
+    if(text[i]==']')i=blank(text,i+1);
+    else for(;;) {
+        Span e;e.begin=i;e.end=valueEnd(text,i,e.depth);if(e.end==Npos)throw broken(i);
+        entries.push_back(e);
+        i=blank(text,e.end);
+        if(i<list->end && text[i]==','){i=blank(text,i+1);continue;}
+        if(i<list->end && text[i]==']')break;
+        throw broken(i);
+    }
     ProfileFile out;std::size_t number=0;
-    for(const auto& entry:root.at("profiles")) {
+    for(const auto& e:entries) {
         ++number;
-        Profile profile;
-        Reason why=number>MaxProfiles?Reason::Beyond:readOne(entry,profile);
-        if(why==Reason::None && find(out.profiles,profile.viewer,profile.phone,profile.geometry.panelWidth,profile.geometry.panelHeight))why=Reason::Twice;
-        if(why==Reason::None){out.profiles.push_back(profile);continue;}
-        Skipped skipped;skipped.number=number;skipped.reason=why;skipped.raw=entry.dump();
-        if(entry.is_object() && entry.contains("viewer") && entry.at("viewer").is_string())skipped.viewer=entry.at("viewer").get<std::string>();
-        out.skipped.push_back(skipped);
+        Skipped skipped;skipped.number=number;skipped.raw=text.substr(e.begin,e.end-e.begin);
+        Profile profile;Reason why=Reason::None;Json entry;bool parsed=false;
+        if(number>MaxProfiles)why=Reason::Beyond;
+        else if(skipped.raw.size()>MaxEntryBytes)why=Reason::EntryLarge;
+        else if(e.depth>MaxEntryDepth)why=Reason::EntryDeep;
+        else {
+            try{entry=Json::parse(skipped.raw);parsed=true;why=readOne(entry,profile);}
+            catch(const Json::exception&){why=Reason::EntryNotJson;}
+        }
+        if(why==Reason::None && find(out.profiles,profile.viewer,profile.phone,profile.geometry.panelWidth,profile.geometry.panelHeight,&profile.orientation))
+            why=Reason::Twice;
+        if(why==Reason::None){out.order.push_back({false,out.profiles.size()});out.profiles.push_back(profile);continue;}
+        skipped.reason=why;
+        // Its name only when it is one a person can read; otherwise the page names it by its number.
+        if(parsed && entry.is_object() && entry.contains("viewer") && entry.at("viewer").is_string()) {
+            const auto name=entry.at("viewer").get<std::string>();
+            const auto n=characters(name);
+            if(n>=1 && n<=256)skipped.viewer=name;
+        }
+        out.order.push_back({true,out.skipped.size()});out.skipped.push_back(skipped);
     }
     return out;
 }
-std::string profilesText(const ProfileFile& file) {
-    Json list=Json::array();
-    for(const auto& p:file.profiles) {
-        const auto& g=p.geometry;
-        list.push_back({{"viewer",p.viewer},{"phone",{{"model",p.phone},{"panelWidth",g.panelWidth},{"panelHeight",g.panelHeight}}},
+namespace {
+Json profileJson(const Profile& p) {
+    const auto& g=p.geometry;
+    return {{"viewer",p.viewer},{"phone",{{"model",p.phone},{"panelWidth",g.panelWidth},{"panelHeight",g.panelHeight}}},
             {"orientation",orientationName(p.orientation)},{"outer",{{"left",g.left},{"right",g.right},{"top",g.top},{"bottom",g.bottom}}},
-            {"middle",{{"place",g.middle},{"spacing",g.gap}}},{"curve",{{"k1",g.k1},{"k2",g.k2}}}});
-    }
-    for(const auto& s:file.skipped)list.push_back(Json::parse(s.raw));
-    Json root={{"format","flatheadset-viewer-profiles"},{"version",1},{"profiles",list}};
-    return root.dump(2)+"\n";
+            {"middle",{{"place",g.middle},{"spacing",g.gap}}},{"curve",{{"k1",g.k1},{"k2",g.k2}}}};
 }
-const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight) {
-    for(const auto& p:profiles)if(p.viewer==viewer && p.phone==phone && p.geometry.panelWidth==panelWidth && p.geometry.panelHeight==panelHeight)return &p;
+}
+std::string profilesText(const ProfileFile& file) {
+    std::vector<std::string> entries;
+    std::vector<bool> usedProfile(file.profiles.size()),usedSkipped(file.skipped.size());
+    auto good=[&](std::size_t k){
+        // Indented one step inside the list, as the rest of the file.
+        std::string text=profileJson(file.profiles[k]).dump(2),out;
+        for(char c:text){out.push_back(c);if(c=='\n')out+="    ";}
+        entries.push_back(out);usedProfile[k]=true;
+    };
+    for(const auto& s:file.order) {
+        if(!s.skipped && s.index<file.profiles.size() && !usedProfile[s.index])good(s.index);
+        else if(s.skipped && s.index<file.skipped.size() && !usedSkipped[s.index]){entries.push_back(file.skipped[s.index].raw);usedSkipped[s.index]=true;}
+    }
+    for(std::size_t k=0;k<file.profiles.size();++k)if(!usedProfile[k])good(k);
+    for(std::size_t k=0;k<file.skipped.size();++k)if(!usedSkipped[k])entries.push_back(file.skipped[k].raw);
+    std::string out="{\n  \"format\": \"flatheadset-viewer-profiles\",\n  \"version\": 1,\n  \"profiles\": [";
+    for(std::size_t k=0;k<entries.size();++k)out+=(k?",\n    ":"\n    ")+entries[k];
+    out+=entries.empty()?"]\n}\n":"\n  ]\n}\n";
+    return out;
+}
+Reason writable(const ProfileFile& file,std::string& text) {
+    text=profilesText(file);
+    if(text.size()>MaxFileBytes)return Reason::SaveTooLarge;
+    try{readProfiles(text);}catch(const FileFault& fault){return fault.reason==Reason::FileTooLarge?Reason::SaveTooLarge:fault.reason;}
+    return Reason::None;
+}
+const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,const Orientation* side) {
+    for(const auto& p:profiles)
+        if(p.viewer==viewer && p.phone==phone && p.geometry.panelWidth==panelWidth && p.geometry.panelHeight==panelHeight && (!side || p.orientation==*side))return &p;
     return nullptr;
 }
 Reason saved(ProfileFile& file,const Profile& p,bool& replaced) {
     replaced=false;
     if(const auto why=nameReason(p.viewer);why!=Reason::None)return why;
-    if(p.phone.empty() || p.phone.size()>MaxModelBytes || characters(p.phone)<0)return Reason::Phone;
+    if(p.phone.size()>MaxModelBytes)return Reason::PhoneLong;
+    if(p.phone.empty() || characters(p.phone)<0)return Reason::Phone;
     if(const auto why=geometryReason(p.geometry);why!=Reason::None)return why;
-    for(auto& q:file.profiles)if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight){q=p;replaced=true;return Reason::None;}
+    // One name once per side (round 5, N8): a profile for the other side is another profile.
+    for(auto& q:file.profiles)if(q.viewer==p.viewer && q.phone==p.phone && q.geometry.panelWidth==p.geometry.panelWidth && q.geometry.panelHeight==p.geometry.panelHeight && q.orientation==p.orientation){q=p;replaced=true;return Reason::None;}
     if(file.profiles.size()+file.skipped.size()>=MaxProfiles)return Reason::Full;
-    file.profiles.push_back(p);
+    file.order.push_back({false,file.profiles.size()});file.profiles.push_back(p);
     return Reason::None;
 }
 Reason useReason(const Profile& p,int panelWidth,int panelHeight,Orientation now) {
@@ -314,12 +446,20 @@ PageRects pageRects(const Geometry& g,bool scene) {
     for(unsigned eye=0;eye<2;++eye) {
         // On the scene page the help stands between the curve's value and the spheres (0.38 to 0.61 of the picture's
         // height), which the person judges the depth by.
-        out.help[eye]=in(l.eyes[eye],EdgeMarginX,scene?0.20:0.12,1-EdgeMarginX,scene?0.36:0.40);
-        if(scene)out.curve[eye]=in(l.eyes[eye],0.20,EdgeMarginY,0.80,0.19);
+        out.help[eye]=in(l.eyes[eye],EdgeMarginX,scene?0.19:EdgeMarginY+0.02,1-EdgeMarginX,scene?0.37:0.50);
+        if(scene)out.curve[eye]=in(l.eyes[eye],0.20,EdgeMarginY,0.80,0.18);
     }
-    if(scene)out.buttons={in(l.eyes[0],EdgeMarginX,0.66,0.48,0.80),in(l.eyes[0],0.52,0.66,1-EdgeMarginX,0.80),
-                          in(l.eyes[1],EdgeMarginX,0.66,0.48,0.80),in(l.eyes[1],0.52,0.66,1-EdgeMarginX,0.80)};
-    else out.buttons={in(l.eyes[0],0.20,0.66,0.80,0.80),in(l.eyes[1],0.20,0.66,0.80,0.80)};
+    // The whole set in each eye (round 5, N2), the left eye's first; the scene page's two rows below the spheres, each
+    // 0.14 of the picture's height (44 points at PagePicturePoints), the place page's two buttons one under the other.
+    for(unsigned eye=0;eye<2;++eye) {
+        if(scene) {
+            for(const double top:{0.60,0.76})
+                for(const auto& x:{std::pair{EdgeMarginX,0.48},std::pair{0.52,1-EdgeMarginX}})out.buttons.push_back(in(l.eyes[eye],x.first,top,x.second,top+0.14));
+        } else {
+            out.buttons.push_back(in(l.eyes[eye],EdgeMarginX,0.56,1-EdgeMarginX,0.71));
+            out.buttons.push_back(in(l.eyes[eye],EdgeMarginX,0.74,1-EdgeMarginX,1-EdgeMarginY));
+        }
+    }
     return out;
 }
 }

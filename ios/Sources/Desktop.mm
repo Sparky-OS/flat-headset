@@ -239,6 +239,10 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];[self.navigationController setNavigationBarHidden:YES animated:NO];
+    // UIKit asks for the supported orientations again when told they changed (Apple's
+    // setNeedsUpdateOfSupportedInterfaceOrientations, iOS 16): a Custom viewer's side holds from the moment the desktop is
+    // shown, not only from the next turn of the phone (round 5, N3a). Not proven until the phone.
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];[self.navigationController setNeedsUpdateOfSupportedInterfaceOrientations];
     if(!_failed){_oldIdleDisabled=UIApplication.sharedApplication.idleTimerDisabled;UIApplication.sharedApplication.idleTimerDisabled=YES;_holdingIdle=YES;}
 }
 - (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_visible=YES;[self activityChanged];}
