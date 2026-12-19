@@ -11,49 +11,72 @@
 // moves the phone's volume (iOS's rule, said to the person), and a press that cannot move it (volume up at the top,
 // volume down at the bottom) is not seen at all. Nothing here sets the volume back or reaches into the system's views.
 // A held button: iOS repeats its step while it is held. Apple's pages do not say after how long the first repeat comes nor
-// how often the next ones come; RepeatTiming below takes both, and every step is logged with its time and the time since
-// the step before, so the phone's own numbers can be read from the log (round 9, settled point 1).
+// how often the next ones come; every step is logged with its time and the time since the step before, and Daniel's try
+// of 19 December gave his phone's numbers (round 10, VolumeRepeat below).
 //   A touch is one step, or steps in the same direction that come as iOS's repeat (gap() below).
 //   One step, and no repeat in its window: a press, told when the window and DeliveryMargin end. A step sooner than the
 //   window: a click, so the step before is a press at once and this one begins a new touch.
-//   The repeat: the button is held. The hold acts HoldSeconds after the first step, as the controller's does, or at once if
-//   the repeat came later; the touch's further steps do nothing.
+//   The repeat: the button is held. The hold acts HoldSeconds after the first step, as the controller's does, at once if
+//   the repeat came later, or when the touch ends if that comes first; the touch's further steps do nothing. Inside a
+//   touch iOS is repeating, a change of more steps than one in its direction is its steps delivered together (his phone
+//   delivered two steps in one change seven times in two holds).
 // Only the buttons are keys (round 9, settled point 2): a change counts only while the app is active (pause() and start()
-// from the screen: resigning active, becoming active, an audio route change, an interruption); a change larger than one
-// step is never a key; the step is the smallest seen since the volume was last read, forgotten at each start, and a change
-// that ends at the very top or bottom does not teach it (iOS may cut that step short there).
+// from the screen: resigning active, becoming active, an audio route change, an interruption); outside a touch iOS is
+// repeating, a change larger than one step is never a key, the first change after a start included.
+// The step (round 10, REVIEW-c9 points 2 and 3): until the phone shows its own, a change is judged against one sixteenth
+// (UnlearnedStep); the phone's step is learned from two one-step changes in a row of the same size that do not end at the
+// very top or bottom, once per start, and never changes until the next start. So a short first change (the volume left
+// between two marks) teaches nothing, and every full press after it is still a key.
 // The ends of the range, said truthfully (round 9, settled point 3): at the top, volume up is not seen at all; less than
 // two steps below it, a press of up is seen and a hold is not (a hold is seen only through its second step); the same at
-// the bottom. Before a step has been seen only the very ends are known.
+// the bottom. Said from the start with the step the code judges by (one sixteenth until the phone's is learned).
 namespace flatheadset::osd {
-// The repeat of a held volume button, as windows after the step before: the first repeat, then each next one.
+// The repeat of a held volume button, as windows after the step before: the first repeat, then each next one. A next
+// one has no earliest: his phone delivered repeats 3 ms and 17 ms apart (two changes in one turn of its run loop).
 struct RepeatTiming {
-    double firstEarliest,firstLatest,nextEarliest,nextLatest;
-    // Unmeasured: any step within LONGEST seconds of the one before is the repeat (continuation 8's rule, today's).
-    static constexpr RepeatTiming upTo(double longest){return {0,longest,0,longest};}
-    // Measured on the phone: iOS's first-repeat DELAY and its repeat CADENCE, each within TOLERANCE.
+    double firstEarliest,firstLatest,nextLatest;
+    // Unmeasured: any step within LONGEST seconds of the one before is the repeat (continuation 8's rule; kept as the
+    // tests' stand-in for a phone whose first repeat would come late).
+    static constexpr RepeatTiming upTo(double longest){return {0,longest,longest};}
+    // Measured on the phone: iOS's first repeat comes DELAY after the first step, and the next ones are delivered CADENCE
+    // apart, each within TOLERANCE.
     static constexpr RepeatTiming measured(double delay,double cadence,double tolerance) {
-        return {delay-tolerance,delay+tolerance,cadence-tolerance,cadence+tolerance};
+        return {delay-tolerance,delay+tolerance,cadence+tolerance};
     }
 };
 enum class Gap { Sooner, Repeat, Later };
 // The press-or-hold rule: a step INTERVAL seconds after the step before it, in a touch whose repeat has (REPEATED) or has
 // not come yet. Repeat: iOS's own repeat, the button is held. Sooner: it cannot be iOS's repeat, so it is a click. Later:
-// the touch had already ended; this step begins a new one.
+// the touch had already ended; this step begins a new one. A step within the next window of the one before is the
+// repeat whether or not the touch was repeated yet: steps delivered together (his phone: 3 ms apart), faster than any
+// person presses twice.
 inline Gap gap(double interval,bool repeated,const RepeatTiming& r) {
-    const double earliest=repeated?r.nextEarliest:r.firstEarliest,latest=repeated?r.nextLatest:r.firstLatest;
-    return interval<earliest-1e-9?Gap::Sooner:interval>latest+1e-9?Gap::Later:Gap::Repeat;
+    if(interval<=r.nextLatest+1e-9)return Gap::Repeat;
+    if(repeated)return Gap::Later;
+    return interval<r.firstEarliest-1e-9?Gap::Sooner:interval>r.firstLatest+1e-9?Gap::Later:Gap::Repeat;
 }
-// The longest wait between two steps of one held volume button, its first repeat included, until the phone's numbers are
-// in: not documented by Apple; our value of continuation 8, not measured. With it two clicks closer than 0.75 s read as a
-// hold: a departure from "by clicks I mean single presses", told to Daniel as one, which ends when the measured delay and
-// cadence take its place (RepeatTiming::measured; the try's "volume: step" lines give them).
-inline constexpr double VolumeRepeatSeconds=0.75;
-inline constexpr RepeatTiming VolumeRepeat=RepeatTiming::upTo(VolumeRepeatSeconds);
-// For a measured timing: how far a repeat may come from iOS's own numbers (our proposal, to set from the try's spread).
+// iOS's repeat on Daniel's phone (iPhone 8 Plus, try of 2026-12-19, build 13; evidence/c10 of row 762i, its parser
+// volume_figures_c10.py): the first repeat came 352, 362 and 373 ms after the first step in the three holds where both
+// steps were delivered alone (mean 362 ms); after it, two holds moved 18 and 16 steps in 598 and 573 ms, delivered in 19
+// changes 17 to 99 ms apart (mean 62 ms), seven of them carrying two steps. Two gaps of his are left out, said in the
+// report: 736 ms was two presses at his own pace (the second read as a hold under the old 0.75 s), and 3 ms two steps
+// delivered together.
+inline constexpr double MeasuredRepeatDelay=0.362;
+inline constexpr double MeasuredRepeatCadence=0.062;
+// How far a repeat may come from those numbers (round 9's proposal, settled as built by REVIEW-c9; his three delays lie
+// within 11 ms of their mean and his longest delivery gap 37 ms above the cadence).
 inline constexpr double RepeatTolerance=0.05;
+inline constexpr RepeatTiming VolumeRepeat=RepeatTiming::measured(MeasuredRepeatDelay,MeasuredRepeatCadence,RepeatTolerance);
+// Continuation 8's unmeasured rule (any step within 0.75 s is the repeat), now only the tests' stand-in.
+inline constexpr double StandInRepeatSeconds=0.75;
+// The step a change is judged against until the phone shows its own (REVIEW-c9 point 3: one sixteenth). His phone's
+// step is one twentieth (every volume in his log is a multiple of 0.05), which is under OneStep times this, so its
+// presses are keys from the first; at 0.90 and 0.10 the notice says a hold is not seen until his step is learned.
+inline constexpr double UnlearnedStep=1.0/16;
 // A change up to this many times the step is one step (a two-step jump is twice it).
 inline constexpr double OneStep=1.5;
+// Two changes whose sizes differ by less than this are the same step (a learned step needs two in a row).
+inline constexpr double SameStep=0.002;
 // How late a step may reach the menu after its time was taken: iOS delivers the change on a thread it does not name and
 // Desktop.mm passes it to the main thread with its time. The timer ends a touch only this long after the repeat's window,
 // so a repeat stamped inside the window is never taken for a new touch (round 9; ours, not measured: one and a half of the
@@ -68,7 +91,7 @@ public:
     // a change observed before T (delivered late) is no key.
     void start(double volume,double t,const std::string& why="the volume is observed") {
         drop(why);
-        paused_=false;known_=true;volume_=volume;step_=0;haveStep_=false;startedAt_=t;
+        paused_=false;known_=true;volume_=volume;step_=UnlearnedStep;learned_=false;lastSize_=0;haveStep_=false;startedAt_=t;
         say("volume: observed from "+number(volume)+" ("+why+")");update();
     }
     // The app is not active (Control Centre, a call, Siri, an alert), or an interruption began: no change is a key until
@@ -86,33 +109,33 @@ public:
         if(size<1e-6){say("volume: an observation with no change at "+number(volume));return;}
         volume_=volume;
         if(paused_){say("volume: a change to "+number(volume)+" while the app is not active is no key");update();return;}
-        if(step_>0 && size>OneStep*step_+1e-9) {
-            say("volume: a change of "+number(size)+" to "+number(volume)+", more than one step ("+number(step_)+"), is no key");
-            update();return;
-        }
-        const bool atEnd=volume<=1e-6 || volume>=1-1e-6;
-        if(!atEnd)step_=step_>0?std::min(step_,size):size;
         const Key key=delta>0?Key::Up:Key::Down;
+        const bool same=active_ && key==key_;
+        const Gap g=same?gap(t-last_,repeated_,timing_):Gap::Later;
+        if(size>OneStep*step_+1e-9) {
+            // More than one step: a key only as steps of the touch iOS is repeating, delivered together.
+            if(!(same && g==Gap::Repeat)) {
+                say("volume: a change of "+number(size)+" to "+number(volume)+", more than one step ("+number(step_)+"), is no key");
+                update();return;
+            }
+            say(std::string("volume: ")+name(key)+", "+std::to_string(std::lround(size/step_))+" steps delivered together, "+std::to_string(ms(t-lastStep_))
+                +" ms after the last (to "+number(volume)+", at "+seconds(t)+" s)");
+            lastStep_=t;lastSize_=0;
+            repeat(t);update();return;
+        }
+        learn(size,volume<=1e-6 || volume>=1-1e-6);
         say(std::string("volume: step ")+name(key)+", "+(haveStep_?std::to_string(ms(t-lastStep_))+" ms after the last":std::string("the first since the volume was read"))
             +" (to "+number(volume)+", at "+seconds(t)+" s)");
         lastStep_=t;haveStep_=true;
-        menu_.busy(t);
-        if(active_ && key==key_) {
-            const Gap g=gap(t-last_,repeated_,timing_);
-            if(g==Gap::Repeat) {
-                if(!repeated_) {
-                    repeated_=true;
-                    say(std::string("volume: ")+name(key)+" repeated "+std::to_string(ms(t-start_))+" ms after its first step: a hold");
-                }
-                last_=t;
-                if(!held_ && t-start_>=HoldSeconds-1e-9)hold(t);
-                update();return;
-            }
+        if(same) {
+            if(g==Gap::Repeat){repeat(t);update();return;}
             if(g==Gap::Sooner)say(std::string("volume: ")+name(key)+" again "+std::to_string(ms(t-last_))+" ms after the step before, sooner than iOS repeats: a click");
         }
         end(t);
         active_=true;key_=key;start_=last_=t;repeated_=false;held_=false;
-        menu_.begin(Way::Volume,key,t);
+        // A touch the menu did not take (another way works it, or it cannot be shown) acts in nothing, restarts no five
+        // seconds and logs no press (REVIEW-c9 point 7, the reader's Q6); the menu's own line says why.
+        taken_=menu_.begin(Way::Volume,key,t);
         update();
     }
     // The menu's timer: a touch whose repeat window (and the delivery margin) passed ends, told a press if it was not
@@ -125,15 +148,17 @@ public:
     }
     Notice notice() const {return notice_;}
     double volume() const {return volume_;}
+    // The step a change is judged against: UnlearnedStep until the phone's own is learned.
     double step() const {return step_;}
+    bool stepLearned() const {return learned_;}
     bool paused() const {return paused_;}
     const RepeatTiming& timing() const {return timing_;}
 private:
     Menu& menu_;
     Log log_;
     RepeatTiming timing_;
-    bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false;
-    double volume_=0,step_=0,lastStep_=0,startedAt_=0,start_=0,last_=0;
+    bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false;
+    double volume_=0,step_=UnlearnedStep,lastSize_=0,lastStep_=0,startedAt_=0,start_=0,last_=0;
     Key key_=Key::Up;
     Notice notice_=Notice::None;
     static const char* name(Key k){return k==Key::Up?"up":"down";}
@@ -141,30 +166,51 @@ private:
     static std::string number(double v){char b[16];std::snprintf(b,sizeof(b),"%.4f",v);return b;}
     static std::string seconds(double v){char b[32];std::snprintf(b,sizeof(b),"%.3f",v);return b;}
     void say(const std::string& line){if(log_)log_(line);}
-    void hold(double t){held_=true;say(std::string("volume: a hold of ")+name(key_));menu_.held(Way::Volume,key_,t);}
-    // The touch ends: one step not repeated is a press; a repeated touch's hold already acted.
+    // Two one-step changes in a row of the same size, neither ending at the very top or bottom (iOS may cut a step short
+    // there), teach the phone's step once per start.
+    void learn(double size,bool atEnd) {
+        if(learned_)return;
+        if(atEnd){lastSize_=0;return;}
+        if(lastSize_>0 && std::fabs(size-lastSize_)<SameStep){step_=size;learned_=true;say("volume: the phone's step is "+number(size));return;}
+        lastSize_=size;
+    }
+    // A step of the touch that is iOS's repeat.
+    void repeat(double t) {
+        if(!repeated_) {
+            repeated_=true;
+            if(taken_)say(std::string("volume: ")+name(key_)+" repeated "+std::to_string(ms(t-start_))+" ms after its first step: a hold");
+        }
+        last_=t;
+        if(!held_ && t-start_>=HoldSeconds-1e-9)hold(t);
+    }
+    void hold(double t){held_=true;if(!taken_)return;say(std::string("volume: a hold of ")+name(key_));menu_.held(Way::Volume,key_,t);}
+    // The touch ends: one step not repeated is a press; a repeated touch is a hold, which acts now if it has not yet (its
+    // repeats stopped before HoldSeconds: the end of the range).
     void end(double t) {
         if(!active_)return;
         active_=false;
-        if(!repeated_){say(std::string("volume: a press of ")+name(key_));menu_.pressed(Way::Volume,key_,t);}
-        else menu_.end(Way::Volume,key_);
+        if(!taken_)return;
+        if(!repeated_){say(std::string("volume: a press of ")+name(key_));menu_.pressed(Way::Volume,key_,t);return;}
+        if(!held_)hold(t);
+        menu_.end(Way::Volume,key_,t);
     }
     // A touch not yet told is dropped (the volume is read again, or the app is not active): neither a press nor a hold.
     void drop(const std::string& why) {
         if(!active_)return;
         active_=false;
+        if(!taken_)return;
         say(std::string("volume: a touch of ")+name(key_)+" not yet told is dropped ("+why+")");
         menu_.cancel(Way::Volume,key_);
     }
     void update() {
         Notice n=Notice::None;
         if(known_) {
-            // Room for two steps, the least a hold is seen with; before a step is seen, only the very ends.
+            // Room for two steps, the least a hold is seen with, of the step the code judges by.
             const double up=1.0-volume_,down=volume_,hold=2*step_-1e-6;
             if(up<1e-6)n=Notice::UpNotSeen;
-            else if(step_>0 && up<hold)n=Notice::UpHoldNotSeen;
+            else if(up<hold)n=Notice::UpHoldNotSeen;
             else if(down<1e-6)n=Notice::DownNotSeen;
-            else if(step_>0 && down<hold)n=Notice::DownHoldNotSeen;
+            else if(down<hold)n=Notice::DownHoldNotSeen;
         }
         if(n==notice_)return;
         notice_=n;

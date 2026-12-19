@@ -457,10 +457,9 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
     _bandModel.status(state,reason,source,rate);
     // Round 9, settled point 5: the link to the computer is lost (the connection dropped, the pose channel closed or a
-    // write to it failed): the menu closes at once and takes no key until another state comes, not only when the
-    // picture's source closes.
+    // write to it failed): the menu closes at once, not only when the picture's source closes. Round 10 (REVIEW-c9 point
+    // 4): it stays off until a new session, whatever state comes after (a later Paused or Active does not bring it back).
     if(pose::linkLost(state,reason))_menu.suspend(osd::Cause::Link,"the link to the computer was lost");
-    else _menu.resume(osd::Cause::Link,menuClock());
 }
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
 - (void)activityChanged {

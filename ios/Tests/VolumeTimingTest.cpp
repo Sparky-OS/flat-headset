@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Round 9, settled point 1 of continuation 9: the press-or-hold rule (Sources/VolumeKeys.hpp: gap() over a RepeatTiming)
-// on a table of plausible iOS repeat timings, first-repeat delays 0.3, 0.5, 0.75 and 1.0 s and cadences 0.1, 0.2 and
-// 0.3 s (Apple documents neither; the try measures them), for four walks: two clicks 0.3 s apart, three clicks 0.3 s
-// apart, a hold of 2 s, and the same hold with its repeats 20 ms early and late in turn (so an interval is up to 40 ms
-// off, within the 50 ms tolerance). Each reading is compared with a prediction
-// made apart from the code: a click is told from iOS's repeat when its interval lies outside the repeat's window (the
-// measured value, within RepeatTolerance); a hold is always told, its steps coming at iOS's own times. The table shows for
-// which timings clicks and holds can be told apart. Its last row is today's unmeasured rule (any step within 0.75 s is
-// the repeat) on the same walks: there the clicks read as a hold, the departure the phone's numbers end.
+// Round 10 (row 762i, continuation 10; REVIEW-c9 point 1, finding 6 of the second reading): the press-or-hold rule
+// (Sources/VolumeKeys.hpp: gap() over VolumeRepeat) on walks a person makes and on the touches of Daniel's own try of
+// 2026-12-19. Each row's prediction is what the person did (a click is a press, a hold is a hold), written from his
+// phone's numbers and not from the code's rule: the one row a rule cannot get right is two clicks exactly his first
+// repeat apart, which make the very steps his holds began with (a hold, predicted so). Round 9's table walked
+// hypothetical delays and predicted with gap()'s own inequality, so it could only show the code follows itself; it is
+// replaced, not extended, for that reason.
+// His phone (evidence/c10 of the lane, volume_figures_c10.py over his log): first repeat 352, 362 and 373 ms; then
+// changes 17 to 99 ms apart, some carrying two steps; his own presses in the try came 0.87 s apart and slower. Clicks
+// between 0.31 and 0.41 s apart read as a hold (his delay with RepeatTolerance either side): said in the header line, and
+// no row below walks inside that band except the one at his delay.
 #include "../Sources/VolumeKeys.hpp"
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <utility>
 #include <vector>
 using namespace flatheadset;
 using namespace flatheadset::osd;
@@ -26,59 +29,81 @@ struct Null : Screen {
     void log(const std::string&) override {}
 };
 struct Reading { int presses=0,holds=0; };
-// The volume rises one step (1/16) from 0 at each time of STEPS (seconds from 10), the app's timer running at 30 Hz
-// meanwhile and for 2 s after; at the top a step changes nothing, so nothing is observed (iOS). The presses and holds the
-// rule told are counted from its log's own lines for them.
-Reading walk(const RepeatTiming& timing,const std::vector<double>& steps) {
+// A walk: the volume read FROM at 10 s, then each (seconds after 10, volume) observed, the app's timer running at 30 Hz
+// meanwhile and for 2 s after. The presses and holds the rule told are counted from its log's own lines.
+Reading walk(const RepeatTiming& timing,double from,const std::vector<std::pair<double,double>>& changes) {
     Null screen;Menu menu;menu.attach(&screen);Reading r;
     VolumeKeys keys(menu,[&r](const std::string& line){
-        if(line=="volume: a press of up")++r.presses;
-        if(line=="volume: a hold of up")++r.holds;
+        if(line=="volume: a press of up" || line=="volume: a press of down")++r.presses;
+        if(line=="volume: a hold of up" || line=="volume: a hold of down")++r.holds;
     },timing);
-    double now=10,volume=0;keys.start(volume,now);
+    double now=10;keys.start(from,now);
     auto runTo=[&](double t){while(now+1.0/30<=t){now+=1.0/30;keys.tick(now);}now=t;keys.tick(now);};
-    for(const double at:steps){runTo(10+at);if(volume>=1-1e-9)continue;volume+=1.0/16;keys.changed(volume,now);}
+    for(const auto& [at,volume]:changes){runTo(10+at);keys.changed(volume,now);}
     runTo(now+2);
     return r;
 }
-std::vector<double> clicks(int n,double apart){std::vector<double> v;for(int i=0;i<n;++i)v.push_back(i*apart);return v;}
-// A hold of LENGTH seconds: the first step, iOS's first repeat DELAY later, then one every CADENCE; each repeat moved by
-// JITTER seconds, alternately early and late.
-std::vector<double> hold(double delay,double cadence,double length,double jitter) {
-    std::vector<double> v{0};
-    int i=0;for(double t=delay;t<=length+1e-9;t+=cadence,++i)v.push_back(t+(i%2?jitter:-jitter));
+// Steps of one twentieth (his phone's) from FROM in direction DIR at each time of TIMES, stopping at the ends.
+std::vector<std::pair<double,double>> steps(double from,int dir,const std::vector<double>& times) {
+    std::vector<std::pair<double,double>> v;double volume=from;
+    for(const double t:times){const double next=std::round((volume+dir*0.05)*20)/20;if(next<-1e-9 || next>1+1e-9)break;volume=next;v.emplace_back(t,volume);}
     return v;
 }
-std::string reading(const Reading& r) {
-    if(r.holds==0)return std::to_string(r.presses)+(r.presses==1?" press":" presses");
-    return std::to_string(r.holds)+(r.holds==1?" hold":" holds")+(r.presses?" and "+std::to_string(r.presses)+(r.presses==1?" press":" presses"):"");
+// A hold of LENGTH seconds beginning at BEGIN, with his phone's numbers: the first step, the first repeat
+// MeasuredRepeatDelay later, then one every MeasuredRepeatCadence.
+std::vector<double> holdTimes(double begin,double length) {
+    std::vector<double> v{begin};
+    for(double t=MeasuredRepeatDelay;t<=length+1e-9;t+=MeasuredRepeatCadence)v.push_back(begin+t);
+    return v;
 }
-std::string cell(bool told,const Reading& r){return std::string(told?"told: ":"cannot be told: ")+reading(r);}
+std::vector<double> clickTimes(int n,double apart){std::vector<double> v;for(int i=0;i<n;++i)v.push_back(i*apart);return v;}
+std::vector<double> join(std::vector<double> a,const std::vector<double>& b){a.insert(a.end(),b.begin(),b.end());return a;}
+std::string reading(const Reading& r) {
+    std::string s;
+    if(r.presses)s=std::to_string(r.presses)+(r.presses==1?" press":" presses");
+    if(r.holds)s+=(s.empty()?"":" and ")+std::to_string(r.holds)+(r.holds==1?" hold":" holds");
+    return s.empty()?"nothing":s;
+}
+struct Row { std::string walk; double from; std::vector<std::pair<double,double>> changes; Reading predicted; std::string why; };
 }
 int main() {
-    const std::vector<double> delays{0.3,0.5,0.75,1.0},cadences{0.1,0.2,0.3};
-    const double apart=0.3,jitter=0.02;
-    std::printf("first repeat | cadence | two clicks %.1f s apart | three clicks %.1f s apart | a hold of 2 s | the hold, repeats %d ms off\n",apart,apart,static_cast<int>(jitter*1000));
-    int toldClicks=0,cells=0;
-    for(const double d:delays)for(const double c:cadences) {
-        const auto timing=RepeatTiming::measured(d,c,RepeatTolerance);
-        // The prediction, apart from the code: the clicks' interval outside [d - tolerance, d + tolerance].
-        const bool clicksTold=apart<d-RepeatTolerance || apart>d+RepeatTolerance;
-        const Reading two=walk(timing,clicks(2,apart)),three=walk(timing,clicks(3,apart)),held=walk(timing,hold(d,c,2.0,0)),shaky=walk(timing,hold(d,c,2.0,jitter));
-        const bool twoRight=two.presses==2 && two.holds==0,threeRight=three.presses==3 && three.holds==0;
-        const bool heldRight=held.holds==1 && held.presses==0,shakyRight=shaky.holds==1 && shaky.presses==0;
-        std::printf("%.2f s | %.2f s | %s | %s | %s | %s\n",d,c,cell(twoRight,two).c_str(),cell(threeRight,three).c_str(),cell(heldRight,held).c_str(),cell(shakyRight,shaky).c_str());
-        char at[64];std::snprintf(at,sizeof(at),"first repeat %.2f s, cadence %.2f s",d,c);
-        check(twoRight==clicksTold && threeRight==clicksTold,std::string(at)+": the clicks are told apart exactly when the prediction says ("+(clicksTold?"yes":"no")+")");
-        check(heldRight && shakyRight,std::string(at)+": the hold is one hold, its repeats exact or 20 ms off");
-        toldClicks+=clicksTold;++cells;
+    std::printf("Press or hold on his phone's numbers: first repeat %.0f ms, then every %.0f ms; a step %.0f to %.0f ms after the first is the repeat;"
+                " clicks %.2f to %.2f s apart therefore read as a hold\n",MeasuredRepeatDelay*1000,MeasuredRepeatCadence*1000,VolumeRepeat.firstEarliest*1000,
+                VolumeRepeat.firstLatest*1000,VolumeRepeat.firstEarliest,VolumeRepeat.firstLatest);
+    std::vector<Row> rows{
+        {"one click",0.5,steps(0.5,1,{0}),{1,0},"a click"},
+        {"two clicks 0.25 s apart (a quick person)",0.5,steps(0.5,1,clickTimes(2,0.25)),{2,0},"two clicks"},
+        {"two clicks 0.30 s apart",0.5,steps(0.5,1,clickTimes(2,0.30)),{2,0},"two clicks"},
+        {"two clicks 0.362 s apart (his first repeat)",0.5,steps(0.5,1,clickTimes(2,0.362)),{0,1},"the same two steps as the start of his holds: cannot be told, a hold"},
+        {"two clicks 0.45 s apart",0.5,steps(0.5,1,clickTimes(2,0.45)),{2,0},"two clicks"},
+        {"three clicks 0.50 s apart",0.3,steps(0.3,1,clickTimes(3,0.50)),{3,0},"three clicks"},
+        {"two clicks 0.87 s apart (his own pace in the try)",0.5,steps(0.5,-1,clickTimes(2,0.871)),{2,0},"two clicks"},
+        {"a hold of 1 s",0.2,steps(0.2,1,holdTimes(0,1.0)),{0,1},"a hold"},
+        {"a hold let go just before its first repeat (one step)",0.5,steps(0.5,1,{0}),{1,0},"iOS gave one step: a press"},
+        {"a click, then a hold from 0.25 s",0.1,steps(0.1,1,join({0},holdTimes(0.25,0.8))),{1,1},"a click, then a hold"},
+        {"a click, then a hold from 0.50 s",0.1,steps(0.1,1,join({0},holdTimes(0.50,0.8))),{1,1},"a click, then a hold"},
+        {"a click, then a hold from 1.0 s",0.1,steps(0.1,1,join({0},holdTimes(1.0,0.8))),{1,1},"a click, then a hold"},
+        // His touches, as his log has them (iphone-build13-flat-headset.log; times from the first step). A change of two
+        // steps is logged without its time; it is placed halfway between the steps around it.
+        {"his hold of down, 21:38:33 (352 ms, two steps together four times)",1.0,{{0,0.95},{0.352,0.90},{0.3935,0.80},{0.435,0.75},{0.468,0.70},{0.518,0.65},{0.560,0.55},
+            {0.602,0.50},{0.635,0.45},{0.702,0.40},{0.7425,0.30},{0.783,0.25},{0.800,0.20},{0.869,0.15},{0.9095,0.05},{0.950,0.00}},{0,1},"he held down"},
+        {"his hold of up, 21:38:42 (from 0.15; two steps 3 ms apart, two steps together three times)",0.15,{{0,0.20},{0.003,0.25},{0.066,0.30},{0.1085,0.40},{0.151,0.45},
+            {0.173,0.50},{0.237,0.55},{0.2695,0.65},{0.302,0.70},{0.356,0.75},{0.389,0.80},{0.4315,0.90},{0.474,0.95},{0.573,1.00}},{0,1},"he held up"},
+        {"his hold of down, 21:41:10 (373 ms)",1.0,{{0,0.95},{0.373,0.90}},{0,1},"he held down"},
+        {"his hold of up, 21:41:12 (362 ms)",0.90,{{0,0.95},{0.362,1.00}},{0,1},"he held up"},
+        {"his two presses of up, 21:38:26, 736 ms apart",0.70,{{0,0.75},{0.736,0.80}},{2,0},"two presses (the 0.75 s rule took them for a hold)"},
+    };
+    std::printf("walk | predicted (why) | told under his numbers | told under round 8's 0.75 s\n");
+    const auto standIn=RepeatTiming::upTo(StandInRepeatSeconds);
+    for(const auto& row:rows) {
+        const Reading got=walk(VolumeRepeat,row.from,row.changes),old=walk(standIn,row.from,row.changes);
+        std::printf("%s | %s (%s) | %s | %s\n",row.walk.c_str(),reading(row.predicted).c_str(),row.why.c_str(),reading(got).c_str(),reading(old).c_str());
+        check(got.presses==row.predicted.presses && got.holds==row.predicted.holds,row.walk+": "+reading(got)+", as predicted");
     }
-    const Reading two=walk(VolumeRepeat,clicks(2,apart)),three=walk(VolumeRepeat,clicks(3,apart)),held=walk(VolumeRepeat,hold(0.5,0.1,2.0,0));
-    std::printf("today, unmeasured (any step within %.2f s) | - | %s | %s | %s (a hold whose repeat comes at 0.5 s, then every 0.1 s) | -\n",VolumeRepeatSeconds,
-        cell(two.presses==2 && two.holds==0,two).c_str(),cell(three.presses==3 && three.holds==0,three).c_str(),cell(held.holds==1 && held.presses==0,held).c_str());
-    check(two.holds==1 && two.presses==0,"today's rule reads two clicks 0.3 s apart as a hold (the departure, until the phone's numbers are in)");
-    check(held.holds==1 && held.presses==0,"today's rule reads the hold as a hold");
-    std::printf("clicks 0.3 s apart told from a hold in %d of %d timings; a hold told in all\n",toldClicks,cells);
+    // The stand-in's departure, kept visible: under 0.75 s two clicks 0.45 s apart were one hold.
+    const Reading old=walk(standIn,0.5,steps(0.5,1,clickTimes(2,0.45)));
+    check(old.holds==1 && old.presses==0,"round 8's 0.75 s read two clicks 0.45 s apart as one hold (the departure his numbers end)");
+    check(VolumeRepeat.firstLatest<0.75,"his first repeat comes sooner than 0.75 s (the second reading's finding 5 does not arise)");
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"volume timing: all checks passed");
     return failures?1:0;
 }

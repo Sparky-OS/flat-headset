@@ -40,8 +40,12 @@ inline double steadySeconds(){return std::chrono::duration<double>(std::chrono::
 inline constexpr double HoldSeconds=0.5;
 // Open with no key for this long, the menu closes by itself ("as any osd after some 5 sec it also goes away").
 inline constexpr double CloseSeconds=5.0;
-// One press moves the brightness a tenth, on a grid of tenths from 0 to 1 (UIScreen's brightness; our choice).
+// One press moves the brightness a tenth, on a grid of tenths from the floor to 1 (UIScreen's brightness; our choice).
 inline constexpr double BrightnessStep=0.1;
+// The lowest brightness the menu sets: 1 %, the same on both phones (row 762i, continuation 10, REVIEW-c9 point 6). The
+// Android arm stops there because Android's window brightness 0 is BRIGHTNESS_OVERRIDE_OFF, "the lowest value"; the
+// iPhone's UIScreen takes 0, and stops at 1 % only so that one rule holds on both phones.
+inline constexpr double BrightnessFloor=0.01;
 // What the volume buttons cannot press now (VolumeKeys.hpp), said truthfully (round 9, settled point 3): at the top of the
 // volume, volume up is not seen at all (iOS does not move the volume, so the app sees nothing); near the top, less than
 // two steps below it, a press of volume up is seen and a hold is not (a hold is seen only through its second step, which
@@ -90,6 +94,11 @@ inline std::string describe(const View& v) {
 // source that can tell them apart only itself (the volume buttons: VolumeKeys.hpp), as a touch that begins and is then
 // told a press or a hold. Each way has its own key state; the way whose key went down first works the menu until its keys
 // are up (round 9, settled point 6).
+// One rule on both phones (round 10, REVIEW-c9 point 6, as the Android arm's ViewerMenu and ViewerInputs at bc6a6b6):
+// a cancelled key makes no action and leaves the menu where it is, its five seconds as they were before the key went
+// down; a second key of the same way while one is down is not taken; the brightness floor is BrightnessFloor. And
+// (point 5) a key that stays down does not keep the menu up: once its hold acted, the five seconds run from the hold,
+// and a release starts them again.
 // Why the menu cannot be shown now (round 9, settled point 5): each cause is lifted by itself, and the menu is shown again
 // only when none holds.
 enum class Cause : unsigned { Question=1, Picture=2, Link=4, Ended=8 };
@@ -108,7 +117,7 @@ public:
         auto& k=state(way,key);
         if(k.down)return true;
         if(!claim(way,key))return false;
-        k.down=true;k.told=true;k.held=false;k.since=t;last_=t;
+        k.down=true;k.told=true;k.held=false;k.since=t;k.before=last_;last_=t;
         return true;
     }
     // The touch told a press (it ends) or a hold (it goes on until end()). Only a touch that began and was taken acts: one
@@ -126,12 +135,17 @@ public:
         if(!k.down || k.held)return;
         k.held=true;last_=t;hold(key,t);
     }
-    void end(Way way,Key key){auto& k=state(way,key);k.down=false;k.held=false;release(way);}
-    // A key being read that is not yet told as a press or a hold (a volume touch): the five seconds start again.
-    void busy(double t){last_=t;}
+    // A held touch ends at T (the key is up): the five seconds start again from it, as a release does.
+    void end(Way way,Key key,double t){auto& k=state(way,key);if(!k.down)return;k.down=false;k.held=false;last_=t;release(way);}
     // A key that went down and whose release will never come (its channel ended, its controller left): neither a press
-    // nor a hold.
-    void cancel(Way way,Key key){auto& k=state(way,key);k.down=false;k.held=false;release(way);}
+    // nor a hold, the menu where it is, and the five seconds as they were before the key went down (a key that already
+    // held keeps the hold's).
+    void cancel(Way way,Key key) {
+        auto& k=state(way,key);
+        if(!k.down)return;
+        if(!k.held)last_=k.before;
+        k.down=false;k.held=false;release(way);
+    }
     // What the volume buttons cannot press now; shown under the open menu, and by the band when it speaks.
     void setNotice(Notice notice){if(view_.notice==notice)return;view_.notice=notice;if(screen_)screen_->show(view_);}
     // Round 8, R7-1: the brightness the menu sets is the session's. The person's own value is kept at the menu's first
@@ -166,9 +180,12 @@ public:
         if(open()){set(Page::Closed);say("closed: "+why);}
         else if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
     }
+    // The link is not lifted (round 10, REVIEW-c9 point 4): once lost, the menu stays suspended whatever state comes
+    // after, until a new session brings a new screen and its own menu.
     void resume(Cause cause,double t) {
         const unsigned bit=static_cast<unsigned>(cause);
         if(!(causes_&bit))return;
+        if(cause==Cause::Link){if(screen_)screen_->log("menu: the link to the computer was lost in this session: the menu stays off until a new session");return;}
         causes_&=~bit;
         if(suspended())return;
         last_=t;
@@ -181,7 +198,7 @@ public:
         auto& k=state(way,key);
         if(k.down)return;
         if(!claim(way,key))return;
-        k.down=true;k.told=false;k.since=t;k.held=false;last_=t;
+        k.down=true;k.told=false;k.since=t;k.held=false;k.before=last_;last_=t;
     }
     void keyUp(Way way,Key key,double t) {
         auto& k=state(way,key);
@@ -191,18 +208,20 @@ public:
         if(!k.held)press(key,t);
         k.held=false;release(way);
     }
-    // Called often (the menu's timer): a key down for HoldSeconds is a hold; an open menu left alone closes.
+    // Called often (the menu's timer): a key down for HoldSeconds is a hold; an open menu left alone closes. Only a key
+    // that has not acted yet (not yet a press or a hold) keeps it open; a hold that acted counts as the last key, even
+    // while it is still down (round 10, REVIEW-c9 point 5: "as any osd after some 5 sec it also goes away").
     void tick(double t) {
         for(const Way way:{Way::Controller,Way::Computer})for(const Key key:{Key::Up,Key::Down}) {
             auto& k=state(way,key);
             if(k.down && !k.told && !k.held && t-k.since>=HoldSeconds-1e-9){k.held=true;last_=t;hold(key,t);}
         }
-        if(open() && !owner_ && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
+        if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
     }
     // The way that works the menu now, if any.
     std::optional<Way> owner() const {return owner_;}
 private:
-    struct State { bool down=false,held=false,told=false; double since=0; };
+    struct State { bool down=false,held=false,told=false; double since=0,before=0; };
     Screen* screen_=nullptr;
     View view_;
     std::array<std::array<State,2>,3> keys_{};
@@ -213,14 +232,25 @@ private:
     static std::size_t index(Key k){return k==Key::Up?0:1;}
     State& state(Way way,Key key){return keys_[static_cast<std::size_t>(way)][index(key)];}
     static std::string percent(double v){return std::to_string(static_cast<int>(std::lround(v*100)))+"%";}
-    // A key of WAY goes down: taken when no other way works the menu.
+    // A key of WAY goes down: taken when no other way works the menu, and no other key of WAY is down (round 10: the
+    // Android arm's rule, ViewerInputs at bc6a6b6).
     bool claim(Way way,Key key) {
+        const char* name=key==Key::Up?"up":"down";
         if(owner_ && *owner_!=way) {
-            if(screen_)screen_->log(std::string("menu: a key of ")+wayName(way)+" ("+(key==Key::Up?"up":"down")+") is not taken: a key of "+wayName(*owner_)+" is down; that way"
+            if(screen_)screen_->log(std::string("menu: a key of ")+wayName(way)+" ("+name+") is not taken: a key of "+wayName(*owner_)+" is down; that way"
                 +" works the menu until its keys are up");
             return false;
         }
+        if(owner_) {
+            if(screen_)screen_->log(std::string("menu: a second key of ")+wayName(way)+" ("+name+") is not taken: its other key is down");
+            return false;
+        }
         owner_=way;return true;
+    }
+    // A key is down that has not acted yet: the menu waits for it.
+    bool waiting() const {
+        for(const auto& way:keys_)for(const auto& k:way)if(k.down && !k.held)return true;
+        return false;
     }
     // WAY's keys are all up: no way works the menu.
     void release(Way way) {
@@ -236,16 +266,19 @@ private:
         view_.marked=Entries[static_cast<std::size_t>(((at+step)%n+n)%n)];
         if(screen_)screen_->show(view_);
     }
-    // To the next tenth above or below (0.47 goes to 0.5 or 0.4), kept from 0 to 1.
+    // To the next tenth above or below (0.47 goes to 0.5 or 0.4), kept from BrightnessFloor to 1 (the floor's next step
+    // up is 10%, as on the Android arm).
     void stepBrightness(int step) {
         const double tenths=view_.brightness/BrightnessStep;
         const double next=step>0?std::floor(tenths+1e-9)+1:std::ceil(tenths-1e-9)-1;
-        view_.brightness=std::clamp(next*BrightnessStep,0.0,1.0);
+        view_.brightness=std::clamp(next*BrightnessStep,BrightnessFloor,1.0);
         if(screen_) {
             const double now=std::clamp(screen_->brightness(),0.0,1.0);
             if(!own_)own_=now;
             else if(std::fabs(now-set_)>BrightnessSame) {
-                screen_->log("menu: the brightness was set to "+percent(now)+" outside the menu since its "+percent(set_)+"; that is the person's own now");
+                // Round 10 (finding 12 of the second reading): the person or the phone (auto-brightness) moved it.
+                screen_->log("menu: the brightness was moved to "+percent(now)+" outside the menu, by the person or the phone, since the menu's "+percent(set_)
+                    +"; "+percent(now)+" is now the brightness given back at the end");
                 own_=now;
             }
             set_=view_.brightness;screen_->setBrightness(view_.brightness);screen_->show(view_);
