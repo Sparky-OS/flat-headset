@@ -22,6 +22,9 @@ void isolated(const char* name,const std::function<void()>& run) {
     std::fflush(stdout);
     const pid_t child=fork();
     if(child==0) {
+        // The case counts only its own failures (round 6: a child had inherited the parent's count, so a case that passed
+        // after one that failed was counted failed; its own lines were right).
+        failures=0;
         try{run();}catch(const std::exception& e){std::printf("FAIL: %s: an exception escaped the reader: %s\n",name,e.what());std::fflush(stdout);_exit(1);}
         std::fflush(stdout);_exit(failures?1:0);
     }
