@@ -230,7 +230,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     if(_run){std::lock_guard<std::mutex> lock(_run->mutex);session=session || _run->rdp!=nullptr;}
     SessionLog::shared().write(session?"the app was left (Home button or another app): the desktop session stops":"the app was left: the link to the computer closes");
     _wasInBackground=YES;
-    if(self.navigationController.topViewController!=self)[self.navigationController popToViewController:self animated:NO];
+    // Round 8, R6-2: only the desktop screen goes (its session stops below). The Custom viewer page stays as it is, with
+    // any change not saved yet: iOS gives an app no moment to ask at the Home button, a lock or a call, so nothing is
+    // asked and nothing is lost; if iOS ends the app meanwhile, the page's unsaved state goes with it (ios/README.md).
+    if([self.navigationController.topViewController isKindOfClass:FHDesktopController.class])[self.navigationController popToViewController:self animated:NO];
     if(!_run || !session){[self disconnect];return;}
     __weak FHComputersController* weak=self;
     _leaving=[UIApplication.sharedApplication beginBackgroundTaskWithName:@"Stop the desktop session" expirationHandler:^{
@@ -257,7 +260,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     ++_generation;if(_run)_run->stop();_run.reset();[_browser stop];
     for(NSNetService* service in _services){service.delegate=nil;[service stop];}
     [_services removeAllObjects];[_peers removeAllObjects];[self.tableView reloadData];
-    if(self.presentedViewController)[self dismissViewControllerAnimated:NO completion:nil];_status.text=NSLocalizedString(@"disconnected",nil);
+    // Round 8, R6-2: only this screen's own questions go; a question of a page above it (the Custom viewer's name for Save
+    // profile, its replace question) stays with what the person typed.
+    if(self.presentedViewController && self.navigationController.topViewController==self)[self dismissViewControllerAnimated:NO completion:nil];
+    _status.text=NSLocalizedString(@"disconnected",nil);
 }
 // Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
 - (void)catchDesktop {
