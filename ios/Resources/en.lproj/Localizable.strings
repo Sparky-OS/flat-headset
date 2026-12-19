@@ -136,3 +136,6 @@
 "custom_reset_note" = "This profile’s pictures are too small for this page, so it starts from the whole screen; saving under its name replaces the profile.";
 "custom_curve_beyond_inward" = "This curve is past the buttons’ end of -0.20: Bow lines outward steps it back.";
 "custom_curve_beyond_outward" = "This curve is past the buttons’ end of +0.30: Bow lines inward steps it back.";
+"osd_recenter" = "Recenter";
+"osd_brightness" = "Brightness";
+"osd_brightness_level" = "Brightness %@%%";

@@ -8,6 +8,8 @@ tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the r
   the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
   within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin; no
   text drawn over the picture while tracking was active, and every other state drawn (row 1090).
+tracked-menu: tracked-pose, and iStereoVR's on-screen menu (round 7) worked on rig-session's script: three opens, a
+  recenter chosen in it, the brightness 0.5 to 0.8 in tenths, back and closed by holds, closed once by itself, drawn only open.
 Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
 rig picture painted that no taken picture shows within FREEZE_LIMIT seconds (the picture painted on, the phone did not
 follow). A picture that stops painting (a still screen) paints no frame and is not counted.
@@ -134,7 +136,7 @@ if expect == 'h264-picture':
     passed = enough and not result['liveHevc'] and result['receiverHevcFrames'] == 0
 elif expect == 'hevc-picture':
     passed = enough and result['liveHevc'] and not result['h264Fallback'] and result['receiverHevcFrames'] > 0 and not result['codecFailure']
-elif expect == 'tracked-pose':
+elif expect in ('tracked-pose', 'tracked-menu'):
     pose = summary.get('pose') or {}
     result['pose'] = pose
     result['statuses'] = text('pose-statuses.log').splitlines()[-6:]
@@ -165,6 +167,21 @@ elif expect == 'tracked-pose':
               and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
               and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True
               and result['textWhileTracking'] == 0 and result['stateNotSaid'] == 0)
+    if expect == 'tracked-menu':
+        # Round 7: iStereoVR's on-screen menu worked on rig-session's fixed script (--menu=1): opened three times, one
+        # recenter chosen in it (and KRdp's new origin above), the brightness from 0.5 up three tenths to 0.8 on its page,
+        # back with a hold of down, closed with a hold of down and once by itself after 5 s, closed at the end; drawn
+        # only while open (menu.log's "shown ... drawn yes|no").
+        menu = summary.get('menu') or {}
+        result['menu'] = menu
+        drawn_closed = sum(1 for line in text('menu.log').splitlines() if ' shown closed' in line and line.endswith('drawn yes'))
+        drawn_open = sum(1 for line in text('menu.log').splitlines() if ' shown ' in line and ' shown closed' not in line and line.endswith('drawn no'))
+        result['menuDrawnWrong'] = drawn_closed + drawn_open
+        sets = [round(v, 3) for v in menu.get('brightnessSets', [])]
+        passed = (passed and menu.get('opens') == 3 and menu.get('recenters') == 1 and pose.get('recentered') is True
+                  and sets == [0.6, 0.7, 0.8] and abs(menu.get('brightnessEnd', 0) - 0.8) < 1e-9 and menu.get('backs') == 1
+                  and menu.get('closedByHold') == 1 and menu.get('closedByTimeout') == 1 and menu.get('finalPage') == 'closed'
+                  and result['menuDrawnWrong'] == 0)
 else:
     raise SystemExit(f'unknown expectation {expect}')
 result['passed'] = passed

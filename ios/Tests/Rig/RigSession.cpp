@@ -5,6 +5,7 @@
 #include "../../Session/PictureFit.hpp"
 #include "../../Session/RdpSession.hpp"
 #include "../MotionFixture.hpp"
+#include "../../Sources/OsdMenu.hpp"
 #include "../../Sources/PoseBand.hpp"
 #include <algorithm>
 #include <vector>
@@ -201,6 +202,36 @@ int main(int argc,char** argv) {
         });
         link->setResumed(true);
     }
+    // Round 7, --menu=1: iStereoVR's on-screen menu (OsdMenu.hpp, the app's own code) worked as a person works it with a
+    // game controller (its Menu button held with the pad's up or down, osd::Controller), on a fixed script from 30% of the
+    // row: open, hold up to recenter; open, down, hold up for brightness, up three times, hold down back, hold down to
+    // close; open once more and leave it to close by itself. The screen's brightness starts at 0.5 here.
+    const bool menuRow=tracked && a.count("menu") && a["menu"]=="1";
+    struct MenuScreen : osd::Screen {
+        std::vector<std::pair<long long,std::string>> lines;std::shared_ptr<PoseLink> link;bool* recentered=nullptr;
+        double value=0.5;std::vector<double> sets;int opens=0,recenters=0,byHold=0,byTimeout=0,backs=0;osd::Page page=osd::Page::Closed;
+        void show(const osd::View& v) override {
+            page=v.page;
+            lines.push_back({monotonic(),"shown "+osd::describe(v)+" drawn "+(v.page==osd::Page::Closed?"no":"yes")});
+        }
+        void recenter() override {++recenters;if(recentered)*recentered=true;if(link)link->requestRecenter();}
+        double brightness() override {return value;}
+        void setBrightness(double v) override {value=v;sets.push_back(v);}
+        void log(const std::string& line) override {
+            lines.push_back({monotonic(),line});SessionLog::shared().write(line);
+            if(line.find("opened with")!=std::string::npos)++opens;
+            if(line.find("closed with a hold")!=std::string::npos)++byHold;
+            if(line.find("closed by itself")!=std::string::npos)++byTimeout;
+            if(line.find("back with a hold")!=std::string::npos)++backs;
+        }
+    } menuScreen;
+    osd::Menu menu;osd::Controller menuKeys(menu);
+    // Offset in seconds, then the Menu button, the pad's up and down.
+    struct Step { double at; bool menu, up, down; };
+    const std::vector<Step> menuScript{{0.0,1,1,0},{0.1,1,0,0},{1.0,1,1,0},{1.7,1,0,0},{3.0,1,0,1},{3.1,1,0,0},{3.6,1,0,1},{3.7,1,0,0},
+        {4.2,1,1,0},{4.9,1,0,0},{5.5,1,1,0},{5.6,1,0,0},{6.0,1,1,0},{6.1,1,0,0},{6.5,1,1,0},{6.6,1,0,0},{7.0,1,0,1},{7.7,1,0,0},
+        {8.5,1,0,1},{9.2,1,0,0},{9.5,0,0,0},{10.0,1,1,0},{10.1,1,0,0},{10.2,0,0,0}};
+    std::size_t menuNext=0;Step menuNow{0,0,0,0};
     // FH_RIG_DECODER_REFUSES=WxH: the rig's decoder stands in for a phone whose decoder takes pictures up to WxH and
     // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run (row 1034).
     HeadsetVideo::DecoderFactory decoders=hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory();
@@ -258,10 +289,17 @@ int main(int argc,char** argv) {
     std::atomic<bool> feeding{tracked};std::thread feeder;
     if(tracked)feeder=std::thread([&]{while(feeding){sensor->feed(*link,phoneClock());std::this_thread::sleep_for(std::chrono::milliseconds(1));}});
     bool recentered=false;
+    if(menuRow){menuScreen.link=link;menuScreen.recentered=&recentered;menu.attach(&menuScreen);}
+    const long long menuStart=started+(until-started)*3/10;
     int lastRead=-1;long fittedReads=0;
     while(monotonic()<until) {
-        // Half way, the person recenters (the band's tap): KRdp starts a new origin.
-        if(tracked && !recentered && monotonic()>started+(until-started)/2){recentered=true;link->requestRecenter();SessionLog::shared().write("rig: recenter requested");}
+        // Half way, the person recenters (the band's tap): KRdp starts a new origin. A menu row recenters through the menu.
+        if(tracked && !menuRow && !recentered && monotonic()>started+(until-started)/2){recentered=true;link->requestRecenter();SessionLog::shared().write("rig: recenter requested");}
+        if(menuRow && monotonic()>=menuStart) {
+            const double s=(monotonic()-menuStart)/1e9;
+            while(menuNext<menuScript.size() && menuScript[menuNext].at<=s)menuNow=menuScript[menuNext++];
+            menuKeys.state(menuNow.menu,menuNow.up,menuNow.down,s);
+        }
         const auto state=session.state();
         if(state!=RdpSession::State::Connecting && state!=RdpSession::State::Connected)break;
         // The host has no VideoToolbox: H.264 reaches FreeRDP's FFmpeg software decoder only after the person allows it.
@@ -339,6 +377,14 @@ int main(int argc,char** argv) {
             <<", \"unregistered\": "<<unregistered<<", \"unmatched\": "<<unmatched<<", \"maxErrorDegrees\": "<<maxError<<", \"maxOrigin\": "<<maxOrigin
             <<", \"selected\": "<<(facts.selected?"true":"false")<<", \"rate\": "<<facts.rate<<", \"mounting\": "<<facts.mounting<<", \"published\": "<<facts.published
             <<", \"sensorStarts\": "<<sensor->starts()<<", \"recentered\": "<<(recentered?"true":"false")<<"}";
+    }
+    if(menuRow) {
+        std::ofstream menuLog(out+"/menu.log");
+        for(const auto& [t,line]:menuScreen.lines)menuLog<<(t-started)/1000000<<" ms "<<line<<'\n';
+        poseSummary<<", \"menu\": {\"opens\": "<<menuScreen.opens<<", \"recenters\": "<<menuScreen.recenters<<", \"closedByHold\": "<<menuScreen.byHold
+            <<", \"closedByTimeout\": "<<menuScreen.byTimeout<<", \"backs\": "<<menuScreen.backs<<", \"brightnessEnd\": "<<menuScreen.value<<", \"brightnessSets\": [";
+        for(std::size_t k=0;k<menuScreen.sets.size();++k)poseSummary<<(k?", ":"")<<menuScreen.sets[k];
+        poseSummary<<"], \"finalPage\": \""<<osd::pageName(menuScreen.page)<<"\", \"scriptSteps\": "<<menuNext<<"}";
     }
     session.stop();
     headset->record({});

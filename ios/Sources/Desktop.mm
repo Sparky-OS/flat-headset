@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "Desktop.h"
+#import <GameController/GameController.h>
 #import <MetalKit/MetalKit.h>
+#import "Text.h"
 #include "EyeLayout.hpp"
+#include "OsdMenu.hpp"
 #include "PoseBand.hpp"
 #include "Pattern.hpp"
 #include "../Session/SessionLog.hpp"
@@ -83,7 +86,73 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 }
 @end
 
+// iStereoVR's on-screen menu (round 7), drawn once in each eye at the same place (row 1078) and only while it is open: a
+// box with its two rows, the marked one lit, or the brightness line over its bar (osd::parts). Nothing takes a touch.
+@interface FHMenuPair : UIView
+- (void)showView:(const osd::View&)view;
+@end
+@implementation FHMenuPair {
+    UIView* _box[2];
+    UILabel* _rows[2][2];
+    UIView* _track[2];
+    UIView* _fill[2];
+    osd::View _view;
+}
+static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
+- (instancetype)initWithFrame:(CGRect)frame {
+    self=[super initWithFrame:frame];if(!self)return nil;
+    self.userInteractionEnabled=NO;self.hidden=YES;self.backgroundColor=UIColor.clearColor;
+    for(int eye=0;eye<2;++eye) {
+        _box[eye]=[[UIView alloc] init];_box[eye].backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];[self addSubview:_box[eye]];
+        for(int i=0;i<2;++i) {
+            UILabel* row=[[UILabel alloc] init];row.textAlignment=NSTextAlignmentCenter;row.font=[UIFont systemFontOfSize:20];
+            row.adjustsFontSizeToFitWidth=YES;row.minimumScaleFactor=0.6;_rows[eye][i]=row;[self addSubview:row];
+        }
+        _track[eye]=[[UIView alloc] init];_track[eye].backgroundColor=[UIColor colorWithWhite:0.35 alpha:1];[self addSubview:_track[eye]];
+        _fill[eye]=[[UIView alloc] init];_fill[eye].backgroundColor=UIColor.whiteColor;[self addSubview:_fill[eye]];
+    }
+    return self;
+}
+- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed;[self setNeedsLayout];}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
+    const bool bar=_view.page==osd::Page::Brightness;
+    NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
+    for(int eye=0;eye<2;++eye) {
+        const auto parts=osd::parts(_view,eyes[eye]);
+        _box[eye].frame=frameOf(eyes[eye]);
+        for(int i=0;i<2;++i) {
+            UILabel* row=_rows[eye][i];row.frame=frameOf(parts.rows[i]);
+            const bool marked=!bar && osd::Entries[i]==_view.marked;
+            row.text=bar?level:(osd::Entries[i]==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
+            row.backgroundColor=marked?[UIColor colorWithWhite:1 alpha:0.9]:UIColor.clearColor;
+            row.textColor=marked?UIColor.blackColor:UIColor.whiteColor;
+            row.hidden=bar && i==1;
+        }
+        _track[eye].frame=frameOf(parts.track);_fill[eye].frame=frameOf(parts.fill);
+        _track[eye].hidden=!bar;_fill[eye].hidden=!bar;
+    }
+}
+@end
+
 namespace {
+// What the menu does on the phone: draws itself, asks the pose channel to recenter, reads and sets the screen's
+// brightness (Apple's UIScreen brightness: kept until the phone is locked, then the person's own setting returns), and
+// writes each act to the session's log.
+class MenuScreen final : public osd::Screen {
+public:
+    MenuScreen(FHMenuPair* pair,UIView* view,std::shared_ptr<PoseLink> link):pair_(pair),view_(view),link_(std::move(link)){}
+    void show(const osd::View& view) override {[pair_ showView:view];}
+    void recenter() override {if(link_)link_->requestRecenter();}
+    double brightness() override {UIScreen* screen=view_.window.screen;return screen?screen.brightness:0.5;}
+    void setBrightness(double value) override {UIScreen* screen=view_.window.screen;if(screen)screen.brightness=value;}
+    void log(const std::string& line) override {SessionLog::shared().write(line);}
+private:
+    __weak FHMenuPair* pair_;
+    __weak UIView* view_;
+    std::shared_ptr<PoseLink> link_;
+};
 // The band's two labels as PoseBand sees them (round 4): its text and its quiet state go to both eyes' labels.
 class EyePairLabels final : public PoseBand::Labels {
 public:
@@ -110,6 +179,11 @@ private:
     FHEyePair* _band;
     PoseBand _bandModel;                       // The band's state, kept from the first status on (PoseBand.hpp).
     std::unique_ptr<EyePairLabels> _bandLabels;
+    // Round 7, iStereoVR only: the on-screen menu, its view in both eyes, and a game controller as its two keys.
+    osd::Menu _menu;
+    std::unique_ptr<MenuScreen> _menuScreen;
+    std::unique_ptr<osd::Controller> _menuKeys;
+    FHMenuPair* _menuPair;
     id<MTLBuffer> _vertices[2];
     id<MTLBuffer> _indices[2];
     UIButton* _software;
@@ -226,6 +300,25 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     // As the Android arm: a tap on the band asks to recenter; no touch reaches the desktop.
     const auto link=_pose;_band.onTap=^{if(link)link->requestRecenter();};
     [self.view addSubview:_band];
+    // Round 7: the menu (recenter, brightness). Its two keys are the design's volume up and down; an iPhone app cannot
+    // take those buttons without changing the phone's volume (ios/README.md), so here a game controller connected to the
+    // phone presses them: its Menu button held with the pad's up or down. The band's tap stays until the buttons can.
+    _menuPair=[[FHMenuPair alloc] initWithFrame:self.view.bounds];_menuPair.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    [self.view addSubview:_menuPair];
+    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose);_menu.attach(_menuScreen.get());
+    _menuKeys=std::make_unique<osd::Controller>(_menu);
+    SessionLog::shared().write("menu: ready; its keys come from a game controller's Menu button held with the pad's up or down");
+}
+// Every drawn frame: the connected controllers' Menu button and pad, as Apple's GCController page allows ("get the values of
+// input elements on each iteration of your game loop"); the menu's holds and its 5 seconds run from the same call.
+- (void)pollMenu {
+    if(!_menuKeys || _failed)return;
+    bool menu=false,up=false,down=false;
+    for(GCController* controller in GCController.controllers) {
+        GCExtendedGamepad* pad=controller.extendedGamepad;if(!pad)continue;
+        menu=menu || pad.buttonMenu.pressed;up=up || pad.dpad.up.pressed;down=down || pad.dpad.down.pressed;
+    }
+    _menuKeys->state(menu,up,down,std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 - (void)usePose:(std::shared_ptr<PoseLink>)pose {_pose=std::move(pose);if(self.isViewLoaded)[self addBand];[self activityChanged];}
 // Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). Recentring keeps the
@@ -280,7 +373,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)stopDesktop {[self.navigationController popViewControllerAnimated:YES];}
 // The session ended: its reason in both eyes, and Go back for the hand once the phone is out of the viewer.
 - (void)ended:(NSString*)text {
-    _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;
+    _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;_menuPair.hidden=YES;
     _status.element=EyeElement::Status;_status.hidden=NO;_status.text=text;_back.hidden=NO;_frames->close();[self activityChanged];
 }
 - (void)failWithKey:(NSString*)key {
@@ -293,6 +386,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 }
 - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView*)view {
+    [self pollMenu];
     if(_failed || !_pipeline)return;
     if(!_frames->active()){[self releaseIdle];_metal.hidden=YES;_metal.paused=YES;_texture=nil;return;}
     [self checkCodec];

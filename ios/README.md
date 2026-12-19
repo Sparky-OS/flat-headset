@@ -162,6 +162,26 @@ For a Linux syntax check of the desktop, computer and viewer-settings controller
 See [the authored test doubles](Tests/ObjCStubs/README.md) for its scope and limits; the hosted Xcode build remains required.
 
 
+## iStereoVR's on-screen menu (round 7)
+
+In the tracked mode only, an on-screen menu holds Recenter and Brightness, drawn once in each eye at the same place (`EyeElement::Menu`) and only while it is open; the Flat Headset mode keeps what it had.
+Its rules are `Sources/OsdMenu.hpp`, tested by `osd-menu-test` and worked in the rig by `rig-session --menu=1` (`check.py tracked-menu`).
+Daniel's design (2026-12-19) gives it two keys, volume up and volume down:
+- Closed, either key opens it, by a press or a hold, and that touch does nothing else.
+- On the main page a press of up or down moves the mark (going round), a hold of up chooses the marked entry (Recenter asks the computer to recenter and closes the menu; Brightness opens its page), a hold of down closes the menu.
+- On the brightness page a bar shows the screen's brightness; a press of up or down moves it to the next tenth above or below, a hold of down goes back to the main page, a hold of up does nothing.
+- A hold is a key down for 0.5 s (Apple's own long-press default, `UILongPressGestureRecognizer.minimumPressDuration`); open and left alone for 5 s, the menu closes.
+
+**The volume buttons are not used on the iPhone.** Apple's pages give an app no supported way to take them without changing the phone's volume:
+- `AVAudioSession.outputVolume` can be observed, but "Only the user can directly set the system volume": a press still changes the volume, and a press at the top or bottom of the range changes nothing and so is not seen. Not from Apple's pages, to be seen on a phone: the system draws its own volume indicator over the picture, and a hold shows only as repeated changes.
+- `AVCaptureEventInteraction` (iOS 17.2) reports a press and its release without changing the volume, but "You can only use this API for capture use cases. The system sends capture events only to apps that actively use the camera."
+- App Review Guidelines 2.5.9: "Apps that alter or disable the functions of standard switches, such as the Volume Up/Down and Ring/Silent switches, or other native user interface elements or behaviors will be rejected."
+
+So on the iPhone the two keys come from a game controller connected to the phone (`osd::Controller`): its Menu button held with the directional pad's up or down is volume up or volume down, read from every connected controller each drawn frame (Apple's `GCController`; every extended gamepad has a Menu button, while Options is optional).
+A controller paired with the computer is not seen by the phone.
+Until the buttons can be used, the tap on the band's rows (the bottom sixth of the screen) still recenters.
+Brightness is `UIScreen.brightness`, which Apple keeps "until the person locks their device".
+
 ## Android viewer mathematics
 
 Choose the viewer before connecting to a computer. Uncorrected is the default; the saved selection is separate from the session-only decoder consent.

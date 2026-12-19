@@ -490,3 +490,10 @@ extern NSString* const NSFileSize;
 - (id)valueForKey:(NSString*)key;
 @end
 SEL NSSelectorFromString(NSString* name);
+// Round 7: the menu sets the screen's brightness (SDK name: UIScreen's brightness, settable, 0 to 1).
+@interface UIScreen (FHRound7Syntax)
+@property CGFloat brightness;
+@end
+@interface NSNumber (FHRound7Syntax)
++ (NSNumber*)numberWithInt:(int)value;
+@end

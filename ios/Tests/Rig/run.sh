@@ -27,6 +27,7 @@
 #   FH_RIG_TRACKED      1: the iStereoVR row (native link only): KRdp's panel service, the tracked descriptor, poses
 #   FH_RIG_MOTION       host path of the motion file for the tracked row (ios/Tests/head-motion.rec)
 #   FH_RIG_LENS         the tracked row's viewer id in the panel descriptor (default none; custom for the Custom viewer)
+#   FH_RIG_MENU         1: the tracked row works iStereoVR's on-screen menu on a fixed script (rig-session --menu=1; check.py tracked-menu)
 #   FH_RIG_LOG_RULES    optional QT_LOGGING_RULES for every program of the row (default: KRdp and KPipeWire debug)
 #   FH_RIG_CLOCK        1: the second clock (rig-clock, from FH_RIG_BIN) logs every 10 ms to clock.log in the row's container
 #   FH_RIG_KWIN_PERF    1: KWin logs every presented frame to "kwin perf statistics Virtual-1.csv" in the row folder
@@ -73,7 +74,7 @@ mkdir -p "$FH_RIG_OUT/$row"
 device=()
 tracked=()
 if [ "${FH_RIG_TRACKED:-0}" = 1 ]; then
-  tracked=(-e FH_RIG_TRACKED=1 --mount "type=bind,src=${FH_RIG_MOTION:?},dst=/rig-motion.rec,readonly" -e FH_RIG_MOTION=/rig-motion.rec ${FH_RIG_LENS:+-e "FH_RIG_LENS=$FH_RIG_LENS"})
+  tracked=(-e FH_RIG_TRACKED=1 --mount "type=bind,src=${FH_RIG_MOTION:?},dst=/rig-motion.rec,readonly" -e FH_RIG_MOTION=/rig-motion.rec ${FH_RIG_LENS:+-e "FH_RIG_LENS=$FH_RIG_LENS"} ${FH_RIG_MENU:+-e "FH_RIG_MENU=$FH_RIG_MENU"})
 fi
 if [ -n "${FH_RIG_KRDP:-}" ]; then
   tracked+=(--mount "type=bind,src=$FH_RIG_KRDP,dst=/krdp,readonly" -e FH_RIG_KRDPSERVER=/krdp/bin/krdpserver -e LD_LIBRARY_PATH=/krdp/bin)
