@@ -11,3 +11,22 @@ extern AVAudioSessionCategory AVAudioSessionCategoryAmbient;
 - (BOOL)setActive:(BOOL)active error:(NSError**)error;
 @property(readonly) float outputVolume;
 @end
+// Round 9: the volume is read again after an audio route change and an interruption (SDK names: NSNotification's userInfo,
+// AVAudioSessionRouteChangeNotification with AVAudioSessionRouteChangeReasonKey, AVAudioSessionInterruptionNotification
+// with AVAudioSessionInterruptionTypeKey, AVAudioSessionInterruptionType's began and ended, NSNumber's unsignedLongValue
+// and unsignedIntegerValue). The two numbers below are this stub's own: Desktop.mm compares the type by its name only.
+@interface NSNotification : NSObject
+@property(readonly) NSDictionary* userInfo;
+@end
+@interface NSNumber (FHRound9Syntax)
+@property(readonly) unsigned long unsignedLongValue;
+@property(readonly) NSUInteger unsignedIntegerValue;
+@end
+extern NSString* AVAudioSessionRouteChangeNotification;
+extern NSString* AVAudioSessionRouteChangeReasonKey;
+extern NSString* AVAudioSessionInterruptionNotification;
+extern NSString* AVAudioSessionInterruptionTypeKey;
+enum AVAudioSessionInterruptionType : NSUInteger {
+    AVAudioSessionInterruptionTypeBegan = 1,
+    AVAudioSessionInterruptionTypeEnded = 0,
+};

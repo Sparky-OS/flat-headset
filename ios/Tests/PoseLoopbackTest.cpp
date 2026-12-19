@@ -16,6 +16,7 @@
 #if __has_include("../Session/PoseMenuKeys.hpp")
 #define FH_MENU_KEYS 1
 #endif
+#include <algorithm>
 #include <cstdlib>
 #include <deque>
 #include <iostream>
@@ -140,6 +141,36 @@ int main(int argc,char** argv) {
         std::cout<<"KRdp given a MENU_KEY: "<<(taken?"taken":"refused")<<", session "<<(pc.closed()?"closed":"open")<<", its last message type "<<(out.empty()?0:out.back()[6])<<"\n";
         if(taken || !pc.closed()){std::cerr<<"FAIL: KRdp took a MENU_KEY\n";++failures;}
     }
+#ifdef FH_MENU_KEYS
+    // Round 9 (row 1301, addition 1, point 6): a phone with the menu and no head sensor offers bit 1 alone (HELLO 2).
+    // KRdp answers it as it answers any HELLO without bit 0: STATUS Error NoSensor at epoch 0, and the session closes;
+    // SELECT is never sent. The phone has already said NoSensor itself and closes on that STATUS.
+    {
+        Consumer consumer;KRdp::TrackingGrant grant;grant.peerToken=42;grant.remoteInputApproved=true;grant.active=std::make_shared<std::atomic_bool>(true);
+        grant.source.source.fill(1);grant.source.session.fill(2);grant.source.lease.fill(3);grant.source.output.fill(4);grant.source.seat="paired-headset";
+        std::deque<std::vector<std::uint8_t>> toPc,toPhone;std::uint64_t phone=5000000000ULL;
+        st::Session pc(grant,42,{60,15,1},7,consumer,[&](std::span<const uint8_t> b){toPhone.emplace_back(b.begin(),b.end());return true;},phone);
+        test::FixtureSensor sensor(samples,test::Fault::None,pose::Sources{false,false,0,0,3,17});
+        std::vector<std::pair<pose::State,pose::Reason>> told;std::vector<std::uint8_t> helloCaps,types;
+        pose::Client client(sensor,[&](const std::vector<std::uint8_t>& m){toPc.push_back(m);return true;},
+            [&](pose::State s,pose::Reason r){told.emplace_back(s,r);},[&]{return phone;},{9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9},{5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5});
+        client.acceptMenuKeys([](const pose::MenuKeyEvent&){});client.setResumed(true);client.open();
+        for(int ms=0;ms<200 && !(client.closed() && pc.closed());++ms) {
+            phone+=1000000ULL;client.pump();
+            while(!toPc.empty()){auto m=std::move(toPc.front());toPc.pop_front();if(m.size()>=40 && m[6]==1)helloCaps.assign(m.begin()+48,m.begin()+56);pc.receive(m,phone);}
+            pc.tick(phone);
+            while(!toPhone.empty()){auto m=std::move(toPhone.front());toPhone.pop_front();types.push_back(m.size()>6?m[6]:0);client.receive(m.data(),m.size(),phone);}
+        }
+        const bool helloTwo=helloCaps.size()==8 && helloCaps[0]==2 && std::all_of(helloCaps.begin()+1,helloCaps.end(),[](std::uint8_t b){return b==0;});
+        const bool noSelect=std::find(types.begin(),types.end(),std::uint8_t(2))==types.end();
+        const bool status=!types.empty() && types.back()==6;
+        const bool saidNoSensor=std::any_of(told.begin(),told.end(),[](auto& t){return t.first==pose::State::Unavailable && t.second==pose::Reason::NoSensor;});
+        std::cout<<"a phone with the menu and no head sensor: HELLO capabilities "<<(helloTwo?"2 (bit 1 alone)":"not 2")<<", KRdp sent "<<types.size()<<" message(s), the last of type "
+            <<(types.empty()?0:types.back())<<", SELECT "<<(noSelect?"never sent":"SENT")<<", KRdp's session "<<(pc.closed()?"closed":"open")<<", the phone's channel "
+            <<(client.closed()?"closed":"open")<<", the phone said no sensor: "<<(saidNoSensor?"yes":"no")<<"\n";
+        if(!helloTwo || !noSelect || !status || !pc.closed() || !client.closed() || !saidNoSensor){std::cerr<<"FAIL: HELLO 2 was not answered as a HELLO without bit 0\n";++failures;}
+    }
+#endif
     for(const auto& [name,fault,mount]:{std::tuple{"red, KRdp told mounting 3",test::Fault::None,std::uint16_t(3)},
                                          std::tuple{"red, quaternion w first",test::Fault::WFirst,std::uint16_t(1)},
                                          std::tuple{"red, attitude turned reference to device",test::Fault::Inverse,std::uint16_t(1)}}) {

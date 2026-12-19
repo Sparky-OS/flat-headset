@@ -234,7 +234,10 @@ int main(int argc,char** argv) {
     // (VolumeKeys.hpp). The computer's keys reach the menu as the app takes them: the pose worker hands them over, the
     // loop applies them; the queue is shared with the link's listener, never taken in by reference.
     const std::string menuWay=tracked && a.count("menu")?a["menu"]:std::string();
-    const auto messageKeys=std::make_shared<osd::MessageKeys>();
+    // Round 9: stamped as they arrive on the row's menu clock (seconds from the script's start), as the app stamps them on
+    // its own; the start is known once the session runs, before the first key can come.
+    auto menuStartNs=std::make_shared<std::atomic<long long>>(0);
+    const auto messageKeys=std::make_shared<osd::MessageKeys>([menuStartNs]{return static_cast<double>(monotonic()-menuStartNs->load())/1e9;});
     if(tracked) {
         const char* runtime=std::getenv("XDG_RUNTIME_DIR");
         sink=std::make_unique<PoseSink>(a.count("pose-socket")?a["pose-socket"]:std::string(runtime?runtime:"/tmp")+"/stereodroidvr/pose");
@@ -264,10 +267,10 @@ int main(int argc,char** argv) {
     struct MenuScreen : osd::Screen {
         std::vector<std::pair<long long,std::string>> lines;std::shared_ptr<PoseLink> link;bool* recentered=nullptr;
         double value=0.5;std::vector<double> sets;int opens=0,recenters=0,byHold=0,byTimeout=0,backs=0,noticesShown=0;osd::Page page=osd::Page::Closed;
-        osd::Notice notice=osd::Notice::None;bool noticeCleared=false;double width=0,height=0;
+        osd::Notice notice=osd::Notice::None;bool noticeCleared=false;double width=0,height=0;std::vector<std::string> noticeNames;
         void show(const osd::View& v) override {
-            // A notice newly drawn in the open menu, and a notice that went while it stayed open.
-            if(v.page!=osd::Page::Closed && v.notice!=osd::Notice::None && (page==osd::Page::Closed || notice!=v.notice))++noticesShown;
+            // A notice newly drawn in the open menu (its name kept, in order), and a notice that went while it stayed open.
+            if(v.page!=osd::Page::Closed && v.notice!=osd::Notice::None && (page==osd::Page::Closed || notice!=v.notice)){++noticesShown;noticeNames.push_back(osd::noticeName(v.notice));}
             if(v.page!=osd::Page::Closed && page!=osd::Page::Closed && notice!=osd::Notice::None && v.notice==osd::Notice::None)noticeCleared=true;
             page=v.page;notice=v.notice;
             // Round 8, R7-5: what is drawn, as the app lays it out (Desktop.mm's FHMenuPair: the menu's box in each eye from
@@ -302,9 +305,10 @@ int main(int argc,char** argv) {
     std::size_t menuNext=0;Step menuNow{0,0,0,0};bool messageUp=false,messageDown=false;
     // --menu=volume: the same acts by the volume buttons, as the volume they change (from 6/16, the steps 1/16): open with
     // up, hold up to recenter; open with down, down, hold up for brightness, up three times, hold down back, hold down to
-    // close; then a hold of up from 8/16 to the top, which opens the menu and brings volume up's notice; down twice, as the
-    // notice asks, takes it away; the menu is left to close by itself. A held button is the rig's stand-in for iOS's repeat
-    // (first after 0.5 s, then every 0.1 s: our assumption, not measured on a phone). The row runs 40 s.
+    // close; then a hold of up from 8/16 to the top, which opens the menu; one step below the top it shows that a hold of up
+    // is not seen there, at the top that up is not seen (round 9, point 3); down once brings the first notice back, down
+    // again, as the notice asks, takes it away; the menu is left to close by itself. A held button is the rig's stand-in for
+    // iOS's repeat (first after 0.5 s, then every 0.1 s: our assumption, not measured on a phone). The row runs 40 s.
     struct VolumeStep { double at; int steps; };
     const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.5,1},{1.6,1},{2.5,-1},{3.5,-1},{4.5,1},{5.0,1},{5.1,1},{6.0,1},{7.0,1},{8.0,1},
         {9.0,-1},{9.5,-1},{9.6,-1},{10.5,-1},{11.0,-1},{11.1,-1},{12.0,1},{12.5,1},{12.6,1},{12.7,1},{12.8,1},{12.9,1},{13.0,1},{13.1,1},{14.0,-1},{15.0,-1}};
@@ -367,7 +371,7 @@ int main(int argc,char** argv) {
     if(tracked)feeder=std::thread([&]{while(feeding){sensor->feed(*link,phoneClock());std::this_thread::sleep_for(std::chrono::milliseconds(1));}});
     bool recentered=false;
     if(menuRow){menuScreen.link=link;menuScreen.recentered=&recentered;menu.attach(&menuScreen);}
-    const long long menuStart=started+(until-started)*3/10;
+    const long long menuStart=started+(until-started)*3/10;menuStartNs->store(menuStart);
     int lastRead=-1;long fittedReads=0;
     while(monotonic()<until) {
         // Half way, the person recenters (as the menu's Recenter asks): KRdp starts a new origin. A menu row recenters
@@ -483,7 +487,7 @@ int main(int argc,char** argv) {
         for(std::size_t k=0;k<setsByMenu.size();++k)poseSummary<<(k?", ":"")<<setsByMenu[k];
         poseSummary<<"], \"finalPage\": \""<<osd::pageName(menuScreen.page)<<"\", \"scriptSteps\": "<<(menuWay=="volume"?volumeNext:menuNext)<<", \"way\": \""<<menuWay
             <<"\", \"panel\": ["<<panelWidth<<", "<<panelHeight<<"], \"noticesShown\": "<<menuScreen.noticesShown<<", \"noticeCleared\": "<<(menuScreen.noticeCleared?"true":"false")
-            <<", \"volumeSteps\": "<<volumeSteps<<", \"keysSent\": "<<(standIn?standIn->sent():0)<<", \"keysChosen\": "<<(standIn && standIn->chosen()?"true":"false")<<"}";
+            <<", \"noticeNames\": ["<<[&]{std::string j;for(const auto& name:menuScreen.noticeNames)j+=(j.empty()?"\"":", \"")+name+"\"";return j;}()<<"]"<<", \"volumeSteps\": "<<volumeSteps<<", \"keysSent\": "<<(standIn?standIn->sent():0)<<", \"keysChosen\": "<<(standIn && standIn->chosen()?"true":"false")<<"}";
     }
     session.stop();
     headset->record({});

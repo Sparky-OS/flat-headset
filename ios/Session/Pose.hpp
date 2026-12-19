@@ -69,6 +69,11 @@ StatusText statusText(State state,Reason reason);
 // Android arm says it: pending, paused, the recenter request, and each failure ("either it works or not and the user
 // must know"). The app's band (Desktop.mm) and the rig's tracked row (Tests/Rig) both decide by this.
 inline bool drawnOverPicture(State state,Reason reason){return statusText(state,reason)!=StatusText::Active;}
+// Round 9 (settled point 5 of continuation 9): the link to the computer is lost. PeerDisconnected is what the phone itself
+// says when the RDP connection drops (PoseLink::connected(false)), the pose channel closes (PoseLink::closed) or a write to
+// it fails (Client::send). The menu closes at once then, not only when the picture's source closes; it may show again
+// when a state other than this one comes (a new channel in the same session).
+inline bool linkLost(State,Reason reason){return reason==Reason::PeerDisconnected;}
 class Client {
 public:
     using Writer=std::function<bool(const std::vector<std::uint8_t>&)>;

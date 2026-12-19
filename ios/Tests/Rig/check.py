@@ -15,8 +15,9 @@ tracked-menu: tracked-pose, and iStereoVR's on-screen menu (round 7) worked on r
 tracked-message: tracked-menu, with the computer's controller: the same script as MENU_KEY messages (round 8) through the
   rig's stand-in for a computer that has the menu keys; the phone offered them, the session chose them, all 22 arrived.
 tracked-volume: tracked-menu's acts by the volume buttons as iOS shows them (round 8, VolumeKeys): three opens, the
-  recenter, 0.6/0.7/0.8, back, closed by a hold and by itself; volume up's notice shown at the top and gone after two
-  presses of down; KRdp as it is, so the menu keys offered and not chosen.
+  recenter, 0.6/0.7/0.8, back, closed by a hold and by itself; under the open menu, one step below the top that a hold
+  of up is not seen, at the top that up is not seen, one step below again the hold's notice, and none after the second
+  press of down (round 9, point 3); KRdp as it is, so the menu keys offered and not chosen.
 Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
 rig picture painted that no taken picture shows within FREEZE_LIMIT seconds (the picture painted on, the phone did not
 follow). A picture that stops painting (a still screen) paints no frame and is not counted.
@@ -248,7 +249,8 @@ elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volu
                       and menu.get('keysSent') == 22 and pose.get('menuKeys') == 22)
         elif expect == 'tracked-volume':
             passed = (passed and menu.get('way') == 'volume' and offered is True and chosen is False and pose.get('menuKeys') == 0
-                      and menu.get('volumeSteps') == 28 and menu.get('noticesShown') == 1 and menu.get('noticeCleared') is True)
+                      and menu.get('volumeSteps') == 28 and menu.get('noticesShown') == 3 and menu.get('noticeCleared') is True
+                      and menu.get('noticeNames') == ['a hold of volume up not seen', 'volume up not seen', 'a hold of volume up not seen'])
         else:
             passed = passed and menu.get('way', '1') == '1' and chosen is not True
 else:
