@@ -58,6 +58,13 @@ set_target_properties(tracked-overlay-test PROPERTIES CXX_STANDARD 17 CXX_STANDA
 target_compile_options(tracked-overlay-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 target_link_libraries(tracked-overlay-test PRIVATE Threads::Threads)
 add_test(NAME tracked-overlay COMMAND tracked-overlay-test)
+# Continuation 8: MENU_KEY, the computer's menu keys on the pose channel (docs/pose-channel-menu-keys.md), against the
+# phone's client and PoseLink, byte for byte.
+add_executable(pose-menu-key-test Session/Pose.cpp Session/PoseLink.cpp Session/SessionLog.cpp Tests/PoseMenuKeyTest.cpp)
+set_target_properties(pose-menu-key-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(pose-menu-key-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(pose-menu-key-test PRIVATE Threads::Threads)
+add_test(NAME pose-menu-keys COMMAND pose-menu-key-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
 add_executable(rate-meter-test Tests/RateMeterTest.cpp)
 target_compile_features(rate-meter-test PRIVATE cxx_std_17)
 target_compile_options(rate-meter-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
