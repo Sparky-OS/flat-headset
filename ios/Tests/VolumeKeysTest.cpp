@@ -237,9 +237,11 @@ int main() {
     // 19. Round 9, settled point 1: a step later than iOS's repeat window, that reaches the menu before the timer ended the
     // touch (inside the delivery margin), is no repeat: the first touch is a press, and this step begins a new touch.
     {
+        const double later=0.775;
+        check(later>VolumeRepeat.firstLatest && later<VolumeRepeat.firstLatest+DeliveryMargin,"0.775 s lies after the window and before the timer ends the touch");
         Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
         volume+=Step;v.changed(volume,now);const double first=now;
-        run(v,now,first+VolumeRepeat.firstLatest+DeliveryMargin/2);
+        run(v,now,first+later);
         volume+=Step;v.changed(volume,now);run(v,now,now+1.5);
         check(m.open() && m.view().page==Page::Main && m.view().marked==Entry::Brightness,
               "a second step of up 0.775 s after the first (later than the window, before the timer ended it): two presses, open then the mark moves");
