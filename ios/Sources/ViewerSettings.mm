@@ -246,7 +246,10 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
         [parent presentViewController:input animated:YES completion:nil];
     }]];
     // Row 1106: each Custom viewer kept for this phone, and the page that sets a new one (or the one in use) by touch.
-    NSString* unreadable=nil;const auto file=[self profileFileOrError:&unreadable];const auto& profiles=file.profiles;
+    NSString* unreadable=nil;const auto file=[self profileFileOrError:&unreadable];
+    // A copy, never a reference: the "Custom viewer…" handler below runs after this method has returned and `file` is gone,
+    // and a block takes a C++ reference in as a reference (Clang's Blocks specification, C++ extensions).
+    const auto profiles=file.profiles;
     const auto size=panel(parent.view.window.screen);NSString* model=[self phoneModel];const auto now=[self orientationOf:parent.view.window];
     NSMutableSet<NSString*>* listed=[NSMutableSet set];
     for(const auto& profile:profiles) {
