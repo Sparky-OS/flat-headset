@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Invalid pose message";
 "stereopose_recenter" = "Face forward and recenter";
 "stereopose_disconnected" = "PC disconnected";
-"stereopose_recenter_action" = "Tap here to recenter";
 "stereopose_pc_missing" = "PC pose receiver unavailable";
 "stereopose_source_game" = "Game rotation vector · %d Hz";
 "stereopose_source_compass" = "Compass heading · %d Hz";
@@ -139,3 +138,7 @@
 "osd_recenter" = "Recenter";
 "osd_brightness" = "Brightness";
 "osd_brightness_level" = "Brightness %@%%";
+"osd_volume_band" = "Volume buttons open the menu. Each press also changes the phone’s volume.";
+"osd_volume_unreadable" = "The phone’s volume cannot be read now, so the volume buttons cannot open the menu.";
+"osd_up_not_seen" = "Volume up is not seen near the top of the volume: press volume down until this line goes.";
+"osd_down_not_seen" = "Volume down is not seen near the bottom of the volume: press volume up until this line goes.";

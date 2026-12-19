@@ -71,7 +71,6 @@
 "stereopose_invalid" = "无效的姿态消息";
 "stereopose_recenter" = "请面向前方并重新居中";
 "stereopose_disconnected" = "电脑已断开连接";
-"stereopose_recenter_action" = "点按此处重新居中";
 "stereopose_pc_missing" = "电脑的姿态接收功能不可用";
 "stereopose_source_game" = "游戏旋转向量 · %d Hz";
 "stereopose_source_compass" = "指南针朝向 · %d Hz";

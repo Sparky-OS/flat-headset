@@ -162,25 +162,40 @@ For a Linux syntax check of the desktop, computer and viewer-settings controller
 See [the authored test doubles](Tests/ObjCStubs/README.md) for its scope and limits; the hosted Xcode build remains required.
 
 
-## iStereoVR's on-screen menu (round 7)
+## iStereoVR's on-screen menu
 
 In the tracked mode only, an on-screen menu holds Recenter and Brightness, drawn once in each eye at the same place (`EyeElement::Menu`) and only while it is open; the Flat Headset mode keeps what it had.
-Its rules are `Sources/OsdMenu.hpp`, tested by `osd-menu-test` and worked in the rig by `rig-session --menu=1` (`check.py tracked-menu`).
+Its rules are `Sources/OsdMenu.hpp`, tested by `osd-menu-test` and worked in the rig by `rig-session --menu=1`, `--menu=message` and `--menu=volume` (`check.py tracked-menu`, `tracked-message`, `tracked-volume`).
 Daniel's design (2026-12-19) gives it two keys, volume up and volume down:
 - Closed, either key opens it, by a press or a hold, and that touch does nothing else.
 - On the main page a press of up or down moves the mark (going round), a hold of up chooses the marked entry (Recenter asks the computer to recenter and closes the menu; Brightness opens its page), a hold of down closes the menu.
-- On the brightness page a bar shows the screen's brightness; a press of up or down moves it to the next tenth above or below, a hold of down goes back to the main page, a hold of up does nothing.
+- On the brightness page a bar shows the screen's brightness; a press of up or down moves it to the next tenth above or below (from 47 %, up gives 50 % and down 40 %), a hold of down goes back to the main page, a hold of up does nothing.
 - A hold is a key down for 0.5 s (Apple's own long-press default, `UILongPressGestureRecognizer.minimumPressDuration`); open and left alone for 5 s, the menu closes.
+- The menu's clock runs on a timer of its own, not on drawn frames: it closes on time even when the picture stops. When the picture stops, or a question about decoding takes the screen, the menu closes and takes no key until the picture is back.
 
-**The volume buttons are not used on the iPhone.** Apple's pages give an app no supported way to take them without changing the phone's volume:
-- `AVAudioSession.outputVolume` can be observed, but "Only the user can directly set the system volume": a press still changes the volume, and a press at the top or bottom of the range changes nothing and so is not seen. Not from Apple's pages, to be seen on a phone: the system draws its own volume indicator over the picture, and a hold shows only as repeated changes.
-- `AVCaptureEventInteraction` (iOS 17.2) reports a press and its release without changing the volume, but "You can only use this API for capture use cases. The system sends capture events only to apps that actively use the camera."
-- App Review Guidelines 2.5.9: "Apps that alter or disable the functions of standard switches, such as the Volume Up/Down and Ring/Silent switches, or other native user interface elements or behaviors will be rejected."
+The two keys come three ways, all at once:
+- **The phone's volume buttons**, read as iOS shows them to an app.
+- **A game controller connected to the phone**: its Menu button held with the directional pad's up or down is volume up or volume down (Apple's `GCController`; every extended gamepad has a Menu button, while Options is optional). One controller at a time: the one whose Menu button went down first, until its keys are all up; a controller that leaves with a key down makes no press.
+- **The controller connected to the computer**, where a person playing a VR game holds it: the computer sends the keys on the pose channel as MENU_KEY ([the definition](../docs/pose-channel-menu-keys.md)). A computer without it (KRdp today) and a phone without the menu keep today's bytes.
 
-So on the iPhone the two keys come from a game controller connected to the phone (`osd::Controller`): its Menu button held with the directional pad's up or down is volume up or volume down, read from every connected controller each drawn frame (Apple's `GCController`; every extended gamepad has a Menu button, while Options is optional).
-A controller paired with the computer is not seen by the phone.
-Until the buttons can be used, the tap on the band's rows (the bottom sixth of the screen) still recenters.
-Brightness is `UIScreen.brightness`, which Apple keeps "until the person locks their device".
+The band's tap to recenter is gone: the menu recenters.
+
+### The volume buttons on the iPhone
+
+Apple's pages let an app observe the output volume (`AVAudioSession.outputVolume`, key-value observing) and say "Only the user can directly set the system volume". So:
+- **Each press also changes the phone's volume**, and iOS shows its own volume indicator. The band's third line says so, whenever the band speaks: "Volume buttons open the menu. Each press also changes the phone's volume."
+- **A press and a hold are told apart by what iOS sends.** A step of the volume with no other step of the same button within 0.75 s (`VolumeRepeatSeconds`) is a press, acted 0.75 s after it. A second step within 0.75 s means the button is held; the hold acts 0.5 s after the first step, or at once when iOS's repeat came later. Two presses closer than 0.75 s read as a hold. The 0.75 s is ours, measured on no phone yet, and the log line "volume: up held (iOS repeated its step N ms after the first)" shows the phone's own repeat.
+- **A key at the end of the range is not seen**, because iOS sends no change there. Volume up near the top (less than two steps of room) or volume down near the bottom is said under the open menu, in both eyes: "Volume up is not seen near the top of the volume: press volume down until this line goes." Either button still opens the menu.
+- When the volume cannot be read (the audio session refused), the band's third line says that the volume buttons cannot open the menu; the controllers still can.
+- The audio session is ambient: other apps' sound mixes with ours and is not stopped.
+- Nothing undocumented is used: no hidden volume view, no taking the buttons. `AVCaptureEventInteraction` (iOS 17.2) reports the buttons without changing the volume, but "You can only use this API for capture use cases".
+- App Review Guidelines 2.5.9 ("Apps that alter or disable the functions of standard switches, such as the Volume Up/Down ... will be rejected") is a fact for a later App Store release; this build changes no function of the buttons.
+
+### The brightness the menu sets
+
+`UIScreen.brightness` stays as set "until the person locks their device".
+The menu keeps the person's own brightness at its first change and sets it back when the tracked session ends, when the desktop screen goes and when the app is left.
+If the app ends abruptly (a crash, or iOS ending it), the menu's brightness stays until the phone is locked, by Apple's rule.
 
 ## Android viewer mathematics
 

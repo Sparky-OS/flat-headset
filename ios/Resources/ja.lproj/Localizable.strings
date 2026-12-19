@@ -71,7 +71,6 @@
 "stereopose_invalid" = "無効な姿勢メッセージ";
 "stereopose_recenter" = "正面を向いて再センタリング";
 "stereopose_disconnected" = "PCとの接続が切れました";
-"stereopose_recenter_action" = "タップして再センタリング";
 "stereopose_pc_missing" = "PCの姿勢受信機能が利用不可";
 "stereopose_source_game" = "ゲーム回転ベクトル · %d Hz";
 "stereopose_source_compass" = "コンパス方位 · %d Hz";

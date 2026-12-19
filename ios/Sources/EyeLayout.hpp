@@ -14,7 +14,7 @@ enum class EyeElement {
     Status,          // "Waiting for the desktop picture…", "Software decoding…", every session status and failure.
     DecoderQuestion, // The hardware decoder failed: the question the person answers with the buttons.
     CodecNotice,     // HEVC not offered, or not usable on this phone: H.264 is shown.
-    PoseBand,        // iStereoVR: the head tracking state, its source and rate, and the recenter line.
+    PoseBand,        // iStereoVR: the head tracking state, its source and rate, and the volume buttons line (round 8).
     Menu,            // iStereoVR's on-screen menu (OsdMenu.hpp): recenter and brightness, only while it is open.
 };
 inline constexpr std::array<EyeElement,5> EyeElements{EyeElement::Status,EyeElement::DecoderQuestion,EyeElement::CodecNotice,EyeElement::PoseBand,EyeElement::Menu};

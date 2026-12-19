@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Nieprawidłowy komunikat orientacji";
 "stereopose_recenter" = "Spójrz przed siebie i wycentruj";
 "stereopose_disconnected" = "Komputer rozłączony";
-"stereopose_recenter_action" = "Dotknij, aby wycentrować";
 "stereopose_pc_missing" = "Odbiornik orientacji PC niedostępny";
 "stereopose_source_game" = "Wektor obrotu bez kompasu · %d Hz";
 "stereopose_source_compass" = "Kierunek kompasu · %d Hz";

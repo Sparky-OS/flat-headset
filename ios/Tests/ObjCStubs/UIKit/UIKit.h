@@ -35,6 +35,7 @@ __attribute__((objc_root_class))
 - (id)copy;
 - (id)mutableCopy;
 @end
+@class NSDictionary<KeyType, ObjectType>;
 @interface NSString : NSObject
 @property(readonly) NSUInteger length;
 @property(readonly) const char* UTF8String;
@@ -54,8 +55,27 @@ NSString* NSLocalizedString(NSString*, NSString*);
 @end
 @interface NSNumber : NSObject
 + (instancetype)numberWithBool:(BOOL)value;
+@property(readonly) double doubleValue;
 @end
 @interface NSError : NSObject
+@property(readonly) NSString* localizedDescription;
+@end
+// Round 8: key-value observing, only what Desktop.mm uses to observe the output volume (SDK names: NSKeyValueObserving's
+// addObserver:forKeyPath:options:context:, removeObserver:forKeyPath:context:, observeValueForKeyPath:ofObject:change:context:,
+// NSKeyValueObservingOptionNew, NSKeyValueChangeNewKey).
+using NSKeyValueChangeKey = NSString*;
+extern NSKeyValueChangeKey NSKeyValueChangeNewKey;
+using NSKeyValueObservingOptions = NSUInteger;
+constexpr NSKeyValueObservingOptions NSKeyValueObservingOptionNew = 1;
+@interface NSObject (NSKeyValueObserving)
+- (void)addObserver:(NSObject*)observer forKeyPath:(NSString*)keyPath options:(NSKeyValueObservingOptions)options context:(void*)context;
+- (void)removeObserver:(NSObject*)observer forKeyPath:(NSString*)keyPath context:(void*)context;
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey, id>*)change context:(void*)context;
+@end
+// Round 8: a repeating timer with a block (SDK: scheduledTimerWithTimeInterval:repeats:block:, invalidate).
+@interface NSTimer : NSObject
++ (NSTimer*)scheduledTimerWithTimeInterval:(double)interval repeats:(BOOL)repeats block:(void (^)(NSTimer* timer))block;
+- (void)invalidate;
 @end
 // Only enough of fast enumeration to let Clang check the caller's loop.
 struct NSFastEnumerationState;
@@ -68,6 +88,7 @@ struct NSFastEnumerationState;
 @property(readonly) NSUInteger count;
 @property(readonly) ObjectType firstObject;
 - (ObjectType)objectAtIndexedSubscript:(NSUInteger)index;
+- (BOOL)containsObject:(ObjectType)object;
 @end
 @interface NSMutableArray<ObjectType> : NSArray<ObjectType>
 - (void)addObject:(ObjectType)object;

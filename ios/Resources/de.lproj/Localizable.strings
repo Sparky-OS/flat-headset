@@ -71,7 +71,6 @@
 "stereopose_invalid" = "Ungültige Pose-Nachricht";
 "stereopose_recenter" = "Geradeaus schauen und zentrieren";
 "stereopose_disconnected" = "PC getrennt";
-"stereopose_recenter_action" = "Hier zum Zentrieren tippen";
 "stereopose_pc_missing" = "Pose-Empfänger am PC fehlt";
 "stereopose_source_game" = "Rotation ohne Kompass · %d Hz";
 "stereopose_source_compass" = "Kompassrichtung · %d Hz";

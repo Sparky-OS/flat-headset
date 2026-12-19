@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "Desktop.h"
+#import <AVFoundation/AVFoundation.h>
 #import <GameController/GameController.h>
 #import <MetalKit/MetalKit.h>
 #import "Text.h"
@@ -7,6 +8,7 @@
 #include "OsdMenu.hpp"
 #include "PoseBand.hpp"
 #include "Pattern.hpp"
+#include "VolumeKeys.hpp"
 #include "../Session/SessionLog.hpp"
 #include "../Session/RateMeter.hpp"
 #include <chrono>
@@ -47,9 +49,8 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 - (instancetype)initWithElement:(EyeElement)element covering:(BOOL)covering;
 @property(nonatomic) EyeElement element;
 @property(nonatomic,copy) NSString* text;
-// Taps count only inside the element's rows, across the whole width (the pose band's recenter).
-@property(nonatomic,copy) void (^onTap)(void);
-// Nothing drawn, the element kept: the pose band while tracking works (row 1090) keeps its rows for the recenter tap.
+// Nothing drawn, the element kept: the pose band while tracking works (row 1090). Nothing takes a touch (round 8: the
+// band's tap to recenter went once the volume buttons opened the menu, which recenters).
 @property(nonatomic) BOOL quiet;
 @end
 @implementation FHEyePair {
@@ -69,16 +70,6 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 - (void)setElement:(EyeElement)element {_element=element;[self setNeedsLayout];}
 - (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;}
 - (void)setQuiet:(BOOL)quiet {_quiet=quiet;_eyes[0].hidden=quiet;_eyes[1].hidden=quiet;}
-- (void)setOnTap:(void (^)(void))onTap {
-    _onTap=[onTap copy];self.userInteractionEnabled=onTap!=nil;
-    if(onTap && !self.gestureRecognizers.count)[self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
-}
-- (void)tapped {if(_onTap)_onTap();}
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event {
-    if(!_onTap)return NO;
-    const auto eyes=inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
-    return point.y>=eyes[0].y && point.y<eyes[0].y+eyes[0].height;
-}
 - (void)layoutSubviews {
     [super layoutSubviews];
     const auto eyes=inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
@@ -87,7 +78,8 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
 @end
 
 // iStereoVR's on-screen menu (round 7), drawn once in each eye at the same place (row 1078) and only while it is open: a
-// box with its two rows, the marked one lit, or the brightness line over its bar (osd::parts). Nothing takes a touch.
+// box with its two rows, the marked one lit, or the brightness line over its bar (osd::parts); under the box, the notice
+// of a volume button that cannot be seen (round 8). Nothing takes a touch.
 @interface FHMenuPair : UIView
 - (void)showView:(const osd::View&)view;
 @end
@@ -96,6 +88,7 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     UILabel* _rows[2][2];
     UIView* _track[2];
     UIView* _fill[2];
+    UILabel* _notice[2];
     osd::View _view;
 }
 static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
@@ -110,6 +103,9 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
         }
         _track[eye]=[[UIView alloc] init];_track[eye].backgroundColor=[UIColor colorWithWhite:0.35 alpha:1];[self addSubview:_track[eye]];
         _fill[eye]=[[UIView alloc] init];_fill[eye].backgroundColor=UIColor.whiteColor;[self addSubview:_fill[eye]];
+        UILabel* notice=[[UILabel alloc] init];notice.textAlignment=NSTextAlignmentCenter;notice.numberOfLines=3;notice.font=[UIFont systemFontOfSize:15];
+        notice.adjustsFontSizeToFitWidth=YES;notice.minimumScaleFactor=0.5;notice.textColor=UIColor.whiteColor;
+        notice.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];_notice[eye]=notice;[self addSubview:notice];
     }
     return self;
 }
@@ -132,6 +128,8 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
         }
         _track[eye].frame=frameOf(parts.track);_fill[eye].frame=frameOf(parts.fill);
         _track[eye].hidden=!bar;_fill[eye].hidden=!bar;
+        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=_view.notice==osd::Notice::None;
+        _notice[eye].text=_view.notice==osd::Notice::UpNotSeen?FHText(@"osd_up_not_seen"):_view.notice==osd::Notice::DownNotSeen?FHText(@"osd_down_not_seen"):nil;
     }
 }
 @end
@@ -153,17 +151,28 @@ private:
     __weak UIView* view_;
     std::shared_ptr<PoseLink> link_;
 };
-// The band's two labels as PoseBand sees them (round 4): its text and its quiet state go to both eyes' labels.
+// The band's two labels as PoseBand sees them (round 4): its text and its quiet state go to both eyes' labels. Its third
+// line (round 8) is where the person first meets the menu, whenever the band speaks: the volume buttons open it and the
+// phone's volume changes with each press (iOS's rule), or, when the app cannot read the volume, that the buttons cannot
+// open it.
 class EyePairLabels final : public PoseBand::Labels {
 public:
     explicit EyePairLabels(FHEyePair* pair):pair_(pair){}
     void show(pose::StatusText text,std::uint16_t source,std::uint16_t rate) override {
-        pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(text),poseSource(source,rate),NSLocalizedString(@"stereopose_recenter_action",nil)];
+        text_=text;source_=source;rate_=rate;shown_=true;draw();
     }
     void setQuiet(bool quiet) override {pair_.quiet=quiet;}
+    void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
 private:
+    void draw(){pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(text_),poseSource(source_,rate_),readable_?FHText(@"osd_volume_band"):FHText(@"osd_volume_unreadable")];}
     __weak FHEyePair* pair_;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true;
 };
+// Seconds on the menu's one steady clock.
+double menuClock(){return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();}
+// The context of the output volume's key-value observation (Apple: "You can observe changes to the value of this
+// property by using Key-value observing").
+void* VolumeContext=&VolumeContext;
 }
 @interface FHDesktopController () <MTKViewDelegate>
 @end
@@ -179,10 +188,17 @@ private:
     FHEyePair* _band;
     PoseBand _bandModel;                       // The band's state, kept from the first status on (PoseBand.hpp).
     std::unique_ptr<EyePairLabels> _bandLabels;
-    // Round 7, iStereoVR only: the on-screen menu, its view in both eyes, and a game controller as its two keys.
+    // Round 7, iStereoVR only: the on-screen menu, its view in both eyes, and a game controller as its two keys. Round 8:
+    // the volume buttons as iOS shows them (the output volume observed), the computer's controller (MENU_KEY), the
+    // controller followed (one at a time), and the menu's own timer (R7-2: not the drawn frames).
     osd::Menu _menu;
     std::unique_ptr<MenuScreen> _menuScreen;
     std::unique_ptr<osd::Controller> _menuKeys;
+    std::unique_ptr<osd::VolumeKeys> _volumeKeys;
+    std::shared_ptr<osd::MessageKeys> _messageKeys;
+    GCController* _menuController;
+    NSTimer* _menuTimer;
+    BOOL _observingVolume;
     FHMenuPair* _menuPair;
     id<MTLBuffer> _vertices[2];
     id<MTLBuffer> _indices[2];
@@ -262,6 +278,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     [_back addTarget:self action:@selector(stopDesktop) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_back];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activityChanged) name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activityChanged) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(leftApp) name:UIApplicationDidEnterBackgroundNotification object:nil];
     if(!device){[self failWithKey:@"metal_unavailable"];return;}
     _queue=[device newCommandQueue];id<MTLLibrary> library=[device newDefaultLibrary];
     MTLRenderPipelineDescriptor* descriptor=[MTLRenderPipelineDescriptor new];descriptor.vertexFunction=[library newFunctionWithName:_viewer->mode==LensMode::Cardboard?@"lensVertex":@"fullPanel"];
@@ -297,32 +315,87 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _band.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     // A status that came before the view loaded is shown now (round 4, finding 5).
     _bandLabels=std::make_unique<EyePairLabels>(_band);_bandModel.attach(_bandLabels.get());
-    // As the Android arm: a tap on the band asks to recenter; no touch reaches the desktop.
-    const auto link=_pose;_band.onTap=^{if(link)link->requestRecenter();};
+    // Round 8: the band takes no touch; the menu recenters (settled point 6 of continuation 8).
     [self.view addSubview:_band];
-    // Round 7: the menu (recenter, brightness). Its two keys are the design's volume up and down; an iPhone app cannot
-    // take those buttons without changing the phone's volume (ios/README.md), so here a game controller connected to the
-    // phone presses them: its Menu button held with the pad's up or down. The band's tap stays until the buttons can.
+    // The menu (recenter, brightness), round 7. Its two keys are the design's volume up and down, pressed three ways
+    // (round 8): the volume buttons, read from the output volume iOS lets an app observe (the phone's volume changes with
+    // each press, and a key at the end of the range is not seen, which the menu says); a game controller connected to the
+    // phone (its Menu button held with the pad's up or down); and the controller connected to the computer (MENU_KEY).
     _menuPair=[[FHMenuPair alloc] initWithFrame:self.view.bounds];_menuPair.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_menuPair];
     _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose);_menu.attach(_menuScreen.get());
     _menuKeys=std::make_unique<osd::Controller>(_menu);
-    SessionLog::shared().write("menu: ready; its keys come from a game controller's Menu button held with the pad's up or down");
+    _volumeKeys=std::make_unique<osd::VolumeKeys>(_menu,[](const std::string& line){SessionLog::shared().write(line);});
+    [self observeVolume];
+    // R7-2: the menu's holds and its five seconds run on a timer of their own, so the menu never stays frozen when the
+    // picture stops drawing. The block holds the screen weakly; the timer ends with the screen.
+    __weak FHDesktopController* weak=self;
+    _menuTimer=[NSTimer scheduledTimerWithTimeInterval:1.0/30 repeats:YES block:^(NSTimer*){[weak pollMenu];}];
+    SessionLog::shared().write(std::string("menu: ready; its keys: the volume buttons")+(_observingVolume?"":" (not readable now)")+
+        ", a game controller's Menu button held with the pad's up or down, and the computer's controller (MENU_KEY)"+(_messageKeys?"":" (no pose link)"));
 }
-// Every drawn frame: the connected controllers' Menu button and pad, as Apple's GCController page allows ("get the values of
-// input elements on each iteration of your game loop"); the menu's holds and its 5 seconds run from the same call.
+// Round 8: the volume buttons, as the changes of the output volume (AVAudioSession outputVolume, observed by key-value
+// observing as Apple's page says). The session is ambient, so other apps' sound mixes with ours and nothing is
+// interrupted (Apple: "audio from other apps mixes with your audio"); it is activated to read the volume. Whether the
+// observation needs an active session Apple's pages do not say; a failure is said on the band and in the log.
+- (void)observeVolume {
+    if(!_volumeKeys)return;
+    AVAudioSession* audio=AVAudioSession.sharedInstance;NSError* error=nil;
+    const BOOL ready=[audio setCategory:AVAudioSessionCategoryAmbient error:&error] && [audio setActive:YES error:&error];
+    if(!ready) {
+        SessionLog::shared().write(std::string("menu: the volume buttons cannot be read: ")+(error.localizedDescription.UTF8String ?: "the audio session refused"));
+        if(_bandLabels)_bandLabels->setVolumeReadable(false);
+        return;
+    }
+    if(!_observingVolume){[audio addObserver:self forKeyPath:@"outputVolume" options:NSKeyValueObservingOptionNew context:VolumeContext];_observingVolume=YES;}
+    if(_bandLabels)_bandLabels->setVolumeReadable(true);
+    _volumeKeys->start(audio.outputVolume,menuClock());
+}
+- (void)stopObservingVolume {
+    if(!_observingVolume)return;
+    [AVAudioSession.sharedInstance removeObserver:self forKeyPath:@"outputVolume" context:VolumeContext];_observingVolume=NO;
+    NSError* error=nil;
+    if(![AVAudioSession.sharedInstance setActive:NO error:&error])SessionLog::shared().write(std::string("menu: the audio session did not end: ")+(error.localizedDescription.UTF8String ?: "unknown"));
+}
+- (void)observeValueForKeyPath:(NSString*)path ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey,id>*)change context:(void*)context {
+    if(context!=VolumeContext){[super observeValueForKeyPath:path ofObject:object change:change context:context];return;}
+    // Apple does not say on which thread the change arrives: the value and its time are copied, the menu is worked on the
+    // main thread.
+    const double value=[change[NSKeyValueChangeNewKey] doubleValue],at=menuClock();
+    __weak FHDesktopController* weak=self;
+    dispatch_async(dispatch_get_main_queue(),^{FHDesktopController* strong=weak;if(strong && strong->_volumeKeys && strong->_observingVolume)strong->_volumeKeys->changed(value,at);});
+}
+// Back in the app: the volume is read again (a touch cut by leaving is dropped).
+- (void)becameActive {if(_volumeKeys && !_failed && _visible)[self observeVolume];}
+// The app was left (Home button, another app): the person's own brightness comes back (R7-1); the volume is no longer read.
+- (void)leftApp {_menu.giveBack("the app was left");[self stopObservingVolume];}
+// On the menu's timer (R7-2), not on drawn frames: the computer's keys, the volume's pending touch, and one game
+// controller: the one whose Menu button went down first, followed until its keys are all up (R7-7); one that leaves with
+// a key down makes no press. Apple's GCController page: "get the values of input elements on each iteration of your game
+// loop".
 - (void)pollMenu {
     if(!_menuKeys || _failed)return;
+    const double t=menuClock();
+    if(_messageKeys)_messageKeys->apply(_menu,t);
+    if(_volumeKeys)_volumeKeys->tick(t);
+    NSArray<GCController*>* controllers=GCController.controllers;
+    if(_menuController && ![controllers containsObject:_menuController]){_menuKeys->cancel();_menuController=nil;SessionLog::shared().write("menu: the controller in use left; a key it held makes no press");}
+    if(!_menuController)for(GCController* controller in controllers)if(controller.extendedGamepad.buttonMenu.pressed){_menuController=controller;break;}
     bool menu=false,up=false,down=false;
-    for(GCController* controller in GCController.controllers) {
-        GCExtendedGamepad* pad=controller.extendedGamepad;if(!pad)continue;
-        menu=menu || pad.buttonMenu.pressed;up=up || pad.dpad.up.pressed;down=down || pad.dpad.down.pressed;
-    }
-    _menuKeys->state(menu,up,down,std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
+    if(GCExtendedGamepad* pad=_menuController.extendedGamepad){menu=pad.buttonMenu.pressed;up=pad.dpad.up.pressed;down=pad.dpad.down.pressed;}
+    _menuKeys->state(menu,up,down,t);
+    if(_menuController && !menu && !up && !down)_menuController=nil;
 }
-- (void)usePose:(std::shared_ptr<PoseLink>)pose {_pose=std::move(pose);if(self.isViewLoaded)[self addBand];[self activityChanged];}
-// Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). Recentring keeps the
-// band's own rows as its tap until Daniel chooses another way (the pictures of row 1090). Kept before the view loads.
+- (void)endMenu:(const char*)why {
+    [_menuTimer invalidate];_menuTimer=nil;
+    _menu.suspend(why);_menu.giveBack(why);
+    [self stopObservingVolume];
+}
+- (void)usePose:(std::shared_ptr<PoseLink>)pose menuKeys:(std::shared_ptr<osd::MessageKeys>)menuKeys {
+    _pose=std::move(pose);_messageKeys=std::move(menuKeys);if(self.isViewLoaded)[self addBand];[self activityChanged];
+}
+// Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). The menu recenters
+// (round 8). Kept before the view loads.
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
     _bandModel.status(state,reason,source,rate);
 }
@@ -341,10 +414,11 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_visible=YES;[self activityChanged];}
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];_visible=NO;[self activityChanged];_metal.paused=YES;_frames->close();
+    [self endMenu:"the desktop screen was left"];
     [self releaseIdle];
     [self.navigationController setNavigationBarHidden:NO animated:NO];if(self.onStop)self.onStop();
 }
-- (void)dealloc {[[NSNotificationCenter defaultCenter] removeObserver:self];}
+- (void)dealloc {[_menuTimer invalidate];[self stopObservingVolume];[[NSNotificationCenter defaultCenter] removeObserver:self];}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;
@@ -360,12 +434,13 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)showDecoderChoice {
     if(!_offeringSoftware){++_presentationEpoch;_offeringSoftware=YES;}
     _texture=nil;_metal.hidden=YES;_metal.paused=YES;[self releaseIdle];_band.hidden=YES;
+    _menu.suspend("a question holds the screen");
     _status.element=EyeElement::DecoderQuestion;_status.hidden=NO;_status.text=NSLocalizedString(@"hardware_decode_failed",nil);
     _software.hidden=NO;_back.hidden=NO;
 }
 - (void)chooseSoftware {
     if(!_choice->useSoftware())return;
-    ++_presentationEpoch;_offeringSoftware=NO;_software.hidden=YES;_back.hidden=YES;_band.hidden=NO;
+    ++_presentationEpoch;_offeringSoftware=NO;_software.hidden=YES;_back.hidden=YES;_band.hidden=NO;_menu.resume(menuClock());
     _status.element=EyeElement::Status;_status.text=NSLocalizedString(@"software_decoding",nil);_started=std::chrono::steady_clock::now();
     _showedFrame=NO;_metal.hidden=NO;_metal.paused=NO;
     if(!_holdingIdle){_oldIdleDisabled=UIApplication.sharedApplication.idleTimerDisabled;UIApplication.sharedApplication.idleTimerDisabled=YES;_holdingIdle=YES;}
@@ -373,7 +448,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)stopDesktop {[self.navigationController popViewControllerAnimated:YES];}
 // The session ended: its reason in both eyes, and Go back for the hand once the phone is out of the viewer.
 - (void)ended:(NSString*)text {
-    _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;_menuPair.hidden=YES;
+    _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;
+    [self endMenu:"the tracked session ended"];_menuPair.hidden=YES;
     _status.element=EyeElement::Status;_status.hidden=NO;_status.text=text;_back.hidden=NO;_frames->close();[self activityChanged];
 }
 - (void)failWithKey:(NSString*)key {
@@ -386,9 +462,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 }
 - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView*)view {
-    [self pollMenu];
     if(_failed || !_pipeline)return;
-    if(!_frames->active()){[self releaseIdle];_metal.hidden=YES;_metal.paused=YES;_texture=nil;return;}
+    if(!_frames->active()){[self releaseIdle];_metal.hidden=YES;_metal.paused=YES;_texture=nil;_menu.suspend("the picture stopped");return;}
     [self checkCodec];
     if(_choice->state()==DecoderChoice::State::Waiting) {
         [self showDecoderChoice];[self.view setNeedsLayout];return;
