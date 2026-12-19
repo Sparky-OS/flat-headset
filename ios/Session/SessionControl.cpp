@@ -55,7 +55,7 @@ void SessionControl::authorize(const std::string& pin) {
     }
     trusted_=true;status_=SessionStatus::Idle;
 }
-void SessionControl::revoke(){invalidate();trusted_=false;available_=false;sessionId_.clear();status_=SessionStatus::Untrusted;}
+void SessionControl::revoke(){invalidate();trusted_=false;available_=false;answered_=false;asked_=false;sessionId_.clear();status_=SessionStatus::Untrusted;}
 Json SessionControl::command(const char* action) const {
     return packet(requestType,{{"protocolVersion",2},{"action",action},{"sessionId",sessionId_}});
 }
@@ -73,11 +73,26 @@ Json SessionControl::capabilityRequest() const {
 Json SessionControl::request(int64_t now) {
     if(!trusted_){status_=SessionStatus::Untrusted;return nullptr;}
     if(!sessionId_.empty())return nullptr;
+    // Row 762i, continuation 10: asked before the computer has said what it offers. "Offers no headset desktop" is said
+    // only for an answer that says so; until the answer, the ask is kept and the question goes again now.
+    if(!answered_) {
+        if(asked_)return nullptr;
+        invalidate();asked_=true;deadline_=now+RequestSeconds;nextAsk_=now+AskSeconds;status_=SessionStatus::Asking;
+        return capabilityRequest();
+    }
     if(!available_){status_=SessionStatus::Unavailable;return nullptr;}
-    invalidate();sessionId_=nonce();deadline_=now+45;status_=SessionStatus::Waiting;
+    asked_=false;
+    invalidate();sessionId_=nonce();deadline_=now+RequestSeconds;status_=SessionStatus::Waiting;
     auto value=command("request");auto& b=value["body"];
     b["mode"]="virtualMonitor";b["width"]=panel_["width"];b["height"]=panel_["height"];b["scale"]=1.0;b["quality"]=70;b["panel"]=panel_;
     return value;
+}
+Json SessionControl::poll(int64_t now) {
+    if(!trusted_ || !asked_ || !sessionId_.empty())return nullptr;
+    // The answer came and says yes: the kept ask becomes the request (receive() already said a no).
+    if(answered_)return available_?request(now):nullptr;
+    if(now>=nextAsk_){nextAsk_=now+AskSeconds;return capabilityRequest();}
+    return nullptr;
 }
 void SessionControl::fail(SessionStatus reason){invalidate();status_=reason;}
 void SessionControl::receive(const Json& value,int64_t now) {
@@ -89,8 +104,10 @@ void SessionControl::receive(const Json& value,int64_t now) {
         const auto action=b.at("action");
         if(type==monitor && action=="capabilities") {
             const bool supported=b.value("supports_remote_desktop",false) && b.value("supports_virt_mon",false) && b.contains("nativePanelVersion") && b["nativePanelVersion"]==1;
-            available_=supported;
-            if(sessionId_.empty())status_=supported?SessionStatus::Idle:SessionStatus::Unavailable;
+            available_=supported;answered_=true;
+            // A kept ask: yes leaves it to poll(), which sends the request; no ends it with the answer's sentence.
+            if(sessionId_.empty() && asked_){if(!supported){asked_=false;fail(SessionStatus::Unavailable);}}
+            else if(sessionId_.empty())status_=supported?SessionStatus::Idle:SessionStatus::Unavailable;
             else if(!supported)fail(SessionStatus::Unavailable);
             return;
         }
@@ -132,8 +149,10 @@ Json SessionControl::stop(SessionStatus reason) {
 void SessionControl::waitingForDecoderChoice(int64_t now) {
     if(status_==SessionStatus::Connecting && deadline_)deadline_=now+30;
 }
+// The request's time ran out: a kept ask the computer never answered says so (NoAnswer); a request already sent, Timeout.
 bool SessionControl::expire(int64_t now) {
-    if(deadline_ && now>=deadline_){fail(SessionStatus::Timeout);return true;}return false;
+    if(deadline_ && now>=deadline_){const bool unanswered=asked_ && sessionId_.empty();asked_=false;fail(unanswered?SessionStatus::NoAnswer:SessionStatus::Timeout);return true;}
+    return false;
 }
 const char* statusName(SessionStatus status) {
     switch(status) {
@@ -144,6 +163,7 @@ const char* statusName(SessionStatus status) {
         case SessionStatus::Refused:return "the computer refused the session";case SessionStatus::Invalid:return "the computer sent an invalid session";
         case SessionStatus::Certificate:return "the desktop certificate does not match the paired session";case SessionStatus::Failed:return "the desktop connection failed";
         case SessionStatus::Timeout:return "the desktop request timed out";case SessionStatus::Stopped:return "session stopped";
+        case SessionStatus::Asking:return "asking the computer what it offers";case SessionStatus::NoAnswer:return "the computer did not answer what it offers";
     }
     return "unknown";
 }

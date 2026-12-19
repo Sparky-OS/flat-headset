@@ -30,6 +30,8 @@
 "session_log_note" = "The log is in the Files app, in the Flat Headset folder.";
 "session_timeout" = "The desktop request timed out. Try Catch again.";
 "session_stopped" = "Desktop session stopped.";
+"session_asking" = "Asking the computer whether it offers a headset desktop…";
+"session_no_answer" = "The computer did not answer whether it offers a headset desktop. Try Catch again.";
 "waiting_picture" = "Waiting for the desktop picture…";
 "picture_timeout" = "No desktop picture arrived. Go back and try Catch again.";
 "hardware_decode_failed" = "Hardware video decoding failed. Continue with software decoding for this session? It will be slower and use more battery.";

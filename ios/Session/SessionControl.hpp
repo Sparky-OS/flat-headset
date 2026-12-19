@@ -7,8 +7,11 @@ namespace flatheadset {
 // TRACKED: iStereoVR, the tracked mode. The panel asks KRdp for head orientation ("tracking": "orientation", which
 // KRdp's panel service accepts only over KDE Connect from the paired identity) and is named "iStereoVR".
 struct PanelSize { int width, height, refreshMilliHz; std::string lensProfile="none"; bool tracked=false; };
+// Asking and NoAnswer (row 762i, continuation 10): a request made before the computer has said what it offers is kept,
+// and the computer is asked again until it answers (Asking); with no answer in the request's time, NoAnswer. Unavailable
+// is said only for an answer that says so.
 enum class SessionStatus { Untrusted, Unavailable, Idle, Waiting, Permission, Starting,
-    Connecting, Connected, Refused, Invalid, Certificate, Failed, Timeout, Stopped };
+    Connecting, Connected, Refused, Invalid, Certificate, Failed, Timeout, Stopped, Asking, NoAnswer };
 // The status in plain English, for the receiver's log.
 const char* statusName(SessionStatus status);
 class RdpSession;
@@ -37,7 +40,13 @@ public:
     void revoke();
     Json capabilities() const;
     Json capabilityRequest() const;
+    // The person asks for the desktop. Before the computer has answered what it offers, the ask is kept (Asking) and the
+    // question is sent again now; poll() sends it again every AskSeconds and sends the request by itself when the answer
+    // says yes.
     Json request(int64_t now);
+    // Called at every turn of the control loop: what is due now (the question again, or the kept request once the answer
+    // says yes), or null.
+    Json poll(int64_t now);
     void receive(const Json& value,int64_t now);
     std::unique_ptr<SessionGrant> takeGrant();
     Json connected();
@@ -46,12 +55,18 @@ public:
     void waitingForDecoderChoice(int64_t now);
     SessionStatus status() const { return status_; }
     const Json& panel() const { return panel_; }
+    // The pace of the question while a kept ask waits for the answer (ours, row 762i, continuation 10): a question that
+    // reaches the computer before it has taken the link is not answered, and the next packet it receives brings both in
+    // (KDE Connect before upstream 0a0da9a5 and 580f7de2, as the station's 26.04.3+stereo3d5 is).
+    static constexpr int64_t AskSeconds=2;
+    // How long a kept ask, and a request, waits for the computer (the request's own time).
+    static constexpr int64_t RequestSeconds=45;
 private:
-    bool trusted_=false, available_=false;
+    bool trusted_=false, available_=false, answered_=false, asked_=false;
     std::string peerId_,peerPin_,localPin_,address_,sessionId_;
     Json panel_;
     SessionStatus status_=SessionStatus::Untrusted;
-    int64_t deadline_=0;
+    int64_t deadline_=0, nextAsk_=0;
     std::unique_ptr<SessionGrant> grant_;
     std::shared_ptr<std::atomic<bool>> live_;
     void invalidate();

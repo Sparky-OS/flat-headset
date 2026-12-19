@@ -15,8 +15,20 @@
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include <type_traits>
+#include <utility>
 using namespace flatheadset;
 template<class F> void rejects(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}assert(failed);}
+// Row 762i, continuation 10: the rows of a request made before the computer has said what it offers print each check and
+// count the failures, so the same rows built against fb02db08 show every red (that tree has no poll(): POLL finds it).
+int askFailures=0;
+void check(bool ok,const std::string& what){std::cout<<(ok?"PASS: ":"FAIL: ")<<what<<std::endl;if(!ok)++askFailures;}
+template<class C,class=void> struct HasPoll:std::false_type{};
+template<class C> struct HasPoll<C,std::void_t<decltype(std::declval<C&>().poll(int64_t{}))>>:std::true_type{};
+template<class C> Json poll(C& c,int64_t t){if constexpr(HasPoll<C>::value)return c.poll(t);else{(void)c;(void)t;return nullptr;}}
+std::string said(const SessionControl& c){return statusName(c.status());}
+bool question(const Json& v){return !v.is_null() && v["type"]=="kdeconnect.virtualmonitor.request" && v["body"]["action"]=="requestCapabilities";}
+bool desktopRequest(const Json& v){return !v.is_null() && v["type"]=="kdeconnect.virtualmonitor.request" && v["body"]["action"]=="request";}
 std::string slurp(const std::string& path){std::ifstream in(path,std::ios::binary);std::ostringstream out;out<<in.rdbuf();return out.str();}
 // A loopback listener on a port the system chose; the port is returned through PORT.
 int listener(int& port) {
@@ -43,10 +55,46 @@ int main() {
     {
         auto c=controller();assert(c->request(0).is_null());rejects([&]{c->authorize(localPin);});rejects([&]{c->capabilities();});
         c->receive(caps,0);assert(!c->takeGrant());
-        c->authorize(peerPin);assert(c->request(0).is_null());assert(c->status()==SessionStatus::Unavailable);
+        c->authorize(peerPin);
         rejects([&]{SessionControl bad(peer.id,peerPin,localPin,"untrusted.example",{1920,1080,60000});});
         rejects([&]{RdpSession bad(nullptr);});
     }
+    // Row 762i, continuation 10, settled point 1: Daniel asked 2 s after the link (21:37:14) and the computer's answer came
+    // 20 s after it (21:37:32). The ask is kept until the answer: asked again every AskSeconds, the request sent by itself
+    // when the answer says yes; "no" keeps its sentence; no answer within the request's 45 s has its own.
+    {
+        auto c=controller();c->authorize(peerPin);
+        const Json ask=c->request(2);
+        check(question(ask) && said(*c)=="asking the computer what it offers","asked before the answer: the computer is asked again at once and the status says the app is asking ("+said(*c)+")");
+        int questions=question(ask),requests=0;
+        for(int64_t t=3;t<20;++t){const auto v=poll(*c,t);questions+=question(v);requests+=desktopRequest(v);}
+        check(questions==9 && requests==0,"until the answer, the question again every 2 s and no request: "+std::to_string(questions)+" questions from 2 s to 19 s, "+std::to_string(requests)+" requests");
+        c->receive(caps,20);
+        check(said(*c)=="asking the computer what it offers","the answer says yes: still asking until the request goes ("+said(*c)+")");
+        const Json sent=poll(*c,20),again=poll(*c,21);
+        check(desktopRequest(sent) && said(*c)=="requesting the desktop","the answer says yes: the request goes by itself ("+said(*c)+")");
+        check(again.is_null(),"the request goes once");
+        if(desktopRequest(sent))c->receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","status"},{"sessionId",sent["body"]["sessionId"]},{"status","starting"}}),21);
+        check(said(*c)=="the computer is starting the desktop","then the computer's own status: starting ("+said(*c)+")");
+    }
+    {
+        auto c=controller();c->authorize(peerPin);
+        c->request(2);
+        auto no=caps;no["body"]["supports_remote_desktop"]=false;no["body"]["supports_virt_mon"]=false;c->receive(no,5);
+        const Json after=poll(*c,6);
+        check(said(*c)=="the computer offers no headset desktop" && after.is_null(),"asked before the answer, and the answer says no: today's sentence, nothing sent ("+said(*c)+")");
+        check(c->request(7).is_null() && said(*c)=="the computer offers no headset desktop","asked again after the no: the same sentence at once, nothing sent");
+    }
+    {
+        auto c=controller();c->authorize(peerPin);
+        int questions=question(c->request(2));
+        for(int64_t t=3;t<47;++t){if(c->expire(t))break;questions+=question(poll(*c,t));}
+        check(questions==23,"no answer: the question every 2 s while the 45 s run, "+std::to_string(questions)+" times from 2 s to 46 s");
+        check(c->expire(47) || said(*c)=="the computer did not answer what it offers","45 s after the ask the request's time is over");
+        check(said(*c)=="the computer did not answer what it offers","no answer within the request's 45 s: its own sentence ("+said(*c)+")");
+        check(poll(*c,48).is_null() && poll(*c,60).is_null(),"after that nothing more is sent");
+    }
+    assert(askFailures==0);
     {   // The descriptor says this app takes a picture of any size up to its panel (row 1034; KRdp's PanelDescriptor "anySize").
         auto c=controller();auto q=begin(*c);
         assert(q["body"]["panel"].contains("anySize") && q["body"]["panel"]["anySize"]==true && q["body"]["panel"]["splitEye"]==true);

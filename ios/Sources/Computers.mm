@@ -3,6 +3,7 @@
 #import "Desktop.h"
 #import "ViewerSettings.h"
 #import "MotionSensor.h"
+#import "Text.h"
 #import <Security/Security.h>
 #include "../Pairing/Pairing.hpp"
 #include "../Session/RdpSession.hpp"
@@ -112,6 +113,9 @@ NSString* sessionText(SessionStatus status) {
         case SessionStatus::Failed:return NSLocalizedString(@"session_failed",nil);
         case SessionStatus::Timeout:return NSLocalizedString(@"session_timeout",nil);
         case SessionStatus::Stopped:return NSLocalizedString(@"session_stopped",nil);
+        // Row 762i, continuation 10: English first, through FHText, until the translation lane adds them.
+        case SessionStatus::Asking:return FHText(@"session_asking");
+        case SessionStatus::NoAnswer:return FHText(@"session_no_answer");
     }
     return NSLocalizedString(@"session_failed",nil);
 }
@@ -427,7 +431,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                     if(run->leaving){SessionLog::shared().write("the desktop session stopped and the computer was told, because the app was left");break;}
                 }
                 if(run->rdp && run->rdp->decoderChoice()->state()==DecoderChoice::State::Waiting)control.waitingForDecoderChoice(mono());
-                if(control.expire(mono()))finish(SessionStatus::Timeout);
+                // A kept ask the computer never answered ends with its own sentence (NoAnswer); a request, Timeout.
+                if(control.expire(mono()))finish(control.status());
+                // Row 762i, continuation 10: the question again while a kept ask waits, or the request once the answer says yes.
+                send(control.poll(mono()));
                 if(run->rdp) {
                     const auto rdpState=run->rdp->state();
                     if(rdpState==RdpSession::State::Connected)send(control.connected());
