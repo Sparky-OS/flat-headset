@@ -68,10 +68,11 @@ struct Row { std::string walk; double from; std::vector<std::pair<double,double>
 }
 int main() {
     std::printf("Press or hold on his phone's numbers: first repeat %.0f ms, then every %.0f ms; a step %.0f to %.0f ms after the first is the repeat;"
-                " clicks %.2f to %.2f s apart therefore read as a hold\n",MeasuredRepeatDelay*1000,MeasuredRepeatCadence*1000,VolumeRepeat.firstEarliest*1000,
-                VolumeRepeat.firstLatest*1000,VolumeRepeat.firstEarliest,VolumeRepeat.firstLatest);
+                " clicks %.2f to %.2f s apart, or within %.2f s (steps delivered together), therefore read as a hold\n",MeasuredRepeatDelay*1000,MeasuredRepeatCadence*1000,
+                VolumeRepeat.firstEarliest*1000,VolumeRepeat.firstLatest*1000,VolumeRepeat.firstEarliest,VolumeRepeat.firstLatest,VolumeRepeat.nextLatest);
     std::vector<Row> rows{
         {"one click",0.5,steps(0.5,1,{0}),{1,0},"a click"},
+        {"two clicks 0.10 s apart (quicker than a person presses twice)",0.5,steps(0.5,1,clickTimes(2,0.10)),{0,1},"the same as iOS delivering two steps together: cannot be told, a hold"},
         {"two clicks 0.25 s apart (a quick person)",0.5,steps(0.5,1,clickTimes(2,0.25)),{2,0},"two clicks"},
         {"two clicks 0.30 s apart",0.5,steps(0.5,1,clickTimes(2,0.30)),{2,0},"two clicks"},
         {"two clicks 0.362 s apart (his first repeat)",0.5,steps(0.5,1,clickTimes(2,0.362)),{0,1},"the same two steps as the start of his holds: cannot be told, a hold"},
