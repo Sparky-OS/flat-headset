@@ -30,8 +30,10 @@ NSString* poseText(pose::StatusText text) {
         case pose::StatusText::Denied:return NSLocalizedString(@"stereopose_denied",nil);
         case pose::StatusText::PcMissing:return NSLocalizedString(@"stereopose_pc_missing",nil);
         case pose::StatusText::Timing:return NSLocalizedString(@"stereopose_timing",nil);
-        case pose::StatusText::Stale:return NSLocalizedString(@"stereopose_stale",nil);
-        case pose::StatusText::Lost:return NSLocalizedString(@"stereopose_lost",nil);
+        // Both come only from the computer's STATUS (KRdp's StaleInput: no pose it accepted for 100 ms, then 250 ms); the
+        // phone's own sends never stop for them, so the band says what the computer reports (round 10, settled point 4).
+        case pose::StatusText::Stale:return FHText(@"stereopose_pc_stale");
+        case pose::StatusText::Lost:return FHText(@"stereopose_pc_lost");
         case pose::StatusText::Invalid:return NSLocalizedString(@"stereopose_invalid",nil);
         case pose::StatusText::Recenter:return NSLocalizedString(@"stereopose_recenter",nil);
         case pose::StatusText::Disconnected:return NSLocalizedString(@"stereopose_disconnected",nil);

@@ -66,8 +66,6 @@
 "stereopose_version" = "지원하지 않는 자세 버전";
 "stereopose_denied" = "머리 추적 권한 거부됨";
 "stereopose_timing" = "시간 동기화 사용 불가";
-"stereopose_stale" = "머리 방향 고정됨";
-"stereopose_lost" = "머리 추적 끊김";
 "stereopose_invalid" = "잘못된 자세 메시지";
 "stereopose_recenter" = "정면을 보고 중심을 재설정하세요";
 "stereopose_disconnected" = "PC 연결 끊김";

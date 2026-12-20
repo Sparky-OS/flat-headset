@@ -43,8 +43,9 @@ inline constexpr double CloseSeconds=5.0;
 // One press moves the brightness a tenth, on a grid of tenths from the floor to 1 (UIScreen's brightness; our choice).
 inline constexpr double BrightnessStep=0.1;
 // The lowest brightness the menu sets: 1 %, the same on both phones (row 762i, continuation 10, REVIEW-c9 point 6). The
-// Android arm stops there because Android's window brightness 0 is BRIGHTNESS_OVERRIDE_OFF, "the lowest value"; the
-// iPhone's UIScreen takes 0, and stops at 1 % only so that one rule holds on both phones.
+// Android arm holds its window's brightness from .01 to 1 (HeadsetActivity.kt setBrightness, ViewerMenu.java; its code
+// gives no reason); the iPhone's UIScreen takes 0.0, "the minimum brightness", and stops at 1 % so that one rule holds
+// on both phones.
 inline constexpr double BrightnessFloor=0.01;
 // What the volume buttons cannot press now (VolumeKeys.hpp), said truthfully (round 9, settled point 3): at the top of the
 // volume, volume up is not seen at all (iOS does not move the volume, so the app sees nothing); near the top, less than

@@ -66,8 +66,6 @@
 "stereopose_version" = "Versión de orientación no compatible";
 "stereopose_denied" = "Permiso de seguimiento denegado";
 "stereopose_timing" = "Sincronización no disponible";
-"stereopose_stale" = "Orientación congelada";
-"stereopose_lost" = "Seguimiento de la cabeza perdido";
 "stereopose_invalid" = "Mensaje de orientación no válido";
 "stereopose_recenter" = "Mira al frente y vuelve a centrar";
 "stereopose_disconnected" = "PC desconectado";

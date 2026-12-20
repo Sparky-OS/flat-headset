@@ -68,8 +68,8 @@
 "stereopose_version" = "Pose version unsupported";
 "stereopose_denied" = "Head tracking permission denied";
 "stereopose_timing" = "Pose timing unavailable";
-"stereopose_stale" = "Head tracking frozen";
-"stereopose_lost" = "Head tracking lost";
+"stereopose_pc_stale" = "The PC gets no fresh head pose; it holds the last one";
+"stereopose_pc_lost" = "The PC gets no fresh head pose; its head tracking is off until one arrives in time";
 "stereopose_invalid" = "Invalid pose message";
 "stereopose_recenter" = "Face forward and recenter";
 "stereopose_disconnected" = "PC disconnected";
@@ -142,7 +142,7 @@
 "osd_brightness_level" = "Brightness %@%%";
 "osd_volume_band" = "Volume buttons open the menu. Each press also changes the phone’s volume.";
 "osd_volume_unreadable" = "The phone’s volume cannot be read now, so the volume buttons cannot open the menu.";
-"osd_up_not_seen" = "At the top of the volume, volume up is not seen: press volume down until this line goes.";
-"osd_up_hold_not_seen" = "Near the top of the volume, a hold of volume up is not seen, only a press: press volume down until this line goes.";
-"osd_down_not_seen" = "At the bottom of the volume, volume down is not seen: press volume up until this line goes.";
-"osd_down_hold_not_seen" = "Near the bottom of the volume, a hold of volume down is not seen, only a press: press volume up until this line goes.";
+"osd_up_not_seen" = "At the top of the volume, volume up is not seen: press volume down until this line goes; each press also works the menu.";
+"osd_up_hold_not_seen" = "Near the top of the volume, a hold of volume up is not seen, only a press: press volume down until this line goes; each press also works the menu.";
+"osd_down_not_seen" = "At the bottom of the volume, volume down is not seen: press volume up until this line goes; each press also works the menu.";
+"osd_down_hold_not_seen" = "Near the bottom of the volume, a hold of volume down is not seen, only a press: press volume up until this line goes; each press also works the menu.";
