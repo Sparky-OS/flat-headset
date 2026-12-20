@@ -55,9 +55,11 @@ public:
     void waitingForDecoderChoice(int64_t now);
     SessionStatus status() const { return status_; }
     const Json& panel() const { return panel_; }
-    // The pace of the question while a kept ask waits for the answer (ours, row 762i, continuation 10): a question that
-    // reaches the computer before it has taken the link is not answered, and the next packet it receives brings both in
-    // (KDE Connect before upstream 0a0da9a5 and 580f7de2, as the station's 26.04.3+stereo3d5 is).
+    // The pace of the question while a kept ask waits for the answer (ours, row 762i, continuation 10). On 2026-12-19 the
+    // computer answered 20 s after the link, 18 s after the person's ask; why is not known on the phone (the station's
+    // KDE Connect carries upstream's two fixes for packets that come with the link, 0a0da9a5 and 580f7de2).
+    // Stop, an invalid packet, an unpairing or the end of the request's time ends the ask (continuation 11): nothing is
+    // asked or requested again until the person's next Catch.
     static constexpr int64_t AskSeconds=2;
     // How long a kept ask, and a request, waits for the computer (the request's own time).
     static constexpr int64_t RequestSeconds=45;

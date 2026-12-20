@@ -94,7 +94,8 @@ Json SessionControl::poll(int64_t now) {
     if(now>=nextAsk_){nextAsk_=now+AskSeconds;return capabilityRequest();}
     return nullptr;
 }
-void SessionControl::fail(SessionStatus reason){invalidate();status_=reason;}
+// A failure ends a kept ask too (row 762i, continuation 11): nothing is asked or requested until the next Catch.
+void SessionControl::fail(SessionStatus reason){invalidate();asked_=false;status_=reason;}
 void SessionControl::receive(const Json& value,int64_t now) {
     if(!trusted_){fail(SessionStatus::Untrusted);return;}
     try {
@@ -143,14 +144,17 @@ Json SessionControl::connected() {
     if(!trusted_ || !live_ || !live_->load() || status_!=SessionStatus::Connecting)return nullptr;
     deadline_=0;status_=SessionStatus::Connected;return command("clientConnected");
 }
+// Stop ends a kept ask as well as a session (row 762i, continuation 11): a later yes requests nothing.
 Json SessionControl::stop(SessionStatus reason) {
-    Json value=sessionId_.empty()?Json():command("stop");invalidate();sessionId_.clear();status_=reason;return value;
+    Json value=sessionId_.empty()?Json():command("stop");invalidate();asked_=false;sessionId_.clear();status_=reason;return value;
 }
 void SessionControl::waitingForDecoderChoice(int64_t now) {
     if(status_==SessionStatus::Connecting && deadline_)deadline_=now+30;
 }
 // The request's time ran out: a kept ask the computer never answered says so (NoAnswer); a request already sent, Timeout.
+// A kept ask whose yes was received has been answered in time: its request goes at the next poll() (continuation 11).
 bool SessionControl::expire(int64_t now) {
+    if(asked_ && answered_ && available_ && sessionId_.empty())return false;
     if(deadline_ && now>=deadline_){const bool unanswered=asked_ && sessionId_.empty();asked_=false;fail(unanswered?SessionStatus::NoAnswer:SessionStatus::Timeout);return true;}
     return false;
 }
