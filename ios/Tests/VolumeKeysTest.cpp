@@ -10,6 +10,7 @@
 // stand-in (StandIn, round 8's 0.75 s) and say so. Round 10's cases (20 to 25) are red on fb02db08 by behaviour where they
 // say so, built there the same way (the lane's evidence/c10).
 #include "../Sources/VolumeKeys.hpp"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -328,6 +329,10 @@ int main() {
         volume+=Step;v.changed(volume,now);
         run(v,now,0.5+CloseSeconds+0.05);
         check(!m.open() && !has(log,"volume: a press of up"),"the volume step meanwhile was not taken: no press logged, and the menu closed 5 s after the hold");
+        // The computer's up still down, a volume hold of six steps (past 0.5 s) is not taken either: no hold is logged
+        // and the menu stays closed (the exact line: the notice near the top begins the same way).
+        hold(v,now,volume,+1,6);
+        check(!m.open() && std::find(log.begin(),log.end(),"volume: a hold of up")==log.end() && !has(log,"volume: up repeated"),"a volume hold not taken: no hold logged, the menu stays closed");
     }
     // 25. Round 10, settled point 2: his touches replayed on his phone's numbers, the same way the timing table does
     // (VolumeTimingTest): his hold of down at 21:41:10 is a hold, his two presses 736 ms apart are two presses.
@@ -338,6 +343,22 @@ int main() {
         check(m.open() && m.view().marked==Entry::Recenter && has(log,"volume: down repeated 373 ms after its first step: a hold"),"his hold of down: a hold (the closed menu opens)");
         v.changed(0.95,now);run(v,now,now+0.736);v.changed(1.00,now);run(v,now,now+1.5);
         check(m.open() && m.view().marked==Entry::Recenter && s.recenters==0,"his two presses of up 736 ms apart: two presses (the mark goes up and round), no recenter");
+    }
+    // 26. Round 10, REVIEW-c9 point 5: a volume hold whose touch ends about 1 s after the hold acted starts the five
+    // seconds again at the touch's end, as a release does (the brightness page, where a hold of up does nothing).
+    {
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,{});double now=0,volume=0.5;v.start(volume,now);
+        volume+=Step;v.changed(volume,now);run(v,now,1.0);
+        volume-=Step;v.changed(volume,now);run(v,now,2.0);
+        hold(v,now,volume,+1);
+        check(m.view().page==Page::Brightness,"open, Brightness marked, a hold of up: its page");
+        volume=0.1;v.start(volume,now,"the test reads the volume again");
+        for(int i=0;i<18;++i){if(i)run(v,now,now+(i==1?MeasuredRepeatDelay:MeasuredRepeatCadence));volume+=Step;v.changed(volume,now);}
+        const double ended=now+VolumeRepeat.nextLatest+DeliveryMargin;
+        run(v,now,ended+CloseSeconds-0.1);
+        check(m.open() && m.view().page==Page::Brightness,"a hold of up that acted at 0.5 s and ended at 1.5 s: its page still up 4.9 s after the end");
+        run(v,now,ended+CloseSeconds+0.1);
+        check(!m.open(),"and closed 5 s after the touch's end");
     }
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"volume keys: all checks passed");
     return failures?1:0;
