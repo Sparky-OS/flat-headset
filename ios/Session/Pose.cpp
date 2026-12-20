@@ -76,7 +76,9 @@ StatusText statusText(State state,Reason reason) {
         case Reason::StaleInput:return state==State::Unavailable?StatusText::Lost:StatusText::Stale;
         case Reason::InvalidMessage:return StatusText::Invalid;
         case Reason::CalibrationRequired: case Reason::SensorRestarted:return StatusText::Recenter;
-        case Reason::PeerDisconnected:return StatusText::Disconnected;
+        // "PC disconnected" only when the RDP session ended (PoseLink::connected(false), Unavailable); the pose channel
+        // ending while the picture may go on is "Head tracking stopped" (row 762i, continuation 12, settled points 3, 5).
+        case Reason::PeerDisconnected:return state==State::Unavailable?StatusText::Disconnected:StatusText::Stopped;
         default:break;
     }
     switch(state) {
@@ -93,7 +95,9 @@ Client::~Client(){close();}
 bool Client::send(Type type,const std::vector<std::uint8_t>& payload,std::uint64_t timeNs) {
     if(stopped_)return false;
     const bool written=writer_(encode(type,epoch_,sequence_++,timeNs,payload));
-    if(!written){listener_(State::Unavailable,Reason::PeerDisconnected);closeLocked();}
+    // The channel's write failed (its close came first, or FreeRDP refused it): head tracking stopped. When the RDP session
+    // itself ended, PoseLink::connected(false) says "PC disconnected" (continuation 12, settled point 3).
+    if(!written){listener_(State::Stopped,Reason::PeerDisconnected);closeLocked();}
     return written;
 }
 void Client::status(State state,Reason reason) {
@@ -168,8 +172,9 @@ void Client::control(const Control& c) {
         std::vector<std::uint8_t> p(24);put(p,0,get(m.payload.data(),8),8);put(p,8,c.received,8);put(p,16,t2,8);
         send(Type::ClockResponse,p,t2);
     } else if(m.type==Type::Status) {
-        const auto state=static_cast<State>(get(m.payload.data(),2));
-        listener_(state,static_cast<Reason>(get(m.payload.data()+2,2)));
+        const auto state=static_cast<State>(get(m.payload.data(),2));const auto reason=static_cast<Reason>(get(m.payload.data()+2,2));
+        receiverUnavailable_=state==State::Unavailable && reason==Reason::TrackerUnavailable;
+        listener_(state,reason);
         if(state==State::Error || state==State::Stopped)closeLocked();
     } else if(m.type==Type::MenuKey) {
         menuKey(c);
@@ -253,7 +258,23 @@ void Client::setResumed(bool resumed) {
     resumed_=resumed;lifecycleChanged_=true;
     if(!resumed)stopSensor(); // Released at once, even if the worker is late.
 }
-void Client::requestRecenter(){std::lock_guard<std::mutex> lock(mutex_);recenterRequested_=true;}
+RecenterAnswer Client::requestRecenter() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(stopped_)return RecenterAnswer::Closed;
+    if(!selected_)return RecenterAnswer::NotSelected;
+    if(receiverUnavailable_)return RecenterAnswer::ReceiverUnavailable;
+    recenterRequested_=true;return RecenterAnswer::Requested;
+}
+const char* recenterAnswerName(RecenterAnswer answer) {
+    switch(answer) {
+        case RecenterAnswer::Requested:return "requested";
+        case RecenterAnswer::NoChannel:return "no pose channel is live";
+        case RecenterAnswer::Closed:return "the pose channel's client closed";
+        case RecenterAnswer::NotSelected:return "the computer has not selected the stream yet";
+        case RecenterAnswer::ReceiverUnavailable:return "the computer's pose receiver is unavailable";
+    }
+    return "unknown";
+}
 void Client::offer(const Reading& reading) {
     // An invalid reading clears the slot and fails the channel at the next pump (Android: latest.clear, protocolFailed).
     std::lock_guard<std::mutex> lock(latestMutex_);

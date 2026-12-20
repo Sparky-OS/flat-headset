@@ -55,7 +55,8 @@ void PoseLink::closed(const void* channel) {
     // The channel is about to be freed: no write may reach it after this.
     {std::lock_guard<std::mutex> write(writeMutex_);writer_=nullptr;channel_=nullptr;}
     auto c=std::atomic_load(&client_);
-    if(c && !c->closed()){c->close();listener_(pose::State::Unavailable,pose::Reason::PeerDisconnected,c->facts().source,c->facts().rate);}
+    // The phone's own: head tracking stopped (State Stopped; continuation 11); the menu stays usable (continuation 12).
+    if(c && !c->closed()){c->close();listener_(pose::State::Stopped,pose::Reason::PeerDisconnected,c->facts().source,c->facts().rate);}
     SessionLog::shared().write("head tracking: the pose channel closed");
 }
 void PoseLink::connected(bool value) {
@@ -69,7 +70,10 @@ void PoseLink::setResumed(bool resumed) {
     {std::lock_guard<std::mutex> lock(mutex_);resumed_=resumed;}
     if(auto c=std::atomic_load(&client_))c->setResumed(resumed);
 }
-void PoseLink::requestRecenter(){if(auto c=std::atomic_load(&client_))c->requestRecenter();}
+pose::RecenterAnswer PoseLink::requestRecenter() {
+    if(auto c=std::atomic_load(&client_))return c->requestRecenter();
+    return pose::RecenterAnswer::NoChannel;
+}
 void PoseLink::offer(const pose::Reading& reading){if(auto c=std::atomic_load(&client_))c->offer(reading);}
 pose::Client::Facts PoseLink::facts() const {auto c=std::atomic_load(&client_);return c?c->facts():pose::Client::Facts{};}
 void PoseLink::stop() {
@@ -93,11 +97,13 @@ void PoseLink::run() {
     while(!stopped_) {
         wake_.wait_for(lock,std::chrono::milliseconds(2));
         if(stopped_)break;
-        // Connected for 5 s with no channel: the computer has no pose receiver for this session.
+        // Connected for 5 s and the computer opened no pose channel. The phone cannot tell why, so the band says the
+        // generic "Head tracking unavailable", on both phones (REVIEW-c10); "PC pose receiver unavailable" stays for the
+        // computer's own state 3 reason 6.
         if(connected_ && !channelSeen_ && deadline_ && clock_()>=deadline_) {
             deadline_=0;
             SessionLog::shared().write("head tracking: no pose channel 5 s after the desktop connected");
-            listener_(pose::State::Unavailable,pose::Reason::TrackerUnavailable,pose::GameRotationVector,60);
+            listener_(pose::State::Unavailable,pose::Reason::None,pose::GameRotationVector,60);
         }
         auto c=std::atomic_load(&client_);
         if(!c)continue;

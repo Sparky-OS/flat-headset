@@ -54,6 +54,40 @@ with tempfile.TemporaryDirectory() as scratch:
         raise AssertionError('A translated key still listed as English only was accepted')
     shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
     print('PASS: an English-only sentence must be read through FHText and leaves the list when it is translated')
+    # Row 762i, continuation 12, settled point 10: --android FILE reads the Android arm's own strings and fails on a drift
+    # of a shared sentence; without it the check says that it compared nothing with Android. The fixture is the Android
+    # arm's file shape (res/values, \' escaped), written here with the six shared sentences.
+    android = root / 'stereopose_strings.xml'
+    def write_android(values):
+        lines = ''.join(f'    <string name="{key}">{value}</string>\n' for key, value in values.items())
+        android.write_text('<?xml version="1.0" encoding="utf-8"?>\n<resources>\n' + lines
+                           + '    <string name="stereopose_other">It\\\'s another, not shared</string>\n</resources>\n')
+    write_android(catalogs.SHARED_WITH_ANDROID)
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        catalogs.check(root, android=android)
+    assert 'the 6 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        catalogs.check(root)
+    assert 'compared nothing with Android' in said.getvalue(), said.getvalue()
+    drifted = dict(catalogs.SHARED_WITH_ANDROID, stereopose_stopped='Head tracking has stopped')
+    write_android(drifted)
+    try:
+        catalogs.check(root, android=android)
+    except ValueError as error:
+        assert 'stereopose_stopped' in str(error) and 'Head tracking has stopped' in str(error), error
+    else:
+        raise AssertionError('A shared sentence drifted on the Android arm was accepted')
+    missing_key = {key: value for key, value in catalogs.SHARED_WITH_ANDROID.items() if key != 'stereopose_pc_missing'}
+    write_android(missing_key)
+    try:
+        catalogs.check(root, android=android)
+    except ValueError as error:
+        assert 'stereopose_pc_missing' in str(error), error
+    else:
+        raise AssertionError('An Android file without a shared key was accepted')
+    print('PASS: --android FILE compares the shared sentences with the Android arm and fails on a drift; without it the check says it compared nothing')
     info = {'CFBundleDisplayName': 'Flat Headset', 'CFBundleIdentifier': 'org.sparkyos.flatheadset',
             'CFBundleExecutable': 'FlatHeadset', 'MinimumOSVersion': '16.0', 'UIFileSharingEnabled': True, 'LSSupportsOpeningDocumentsInPlace': True,
             'CFBundleIcons': {'CFBundlePrimaryIcon': {'CFBundleIconFiles': ['AppIcon60x60'], 'CFBundleIconName': 'AppIcon'}},

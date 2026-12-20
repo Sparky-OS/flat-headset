@@ -15,7 +15,9 @@ tracked-menu: tracked-pose, and iStereoVR's on-screen menu (round 7) worked on r
 tracked-message: tracked-menu, with the computer's controller: the same script as MENU_KEY messages (round 8) through the
   rig's stand-in for a computer that has the menu keys; the phone offered them, the session chose them, all 22 arrived.
 tracked-volume: tracked-menu's acts by the volume buttons as iOS shows them (round 8, VolumeKeys): three opens, the
-  recenter, 0.6/0.7/0.8, back, closed by a hold and by itself; under the open menu, one step below the top that a hold
+  recenter, 0.6/0.7/0.8, back, closed by a hold and by itself (continuation 12, settled point 6: on the brightness page
+  each step is a click, so the held down that goes back takes two clicks, 0.7 and 0.6, and its third step, the hold,
+  gives the bar back, 0.8); under the open menu, one step below the top that a hold
   of up is not seen, at the top that up is not seen, one step below again the hold's notice, and none after the second
   press of down (round 9, point 3); KRdp as it is, so the menu keys offered and not chosen.
 Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
@@ -234,8 +236,12 @@ elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volu
         result['menu'] = menu
         result['layout'] = menu_layout(text('menu.log').splitlines(), menu.get('panel') or [0, 0])
         sets = [round(v, 3) for v in menu.get('brightnessSets', [])]
+        # Continuation 12, settled point 6: with the volume buttons the held down on the brightness page clicks twice,
+        # then its third step is the hold, which goes back with the bar as before that touch.
+        expected_sets = [0.6, 0.7, 0.8, 0.7, 0.6, 0.8] if expect == 'tracked-volume' else [0.6, 0.7, 0.8]
+        result['brightnessSetsExpected'] = expected_sets
         passed = (passed and menu.get('opens') == 3 and menu.get('recenters') == 1 and pose.get('recentered') is True
-                  and sets == [0.6, 0.7, 0.8] and abs(menu.get('brightnessEnd', 0) - 0.8) < 1e-9 and menu.get('backs') == 1
+                  and sets == expected_sets and abs(menu.get('brightnessEnd', 0) - 0.8) < 1e-9 and menu.get('backs') == 1
                   and menu.get('closedByHold') == 1 and menu.get('closedByTimeout') == 1 and menu.get('finalPage') == 'closed'
                   # Round 8, R7-1: the screen's 0.5 given back at the session's end.
                   and abs(menu.get('brightnessGivenBack', -1) - 0.5) < 1e-9

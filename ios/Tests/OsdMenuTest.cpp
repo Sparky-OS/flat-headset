@@ -5,7 +5,10 @@
 // adjust it. Also the game controller's combination (its Menu button with the pad's up or down) as the same two keys,
 // and the menu's parts in its box. The header is new in round 7, so the earlier branch cannot build this test; its red is
 // shown by cutting each rule out of the new code. Round 9's cases (15 to 19) are red on 02818788 by behaviour, built there
-// through Tests/c9-old-shim.hpp of the lane's evidence (the old classes under this round's calls).
+// through Tests/c9-old-shim.hpp of the lane's evidence (the old classes under this round's calls). Round 10's cases (20 to
+// 23, and the changed rows of 5, 7, 10 and 17) are red on fb02db08 by behaviour, built there the same way (the lane's evidence of round 10).
+// Continuation 12's rows (17 as changed, 26 and 27) are red on 65b5863b by behaviour, built there with the round's shim
+// (65b5863b's Screen given this round's recenter() answer and goBack(), which its menu never reads or calls).
 #include "../Sources/OsdMenu.hpp"
 #include "../Session/Pose.hpp"
 #include <algorithm>
@@ -19,9 +22,10 @@ namespace {
 int failures=0;
 void check(bool ok,const std::string& what){std::printf("%s: %s\n",ok?"PASS":"FAIL",what.c_str());if(!ok)++failures;}
 struct Fake : Screen {
-    std::vector<View> shown;int recenters=0;double screen=0.47;std::vector<double> set;std::vector<std::string> lines;
+    std::vector<View> shown;int recenters=0,backs=0;double screen=0.47;std::vector<double> set;std::vector<std::string> lines;Recenter answer{};
     void show(const View& v) override {shown.push_back(v);}
-    void recenter() override {++recenters;}
+    Recenter recenter() override {++recenters;return answer;}
+    void goBack() override {++backs;}
     double brightness() override {return screen;}
     void setBrightness(double v) override {screen=v;set.push_back(v);}
     void log(const std::string& line) override {lines.push_back(line);}
@@ -30,7 +34,7 @@ void press(Menu& m,Key k,double& t,Way w=Way::Controller){m.keyDown(w,k,t);t+=0.
 void hold(Menu& m,Key k,double& t,Way w=Way::Controller){m.keyDown(w,k,t);for(int i=0;i<40;++i){t+=0.02;m.tick(t);}m.keyUp(w,k,t);t+=0.3;m.tick(t);}
 // A key told by its source (the volume buttons): a touch begins and is told a press, or a hold that then ends.
 void told(Menu& m,Key k,double t){m.begin(Way::Volume,k,t);m.pressed(Way::Volume,k,t);}
-void toldHold(Menu& m,Key k,double t){m.begin(Way::Volume,k,t);m.held(Way::Volume,k,t);m.end(Way::Volume,k);}
+void toldHold(Menu& m,Key k,double t){m.begin(Way::Volume,k,t);m.held(Way::Volume,k,t);m.end(Way::Volume,k,t);}
 bool logged(const Fake& s,const std::string& part){return std::any_of(s.lines.begin(),s.lines.end(),[&](const std::string& l){return l.find(part)!=std::string::npos;});}
 bool near(double a,double b){return std::fabs(a-b)<1e-9;}
 }
@@ -72,7 +76,9 @@ int main() {
         press(m,Key::Up,t);check(near(s.screen,0.6) && near(m.view().brightness,0.6),"and again: 60%, the bar with it");
         press(m,Key::Down,t);press(m,Key::Down,t);check(near(s.screen,0.4),"volume down lowers it a tenth each press: 40%");
         for(int i=0;i<8;++i)press(m,Key::Down,t);
-        check(near(s.screen,0.0) && near(s.set.back(),0.0),"it stops at 0%");
+        check(near(s.screen,BrightnessFloor) && near(s.set.back(),BrightnessFloor),"it stops at 1%, the floor of both phones (round 10, REVIEW-c9 point 6)");
+        press(m,Key::Up,t);check(near(s.screen,0.1),"from 1% a press of up goes to 10%, as on the Android arm");
+        press(m,Key::Down,t);
         for(int i=0;i<14;++i)press(m,Key::Up,t);
         check(near(s.screen,1.0),"it stops at 100%");
         hold(m,Key::Up,t);check(m.view().page==Page::Brightness,"a hold of up on the brightness page does nothing (our choice)");
@@ -88,10 +94,16 @@ int main() {
         m.tick(last+CloseSeconds-0.01);check(m.open(),"open 4.99 s after the last key: still open");
         m.tick(last+CloseSeconds);check(!m.open(),"5 s after the last key: closed by itself");
         check(!s.lines.empty() && s.lines.back().find("closed by itself")!=std::string::npos,"and the log says so: "+(s.lines.empty()?std::string():s.lines.back()));
+        // Round 10 (REVIEW-c9 point 5): a key held keeps it open only until its hold acts; then the five seconds run from
+        // the hold, the key still down ("as any osd after some 5 sec it also goes away"); its release later does nothing.
         press(m,Key::Up,t=200);press(m,Key::Down,t);hold(m,Key::Up,t);
-        m.keyDown(Way::Controller,Key::Up,t);for(int i=1;i<=80;++i)m.tick(t+i*0.1);check(m.open(),"on the brightness page a key held for 8 s keeps it open (the timer passing all the while)");
-        m.keyUp(Way::Controller,Key::Up,t+8);m.tick(t+8+CloseSeconds-0.01);check(m.open(),"released: open until 5 s later");
-        m.tick(t+8+CloseSeconds);check(!m.open(),"then closed by itself");
+        m.keyDown(Way::Controller,Key::Up,t);
+        for(int i=1;i<=4;++i)m.tick(t+i*0.1);
+        check(m.open(),"on the brightness page a key held 0.4 s: open (not yet a hold)");
+        for(int i=5;i<=54;++i)m.tick(t+i*0.1);
+        check(m.open(),"held on: its hold acted at 0.5 s (nothing to do on this page); open 4.9 s after it");
+        m.tick(t+HoldSeconds+CloseSeconds);check(!m.open(),"5 s after the hold, the key still down: closed by itself");
+        m.keyUp(Way::Controller,Key::Up,t+8);m.tick(t+8.1);check(!m.open() && s.set.empty(),"released later: nothing happens (no press, no step of the brightness)");
     }
     // 8. The game controller: its Menu button held with the pad's up or down is volume up or down; alone, either does nothing.
     {
@@ -121,10 +133,13 @@ int main() {
         check(inside && left.rows[0].y+left.rows[0].height<left.rows[1].y,"both rows inside the box, one under the other");
         check(near(right.fill.x-left.fill.x,368) && near(right.fill.y,left.fill.y) && near(left.fill.width,0.6*left.track.width),"the bar filled to 60%, at the same place in both eyes");
         check(left.rows[0].height>=44,"each row at least 44 points high on the iPhone 8 Plus ("+std::to_string(left.rows[0].height)+")");
-        // Continuation 8: the notice's strip under the box, as wide, above the band, the same in both eyes.
+        // Continuation 8: the notice's strip under the box, above the band, the same in both eyes; round 11 (settled point 7,
+        // the 12-point floor): as wide as the band, no longer as the box.
         const auto band=inBothEyes(EyeElement::PoseBand,736,414);
-        check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,eyes[0].x) && near(left.notice.width,eyes[0].width)
-            && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, at the same place in both eyes");
+        check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,band[0].x) && near(left.notice.width,band[0].width)
+            && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, as wide as the band, at the same place in both eyes");
+        check(near(left.refused.x,left.rows[0].x) && near(left.refused.width,left.rows[0].width) && left.refused.y>=eyes[0].y
+              && left.refused.y+left.refused.height<=eyes[0].y+eyes[0].height+1e-9,"the refused recenter's line: inside the box, within its margins (continuation 12)");
     }
     // 10. Continuation 8: a press and a hold told apart by the key's source (the volume buttons), the notice, and a key
     // cancelled when its channel ended.
@@ -138,10 +153,10 @@ int main() {
         check(m.view().page==Page::Brightness,"held(up) chooses the marked entry");
         m.setNotice(Notice::UpNotSeen);
         check(s.shown.back().notice==Notice::UpNotSeen && describe(m.view()).find("notice: volume up not seen")!=std::string::npos,"setNotice shows the notice in the open menu");
-        m.busy(6.5);m.tick(7.4);
-        check(m.open(),"busy restarts the five seconds");
-        m.tick(11.6);
-        check(!m.open(),"five seconds after the last key or touch: closed");
+        m.begin(Way::Volume,Key::Up,6.5);m.tick(11.6);
+        check(m.open(),"a volume touch being read keeps it open past the five seconds");
+        m.cancel(Way::Volume,Key::Up);m.tick(11.6);
+        check(!m.open(),"the touch cancelled: no key counted, five seconds from the last key (2 s) are over: closed (round 10)");
         View closed=m.view();
         check(describe(closed).find("notice")==std::string::npos,"a closed menu describes no notice");
         // A key down whose release never comes is cancelled: no hold, no press.
@@ -230,8 +245,9 @@ int main() {
         Fake p;p.screen=0.47;Menu n;n.attach(&p);t=90;
         told(n,Key::Down,t);told(n,Key::Down,t+=1);toldHold(n,Key::Up,t+=1);told(n,Key::Up,t+=1);
         p.screen=0.3;told(n,Key::Up,t+=1);
-        check(near(p.screen,0.6) && n.ownBrightness() && near(*n.ownBrightness(),0.3),"the menu's next step after a change outside it: 60%, and 30% is the person's own now");
-        check(logged(p,"the brightness was set to 30% outside the menu since its 50%; that is the person's own now"),"the log says so");
+        check(near(p.screen,0.6) && n.ownBrightness() && near(*n.ownBrightness(),0.3),"the menu's next step after a change outside it: 60%, and 30% is now the one given back");
+        check(logged(p,"the brightness was moved to 30% outside the menu, by the person or the phone, since the menu's 50%; 30% is now the brightness given back at the end"),
+              "the log says so, without calling it the person's when auto-brightness may have set it (round 10, finding 12)");
         n.giveBack("the app was left");
         check(near(p.screen,0.3),"given back to 30%, the person's latest");
         Fake q;q.screen=0.47;Menu r;r.attach(&q);t=100;
@@ -239,21 +255,17 @@ int main() {
         q.screen=0.505;r.giveBack("the tracked session ended");
         check(near(q.screen,0.47),"read back as 50.5% for the menu's 50% (within "+std::to_string(BrightnessSame)+"): given back to 47%");
     }
-    // 17. Round 9, settled point 5: the link to the computer lost closes the menu at once; each cause of not being shown
-    // is lifted by itself.
+    // 17. Continuation 12, settled point 1 (the menu is never turned off by the link; round 9's Link cause is gone): each
+    // cause of not being shown is the screen's own, and the question's is lifted when it is answered.
     {
-        check(pose::linkLost(pose::State::Unavailable,pose::Reason::PeerDisconnected),"PeerDisconnected (the connection dropped, the channel closed, a write failed): the link is lost");
-        check(!pose::linkLost(pose::State::Active,pose::Reason::None) && !pose::linkLost(pose::State::Unavailable,pose::Reason::StaleInput)
-              && !pose::linkLost(pose::State::Unavailable,pose::Reason::TrackerUnavailable),"tracking working, stale input told by the computer, or no pose receiver: the link stands");
         Fake s;Menu m;m.attach(&s);double t=110;
         told(m,Key::Up,t);
-        m.suspend(Cause::Link,"the link to the computer was lost");
-        check(!m.open() && logged(s,"closed: the link to the computer was lost"),"the open menu closes at once, and the log says why");
         m.suspend(Cause::Question,"a question holds the screen");
+        check(!m.open() && logged(s,"closed: a question holds the screen"),"a question takes the screen: the open menu closes at once, and the log says why");
+        told(m,Key::Up,t+=0.1);
+        check(!m.open() && m.suspended(),"while the question holds the screen a press does nothing");
         m.resume(Cause::Question,t+=1);told(m,Key::Up,t+=0.1);
-        check(!m.open() && m.suspended(),"the question answered while the link is still lost: not shown, a press does nothing");
-        m.resume(Cause::Link,t+=1);told(m,Key::Up,t+=0.1);
-        check(m.open(),"the link back (another state came): a press opens it");
+        check(m.open() && !m.suspended() && logged(s,"menu: can be shown again"),"the question answered: a press opens the menu again");
     }
     // 18. Round 9: the computer's keys are timed from each message's arrival (docs/pose-channel-menu-keys.md), not from
     // the menu timer's next pass; two that arrive together are a press.
@@ -273,6 +285,101 @@ int main() {
         check(describe(m.view()).find("notice: a hold of volume up not seen")!=std::string::npos,"near the top: a hold of up not seen, in the menu's description");
         m.setNotice(Notice::DownHoldNotSeen);
         check(describe(m.view()).find("notice: a hold of volume down not seen")!=std::string::npos,"near the bottom: a hold of down not seen");
+    }
+    // 20. Round 10, REVIEW-c9 point 5: the computer's key held with no release (the channel stays open) keeps the menu
+    // only until its hold acted; a release after a hold starts the five seconds again (the Android arm's bc6a6b6).
+    {
+        Fake s;Menu m;m.attach(&s);double t=140;
+        press(m,Key::Up,t,Way::Computer);press(m,Key::Down,t,Way::Computer); // Open, brightness marked.
+        const double down=t;m.keyDown(Way::Computer,Key::Up,down);
+        for(double x=down;x<=down+HoldSeconds+CloseSeconds-0.05;x+=0.05)m.tick(x);
+        check(m.view().page==Page::Brightness,"held: brightness chosen at 0.5 s; its page still up 4.95 s later, the key still down");
+        m.tick(down+HoldSeconds+CloseSeconds+0.01);
+        check(!m.open(),"5 s after the hold, no release: closed by itself");
+        Fake r;Menu n;n.attach(&r);t=200;
+        press(n,Key::Up,t,Way::Controller);press(n,Key::Down,t,Way::Controller);hold(n,Key::Up,t,Way::Controller); // The brightness page.
+        const double d=t;n.keyDown(Way::Controller,Key::Up,d);n.tick(d+HoldSeconds);n.keyUp(Way::Controller,Key::Up,d+3);
+        n.tick(d+HoldSeconds+CloseSeconds+0.1);
+        check(n.open(),"a hold of up released 2.5 s after it acted: the five seconds start again at the release");
+        n.tick(d+3+CloseSeconds);
+        check(!n.open(),"and end 5 s after it");
+    }
+    // 21. Round 10, REVIEW-c9 point 6 (a): a cancelled key makes no action and leaves the menu where it is, its five
+    // seconds as they were before the key went down (the Android arm's previousExpiry).
+    {
+        Fake s;Menu m;m.attach(&s);double t=230;
+        press(m,Key::Up,t,Way::Computer);const double last=t-0.3;
+        m.keyDown(Way::Computer,Key::Down,last+4.0);m.cancel(Way::Computer,Key::Down);
+        m.tick(last+4.5);
+        check(m.open() && m.view().marked==Entry::Recenter,"a key cancelled 4 s after the last: no action, the menu where it was");
+        m.tick(last+CloseSeconds);
+        check(!m.open(),"and it closes 5 s after the last key, as if the cancelled key had never gone down");
+    }
+    // 22. Round 10, REVIEW-c9 point 6 (b): a second key of the same way while one is down is not taken (the Android
+    // arm's ViewerInputs); the first key goes on.
+    {
+        Fake s;Menu m;m.attach(&s);double t=250;
+        press(m,Key::Up,t,Way::Controller); // Open, recenter marked.
+        m.keyDown(Way::Controller,Key::Up,t);m.keyDown(Way::Controller,Key::Down,t+0.1);m.keyUp(Way::Controller,Key::Down,t+0.2);
+        check(m.view().marked==Entry::Recenter && logged(s,"a second key of the phone's game controller (down) is not taken: its other key is down"),
+              "the controller's down pressed while its up is down: not taken (the mark stays), and the log says so");
+        m.keyUp(Way::Controller,Key::Up,t+0.3);
+        check(m.view().marked==Entry::Brightness,"the up released before its hold: its press (the mark moves)");
+    }
+    // 26. Continuation 12, settled point 1: Recenter chosen while head tracking is not active does not recenter: the menu
+    // closes, the band's own first line for that state (the screen's code for it) shows in the menu's place in both eyes
+    // for 5 s, and the log keeps one line with the state. The menu opens again at the next key, the line going, and
+    // Brightness works.
+    {
+        Fake s;s.answer={false,4,"pose state 5/11, the pose channel's client closed"};Menu m;m.attach(&s);double t=300;
+        const auto now=[&]{return s.shown.empty()?std::string():describe(s.shown.back());};
+        press(m,Key::Up,t);
+        const double down=t;m.keyDown(Way::Controller,Key::Up,down);m.tick(down+HoldSeconds);
+        const auto refusals=std::count_if(s.lines.begin(),s.lines.end(),[](const std::string& l){return l.find("recenter chosen, not requested: head tracking is not active (pose state 5/11")!=std::string::npos;});
+        check(s.recenters==1 && !m.open() && m.view().refused && m.view().line==4,"Recenter chosen, refused: the menu closed and the refused line (code 4) shown ("+now()+")");
+        check(refusals==1 && !logged(s,"menu: recenter chosen ("),"the log keeps one line with the state, and no \"recenter chosen\" as if it went");
+        m.keyUp(Way::Controller,Key::Up,down+0.6);
+        m.tick(down+HoldSeconds+CloseSeconds-0.05);
+        check(m.view().refused && now().find("the refused recenter's line 4 shown")!=std::string::npos,"still shown 4.95 s after it");
+        m.tick(down+HoldSeconds+CloseSeconds);
+        check(!m.view().refused && !m.open() && logged(s,"the refused recenter's line went after 5 s"),"5 s after it the line goes ("+now()+")");
+        t=down+20;press(m,Key::Up,t);press(m,Key::Down,t);hold(m,Key::Up,t);press(m,Key::Up,t);
+        check(m.view().page==Page::Brightness && near(s.screen,0.5),"after it, the menu opens and Brightness works (47% to 50%)");
+        Fake r;r.answer={false,2,"pose state 2/0, the computer has not selected the stream yet"};Menu n;n.attach(&r);double u=400;
+        press(n,Key::Up,u);hold(n,Key::Up,u);
+        check(n.view().refused && !n.open(),"refused again");
+        press(n,Key::Down,u);
+        check(n.open() && !n.view().refused && !r.shown.back().refused,"a key within the 5 s opens the menu, and the line goes (the box takes its place)");
+        Fake q;Menu o;o.attach(&q);double v=500;
+        press(o,Key::Up,v);hold(o,Key::Up,v);
+        check(q.recenters==1 && !o.view().refused && logged(q,"menu: recenter chosen ("),"answered requested: the request goes, no line (as before)");
+    }
+    // 27. Continuation 12, settled point 2: the session ended (Cause::Ended), the first volume touch goes back, once, as Go
+    // back does; a controller's or the computer's key does not, nor does any key while the menu is suspended for another
+    // cause.
+    {
+        Fake s;Menu m;m.attach(&s);
+        m.suspend(Cause::Ended,"the tracked session ended");
+        m.keyDown(Way::Controller,Key::Up,600);m.keyUp(Way::Controller,Key::Up,600.1);
+        m.keyDown(Way::Computer,Key::Down,600.2);m.keyUp(Way::Computer,Key::Down,600.3);
+        check(s.backs==0,"the session ended: the controllers' keys do not go back");
+        check(!m.begin(Way::Volume,Key::Down,601) && s.backs==1 && logged(s,"menu: the session ended: volume down goes back, as Go back does"),"a volume touch goes back, and the log says so");
+        m.begin(Way::Volume,Key::Up,601.5);
+        check(s.backs==1 && !m.open(),"a second touch: nothing more (the screen is going)");
+        Fake p;Menu n;n.attach(&p);
+        n.suspend(Cause::Picture,"the picture stopped");n.begin(Way::Volume,Key::Up,602);
+        n.suspend(Cause::Question,"a question holds the screen");n.begin(Way::Volume,Key::Up,603);
+        check(p.backs==0,"the picture stopped, or a question: a volume touch does not go back");
+    }
+    // 25. Round 11, step 1: round 9's cut refused-touch-silent stayed green on 55305723, because the volume keys tell no
+    // press for a touch the menu did not take (round 10) before the menu's own guard. The guard's own row: a touch refused
+    // at begin() and told a press and a hold anyway does nothing.
+    {
+        Fake s;Menu m;m.attach(&s);
+        m.keyDown(Way::Controller,Key::Up,280);
+        check(!m.begin(Way::Volume,Key::Down,280.1),"the controller's key is down: the volume's touch is not taken");
+        m.pressed(Way::Volume,Key::Down,280.2);m.held(Way::Volume,Key::Down,280.3);
+        check(!m.open() && s.shown.size()==1,"told a press and a hold anyway: nothing happens, the menu stays closed");
     }
     std::printf(failures?"osd menu: %d checks failed\n":"osd menu: all checks passed\n",failures);
     return failures?1:0;

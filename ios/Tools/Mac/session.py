@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build the pinned iPhone sources on a Mac; optionally sign and install over USB.
+"""Build the pinned iPhone sources on a Mac; optionally sign and install over USB; or copy Flat Headset's log from the phone.
 
 No credentials are accepted. Add the account in Xcode itself before a signed run.
 Logs and provisioning results stay in the private session directory on the Mac.
+--logs copies Flat Headset's two log files, and nothing else of the phone, over its cable into a new folder of that directory with
+the USB tool a session already built there; it fetches, builds and installs nothing.
 """
 import argparse
 from datetime import datetime, timezone
@@ -26,7 +28,8 @@ class Stop(Exception):
     pass
 
 
-def run(argv, *, cwd=None, log=None, quiet=False, failure=None):
+def run(argv, *, cwd=None, log=None, quiet=False, failure=None, masked=None):
+    """MASKED (the phone's identifier and name): the tool's output is masked before LOG keeps it, and added to LOG."""
     if failure is None:
         failure = f'{Path(str(argv[0])).name} failed; ' + (f'inspect {Path(log).name} and retry.' if log else 'check this tool and the private session directory, then retry.')
     try:
@@ -35,7 +38,10 @@ def run(argv, *, cwd=None, log=None, quiet=False, failure=None):
                                 stderr=subprocess.DEVNULL if quiet else subprocess.PIPE, timeout=3600)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Stop(failure) from error
-    if log:
+    if log and masked is not None:
+        with Path(log).open('a', encoding='utf-8') as kept:
+            kept.write(mask((result.stdout or b'').decode('utf-8', errors='replace') + (result.stderr or b'').decode('utf-8', errors='replace'), masked))
+    elif log:
         Path(log).write_bytes(result.stdout + result.stderr)
     if result.returncode:
         raise Stop(failure)
@@ -186,6 +192,116 @@ def check_phone(installer):
     return uid
 
 
+LOG_APP = 'org.sparkyos.flatheadset'
+LOG_FILES = ('flat-headset.log', 'flat-headset.previous.log')
+LOG_TAIL = 20
+# What --logs prints, and the tool's output it keeps (phone-logs-copy.log), is masked: the phone's identifier and name,
+# addresses, hardware identifiers, mail addresses. The two copied logs are kept as the phone wrote them, in the private
+# session directory.
+MASKS = [
+    (re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+'), '[address]'),
+    (re.compile(r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b'), '[identifier]'),
+    (re.compile(r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}\b'), '[identifier]'),
+    (re.compile(r'(?<![\w-])_?[0-9A-Fa-f]{8}_[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4}_[0-9A-Fa-f]{12}_?(?![\w-])'), '[identifier]'),
+    (re.compile(r'\b[0-9A-Fa-f]{24,}\b'), '[identifier]'),
+    (re.compile(r'\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,}\b'), '[identifier]'),
+    (re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b'), '[address]'),
+    (re.compile(r'(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{0,4}(?:%[\w.]+)?(?![\w:])'), '[address]'),  # three colons or more: never a clock time
+    # IPv6's short forms with "::" and fewer colons (fe80::1, ::1, ::), a zone too: a clock time has no "::".
+    (re.compile(r'(?<![\w:])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?(?:%[\w.]+)?(?![\w:])'), '[address]'),
+]
+
+
+def mask(text, known=()):
+    for value in sorted({v for v in known if v}, key=len, reverse=True):
+        text = text.replace(value, '[the phone]')
+    for pattern, word in MASKS:
+        text = pattern.sub(word, text)
+    return text
+
+
+def log_phone(events):
+    """The one USB phone to read. No version or Developer Mode check: copying the app's files works while
+    the phone is locked or in a headset session, when those checks fail (skill 3d-to-vr, iPhone arm, trap 13)."""
+    ids = {e['Device']['DeviceIdentifier'] for e in events
+           if e.get('Event') == 'DeviceDetected' and e.get('Interface') == 'USB'
+           and e.get('Device', {}).get('DeviceIdentifier')}
+    if not ids:
+        raise Stop('No phone was found on the cable; connect the phone by its cable, accept Trust on its screen if it asks, and retry.')
+    if len(ids) != 1:
+        raise Stop('More than one device is on a cable; leave only the phone with Flat Headset connected and retry.')
+    return next(iter(ids))
+
+
+def phone_name(events, uid):
+    """The name the phone was given (ios-deploy's DeviceName), masked like its identifier."""
+    for e in events:
+        device = e.get('Device', {})
+        if device.get('DeviceIdentifier') == uid and device.get('DeviceName'):
+            return device['DeviceName']
+    return ''
+
+
+def built_tool(root):
+    """The USB tool a session already built in ROOT (build_installer, in each session- folder): the newest that runs and
+    carries its Developer Mode check. A copy fetches and compiles nothing (row 762i, round 11, settled point 6)."""
+    tools = [p for p in root.glob('session-*/ios-deploy') if p.is_file() and os.access(p, os.X_OK)]
+    for tool in sorted(tools, key=lambda p: p.stat().st_mtime, reverse=True):
+        if b'--check-developer-mode' not in tool.read_bytes():
+            continue
+        try:
+            run([tool, '--version'], quiet=True)
+        except Stop:
+            continue
+        return tool
+    raise Stop(f'The USB tool that a session builds is not in {root}; run the session once with this same --work '
+               '(an --unsigned run is enough: it builds the tool and installs nothing), then retry the copy.')
+
+
+def fetch_logs(installer, work):
+    events = json_events(run([installer, '--detect', '--no-wifi', '--json', '--timeout', '5'],
+        failure='Looking for the phone on the cable failed; connect it by its cable, accept Trust on its screen if it asks, and retry.'))
+    uid = log_phone(events)
+    known = (uid, phone_name(events, uid))
+    staging = work / 'phone-logs-staging'
+    staging.mkdir()
+    try:
+        folder = work / 'phone-logs'
+        folder.mkdir()
+        kept = []
+        for name in LOG_FILES:
+            # The pinned ios-deploy fetches the one file a path names and nothing beside it (ios-deploy.m at its pin:
+            # read_dir calls copy_file_callback once for a path that is not a folder, and copies nothing for a path the
+            # phone does not have), to the same path under --to.
+            run([installer, '--id', uid, '--no-wifi', '--bundle_id', LOG_APP, f'--download=/Documents/{name}', '--to', staging],
+                log=work / 'phone-logs-copy.log', masked=known,
+                failure="Flat Headset's log could not be copied from the phone; check that Flat Headset is installed and the phone is on its cable, then retry.")
+            arrived = sorted(str(p.relative_to(staging)) for p in staging.rglob('*') if p.is_file())
+            if any(a not in [f'Documents/{n}' for n in LOG_FILES] for a in arrived):
+                raise Stop('The copy from the phone brought more than its log; nothing is kept. Inspect phone-logs-copy.log before retrying.')
+            found = staging / 'Documents' / name
+            if found.is_file():
+                shutil.copy2(found, folder / name)
+                kept.append(folder / name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    if not kept or kept[0].name != LOG_FILES[0]:
+        raise Stop('Flat Headset on the phone has no log yet; open Flat Headset once on the phone, then retry.')
+    print("Flat Headset's log, copied from the phone (the phone's identifier is not shown):", folder)
+    if len(kept) == 1:
+        print(f'{LOG_FILES[1]}: none on the phone (it is made only when the log grows past its size).')
+    for path in kept:
+        lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        first = lines[0].split(' ', 1)[0] if lines else '-'
+        last = lines[-1].split(' ', 1)[0] if lines else '-'
+        print(f'{path.name}: {len(lines)} lines, {path.stat().st_size} bytes, from {first} to {last}')
+    lines = kept[0].read_text(encoding='utf-8', errors='replace').splitlines()
+    print(f'The last {min(LOG_TAIL, len(lines))} lines of {LOG_FILES[0]}, with addresses and identifiers masked:')
+    for line in lines[-LOG_TAIL:]:
+        print(mask(line, known))
+    return kept
+
+
 def signing_flags(team, uid, entitlements):
     if not re.fullmatch('[A-Z0-9]{10}', team):
         raise Stop('The Personal Team ID is missing or invalid; copy its ten-character ID from Xcode, not an account name.')
@@ -276,8 +392,24 @@ def main():
     parser.add_argument('--unsigned', action='store_true', help='build only, no account, signing or device access')
     parser.add_argument('--team', help='non-secret ten-character Personal Team ID from Xcode')
     parser.add_argument('--check-host', action='store_true')
+    parser.add_argument('--logs', action='store_true', help="copy Flat Headset's two log files from the phone over its cable, with the USB tool a session built in --work; nothing is fetched, built or installed")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.logs:
+        # Only what a copy needs (round 11, settled point 6): the tool a session built here, the phone on its cable and room
+        # for two logs; no Xcode or build check, no download, no compiler.
+        if args.unsigned or args.team:
+            raise Stop('Copying the log builds and signs nothing; remove --unsigned and --team.')
+        root = args.work.expanduser().resolve()
+        if not root.is_dir():
+            raise Stop(f'{root} is not a session directory; pass the --work the session used.')
+        installer = built_tool(root)
+        # Each log is at most SessionLog::open's limit, 256 KiB, and one line (Session/SessionLog.hpp).
+        if shutil.disk_usage(root).free < 4 * 1024**2:
+            raise Stop('Less than 4 MiB is free for the copy; free space on the Mac before retrying.')
+        work = Path(tempfile.mkdtemp(prefix='logs-', dir=root))
+        fetch_logs(installer, work)
+        return
     host_check()
     if args.check_host:
         return

@@ -66,8 +66,6 @@
 "stereopose_version" = "不支持的姿态版本";
 "stereopose_denied" = "头部跟踪权限被拒绝";
 "stereopose_timing" = "时间同步不可用";
-"stereopose_stale" = "头部朝向已冻结";
-"stereopose_lost" = "头部跟踪已丢失";
 "stereopose_invalid" = "无效的姿态消息";
 "stereopose_recenter" = "请面向前方并重新居中";
 "stereopose_disconnected" = "电脑已断开连接";

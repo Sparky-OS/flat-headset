@@ -66,8 +66,6 @@
 "stereopose_version" = "Version de pose non prise en charge";
 "stereopose_denied" = "Autorisation de suivi refusée";
 "stereopose_timing" = "Synchronisation indisponible";
-"stereopose_stale" = "Orientation figée";
-"stereopose_lost" = "Suivi de tête perdu";
 "stereopose_invalid" = "Message de pose invalide";
 "stereopose_recenter" = "Regardez devant et recentrez";
 "stereopose_disconnected" = "PC déconnecté";

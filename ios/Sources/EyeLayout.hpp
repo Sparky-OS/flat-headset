@@ -16,8 +16,10 @@ enum class EyeElement {
     CodecNotice,     // HEVC not offered, or not usable on this phone: H.264 is shown.
     PoseBand,        // iStereoVR: the head tracking state, its source and rate, and the volume buttons line (round 8).
     Menu,            // iStereoVR's on-screen menu (OsdMenu.hpp): recenter and brightness, only while it is open.
+    EndKeys,         // iStereoVR's end screen (continuation 12, settled point 2): "Press a volume button to go back."
 };
-inline constexpr std::array<EyeElement,5> EyeElements{EyeElement::Status,EyeElement::DecoderQuestion,EyeElement::CodecNotice,EyeElement::PoseBand,EyeElement::Menu};
+inline constexpr std::array<EyeElement,6> EyeElements{EyeElement::Status,EyeElement::DecoderQuestion,EyeElement::CodecNotice,EyeElement::PoseBand,EyeElement::Menu,
+    EyeElement::EndKeys};
 // The element's place inside one eye, in fractions of that eye's width and the panel's height.
 inline EyeRect eyePlace(EyeElement element) {
     switch(element) {
@@ -30,6 +32,9 @@ inline EyeRect eyePlace(EyeElement element) {
         case EyeElement::PoseBand:return {0.03,0.83,0.94,0.17};
         // In the middle of each eye's picture, above the band (round 7; our placement).
         case EyeElement::Menu:return {0.20,0.27,0.60,0.42};
+        // Under the end text (Status ends at 0.72 of the height), above the hand-worked Go back button (from 0.82); one
+        // line at 15 points (our placement).
+        case EyeElement::EndKeys:return {0.06,0.73,0.88,0.08};
     }
     return {};
 }

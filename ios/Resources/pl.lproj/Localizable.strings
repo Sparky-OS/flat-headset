@@ -66,8 +66,6 @@
 "stereopose_version" = "Nieobsługiwana wersja orientacji";
 "stereopose_denied" = "Brak zgody na śledzenie głowy";
 "stereopose_timing" = "Czas orientacji niedostępny";
-"stereopose_stale" = "Orientacja zamrożona";
-"stereopose_lost" = "Utracono śledzenie głowy";
 "stereopose_invalid" = "Nieprawidłowy komunikat orientacji";
 "stereopose_recenter" = "Spójrz przed siebie i wycentruj";
 "stereopose_disconnected" = "Komputer rozłączony";

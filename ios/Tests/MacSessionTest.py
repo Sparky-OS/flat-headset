@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
+import io
+import os
 
 spec = importlib.util.spec_from_file_location('session', Path(__file__).resolve().parents[1] / 'Tools/Mac/session.py')
 m = importlib.util.module_from_spec(spec)
@@ -151,6 +153,168 @@ class SessionTests(unittest.TestCase):
             stack.enter_context(patch.object(m,'run',side_effect=execute))
             m.main()
             phone.assert_not_called();signing.assert_not_called()
+
+    # Copying Flat Headset's log from the phone (row 762i, continuation 10, REVIEW-c9 point 9).
+    LOG_LINES=['2026-12-19T21:37:58Z status: the computer is starting the desktop',
+               '2026-12-19T21:37:58Z head tracking: SELECT epoch=1 source=15 rate=60 mount=1 capabilities=3 (the computer sends menu keys)',
+               '2026-12-19T21:38:41Z volume: step up, 362 ms after the last (to 0.6250, at 176772.818 s)',
+               '2026-12-19T21:38:42Z the journal said 21:37:26.237 and 0.05 of 1/20']
+
+    def test_log_phone_takes_a_locked_phone(self):
+        locked={'Event':'DeviceDetected','Interface':'USB','Device':{'DeviceIdentifier':'fixture-device'}}
+        self.assertEqual(m.log_phone([locked]),'fixture-device')
+        for events, message in [([], 'No phone'), ([dict(self.event(),Interface='WIFI')], 'No phone'),
+                                ([self.event(),self.event('second')], 'More than one')]:
+            with self.subTest(events=len(events)), self.assertRaisesRegex(m.Stop,message): m.log_phone(events)
+
+    def test_mask_keeps_the_log_and_hides_identifiers(self):
+        for line in self.LOG_LINES:
+            self.assertEqual(m.mask(line),line)
+        for secret in ['0123456789abcdef0123456789abcdef01234567','00008030-001A2B3C4D5E802E','12345678-90ab-cdef-1234-567890abcdef',
+                       '_12345678_90ab_cdef_1234_567890abcdef_','192.168.1.20','fe80::1c2b:3a4d:5e6f:7a8b','AA:BB:CC:DD:EE:FF','person@example.org',
+                       'fe80::1','::1','fe80::1%en0','2001:db8::7']:
+            with self.subTest(secret=secret):
+                masked=m.mask(f'2026-12-19T21:37:58Z link to {secret} at 21:37:26')
+                self.assertNotIn(secret,masked)
+                self.assertIn('21:37:26',masked)
+        self.assertEqual(m.mask('phone fixture-device here',('fixture-device',)),'phone [the phone] here')
+        self.assertEqual(m.mask(f"'{self.NAME}' on the cable",('fixture-device',self.NAME)),"'[the phone]' on the cable")
+        for kept in ('flatheadset::osd::Menu at 21:38:28','osd::Menu::tick','std::string'):
+            self.assertEqual(m.mask(kept),kept,'code names and clock times are not addresses')
+
+    NAME="Daniel's iPhone fixture"
+
+    def fetch(self, tmp, files, fail=False, extra=None):
+        """The real run() over a mocked process that does what the pinned ios-deploy does (ios-deploy.m at ed7de779, read in
+        row 762i's continuation 12): download_tree makes the path's folder under --to (mkdirp of its parent) and read_dir
+        copies the one file the path names, printing its path; for a path the phone lacks, AFCFileInfoOpen fails, read_dir
+        returns, nothing is copied and nothing printed, and handle_device ends with exit(0). It also prints a line with the
+        phone's identifier, name and an address."""
+        work=Path(tmp)/'logs-fixture';work.mkdir()
+        commands=[]
+        def execute(argv, **kwargs):
+            argv=[str(x) for x in argv];commands.append(argv)
+            if '--detect' in argv:
+                return subprocess.CompletedProcess(argv,0,json.dumps({'Event':'DeviceDetected','Interface':'USB','Device':{'DeviceIdentifier':'fixture-device','DeviceName':self.NAME}}).encode(),b'')
+            said=f"[....] Using fixture-device (iPhone 8 Plus) a.k.a. '{self.NAME}', link fe80::1%en5 and ::1\n".encode()
+            if fail: return subprocess.CompletedProcess(argv,1,said,b'copy refused')
+            path=next(a for a in argv if a.startswith('--download='))[len('--download='):]
+            target=Path(argv[argv.index('--to')+1])
+            name=path.rsplit('/',1)[-1]
+            (target/'Documents').mkdir(parents=True,exist_ok=True) # mkdirp([targetPath stringByDeletingLastPathComponent])
+            if name in files:
+                (target/'Documents'/name).write_text(files[name]);said+=f'{path}\n'.encode()
+            if extra: (target/'Documents').mkdir(parents=True,exist_ok=True);(target/'Documents'/extra).write_text('{}')
+            return subprocess.CompletedProcess(argv,0,said,b'')
+        output=io.StringIO()
+        with patch.object(m.subprocess,'run',side_effect=execute), redirect_stdout(output):
+            try: kept=m.fetch_logs(Path('/fixture/installer'),work)
+            except m.Stop as error: kept=error
+        return work,commands,output.getvalue(),kept
+
+    def test_fetch_logs_copies_only_the_two_logs(self):
+        log='\n'.join(self.LOG_LINES+['2026-12-19T21:40:00Z linked fixture-device at 192.168.1.20'])+'\n'
+        with tempfile.TemporaryDirectory() as tmp:
+            work,commands,printed,kept=self.fetch(tmp,{'flat-headset.log':log,'flat-headset.previous.log':'2026-12-19T20:00:00Z older\n','.catch-settings.json':'{}'})
+            self.assertEqual([p.name for p in kept],['flat-headset.log','flat-headset.previous.log'])
+            self.assertEqual(sorted(p.name for p in (work/'phone-logs').iterdir()),['flat-headset.log','flat-headset.previous.log'])
+            self.assertEqual((work/'phone-logs/flat-headset.log').read_text(),log)
+            self.assertFalse((work/'phone-logs-staging').exists())
+            copies=commands[1:]
+            self.assertEqual([c[c.index('--bundle_id')+1:] for c in copies],
+                             [['org.sparkyos.flatheadset','--download=/Documents/flat-headset.log','--to',str(work/'phone-logs-staging')],
+                              ['org.sparkyos.flatheadset','--download=/Documents/flat-headset.previous.log','--to',str(work/'phone-logs-staging')]],
+                             'one fetch per log file, by its own path; never the Documents folder')
+            for copy in copies:
+                for flag in ('--no-wifi','--id','fixture-device'): self.assertIn(flag,copy)
+                for flag in ('--upload','--uninstall','--bundle','--debug','--justlaunch','--download=/Documents'): self.assertNotIn(flag,copy)
+            self.assertNotIn('fixture-device',printed)
+            self.assertNotIn('192.168.1.20',printed)
+            self.assertIn('linked [the phone] at [address]',printed)
+            self.assertIn('flat-headset.log: 5 lines',printed)
+            raw=(work/'phone-logs-copy.log').read_text()
+            for secret in ('fixture-device',self.NAME,'fe80::1','::1'):
+                self.assertNotIn(secret,raw,'the tool\'s output kept on the Mac is masked')
+            self.assertIn("a.k.a. '[the phone]'",raw)
+            self.assertIn('/Documents/flat-headset.previous.log',raw)
+
+    def test_fetch_logs_without_previous_or_without_log(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work,_,printed,kept=self.fetch(tmp,{'flat-headset.log':self.LOG_LINES[0]+'\n'})
+            self.assertEqual([p.name for p in kept],['flat-headset.log'])
+            self.assertIn('flat-headset.previous.log: none on the phone',printed)
+        for files, fail in [({'.catch-settings.json':'{}'}, False), ({}, True)]:
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as tmp:
+                work,_,_,kept=self.fetch(tmp,files,fail)
+                self.assertIsInstance(kept,m.Stop)
+                self.assertRegex(str(kept),'could not be copied' if fail else 'no log yet')
+                self.assertFalse((work/'phone-logs-staging').exists())
+                self.assertNotIn('fixture-device',(work/'phone-logs-copy.log').read_text())
+
+    def test_fetch_logs_said_when_the_phone_has_no_previous_log(self):
+        """Continuation 12, settled point 7: the pinned tool exits 0 and copies nothing for a path the phone lacks; the copy
+        goes on with the log it has, says the previous log is not on the phone, and keeps no empty folder."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work,commands,printed,kept=self.fetch(tmp,{'flat-headset.log':'\n'.join(self.LOG_LINES)+'\n'})
+            self.assertNotIsInstance(kept,m.Stop,'a missing previous log is said, not failed')
+            self.assertEqual([p.name for p in kept],['flat-headset.log'])
+            self.assertEqual(len(commands),3,'the previous log was asked for by its own path')
+            self.assertIn('flat-headset.previous.log: none on the phone',printed)
+            self.assertEqual(sorted(p.name for p in (work/'phone-logs').iterdir()),['flat-headset.log'])
+            self.assertFalse((work/'phone-logs-staging').exists())
+
+    def test_readme_says_the_copy_was_never_run_on_a_mac(self):
+        """Continuation 12, settled point 7: the README claims no run it has not had."""
+        text=(Path(__file__).resolve().parents[1]/'README.md').read_text()
+        self.assertNotIn('and works with the phone locked',text)
+        self.assertIn('meant to work with the phone locked',text)
+        self.assertIn('never run on a Mac',text)
+
+    def test_fetch_logs_refuses_anything_else(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work,_,_,kept=self.fetch(tmp,{'flat-headset.log':self.LOG_LINES[0]+'\n'},extra='viewer-profiles.json')
+            self.assertIsInstance(kept,m.Stop)
+            self.assertRegex(str(kept),'more than its log')
+            self.assertFalse((work/'phone-logs-staging').exists())
+
+    def tool(self, folder, runs=True, checked=True, age=0):
+        folder.mkdir(parents=True);tool=folder/'ios-deploy'
+        tool.write_bytes(b'fixture ' + (b'--check-developer-mode' if checked else b'') + (b' runs' if runs else b' broken'))
+        tool.chmod(0o700);os.utime(tool,(1000+age,1000+age));return tool
+
+    def test_built_tool_is_the_sessions_own(self):
+        def execute(argv, **kwargs):
+            return subprocess.CompletedProcess(argv,0 if b'runs' in Path(argv[0]).read_bytes() else 1,b'',b'')
+        with tempfile.TemporaryDirectory() as tmp, patch.object(m.subprocess,'run',side_effect=execute):
+            root=Path(tmp)
+            with self.assertRaisesRegex(m.Stop,'not in .*run the session once with this same --work'): m.built_tool(root)
+            old=self.tool(root/'session-old',age=0)
+            self.tool(root/'session-broken',runs=False,age=10)
+            self.tool(root/'session-unchecked',checked=False,age=20)
+            self.assertEqual(m.built_tool(root),old,'the newest tool that runs and carries its Developer Mode check')
+            new=self.tool(root/'session-new',age=30)
+            self.assertEqual(m.built_tool(root),new)
+
+    def test_logs_option_fetches_and_builds_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+            stack.enter_context(patch.object(m.sys,'argv',['session.py','--work',tmp,'--logs']))
+            host=stack.enter_context(patch.object(m,'host_check'))
+            installer=stack.enter_context(patch.object(m,'build_installer'))
+            tool=stack.enter_context(patch.object(m,'built_tool',return_value=Path('/fixture/session-1/ios-deploy')))
+            logs=stack.enter_context(patch.object(m,'fetch_logs'))
+            others=[stack.enter_context(patch.object(m,name)) for name in ('fetch_repository','check_phone','build_apps','verify_signed')]
+            m.main()
+            tool.assert_called_once();logs.assert_called_once()
+            self.assertEqual(logs.call_args.args[0],Path('/fixture/session-1/ios-deploy'))
+            self.assertTrue(logs.call_args.args[1].name.startswith('logs-'))
+            for other in [host,installer,*others]: other.assert_not_called()
+        for extra in (['--team','TESTTEAM01'],['--unsigned']):
+            with self.subTest(extra=extra), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                stack.enter_context(patch.object(m.sys,'argv',['session.py','--work',tmp,'--logs',*extra]))
+                stack.enter_context(patch.object(m,'host_check'))
+                with self.assertRaisesRegex(m.Stop,'builds and signs nothing'): m.main()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(m.sys,'argv',['session.py','--work',str(Path(tmp)/'none'),'--logs']):
+            with self.assertRaisesRegex(m.Stop,'not a session directory'): m.main()
 
 if __name__ == '__main__':
     print('Authored fixtures only: installation messages below are mocked; no Mac, account or phone is used.', flush=True)

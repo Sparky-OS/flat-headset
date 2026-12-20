@@ -27,10 +27,13 @@ public:
     virtual bool opened(const void* channel,Writer writer);
     virtual void received(const void* channel,const std::uint8_t* data,std::size_t size);
     virtual void closed(const void* channel);
-    // The desktop connected or ended. Connected without a channel for 5 s: "PC pose receiver unavailable".
+    // The desktop connected or ended. Connected without a channel for 5 s: the phone's own Unavailable, "Head tracking
+    // unavailable" (row 762i, continuation 11: both phones say the generic sentence; the computer's TrackerUnavailable
+    // keeps "PC pose receiver unavailable").
     void connected(bool value);
     void setResumed(bool resumed);
-    void requestRecenter();
+    // The person chose Recenter: the live channel's client answers (continuation 12, settled point 1); NoChannel when none.
+    pose::RecenterAnswer requestRecenter();
     // The sensor's queue: the newest reading goes to the live channel's client.
     void offer(const pose::Reading& reading);
     // The session ends: the channel's client and the sensor stop, the worker ends.

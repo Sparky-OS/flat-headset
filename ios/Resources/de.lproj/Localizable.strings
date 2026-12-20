@@ -66,8 +66,6 @@
 "stereopose_version" = "Pose-Version nicht unterstützt";
 "stereopose_denied" = "Kopfverfolgung nicht erlaubt";
 "stereopose_timing" = "Zeitsynchronisierung fehlt";
-"stereopose_stale" = "Kopfausrichtung eingefroren";
-"stereopose_lost" = "Kopfverfolgung verloren";
 "stereopose_invalid" = "Ungültige Pose-Nachricht";
 "stereopose_recenter" = "Geradeaus schauen und zentrieren";
 "stereopose_disconnected" = "PC getrennt";

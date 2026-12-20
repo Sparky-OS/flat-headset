@@ -9,7 +9,10 @@
 // between KRdp and the phone), and with a phone that does not offer them; each session must be the plain run's. What an
 // older phone does with a MENU_KEY a computer sends against the rule, and what KRdp does with one sent to it, are shown.
 // The file also builds against a phone without the menu keys (9fe392d8): every phone there is the old one.
+// Continuation 12, settled point 3: a phone not resumed from SELECT gets KRdp's Error, PeerDisconnected (4/11) 5 s after
+// the session started; the band (as Desktop.mm joins it) says "Head tracking stopped" and the menu still opens.
 #include "../Session/Pose.hpp"
+#include "../Sources/PoseBand.hpp"
 #include "MenuKeyStandIn.hpp"
 #include "MotionFixture.hpp"
 #include "stereotracking/Session.h"
@@ -171,6 +174,67 @@ int main(int argc,char** argv) {
         if(!helloTwo || !noSelect || !status || !pc.closed() || !client.closed() || !saidNoSensor){std::cerr<<"FAIL: HELLO 2 was not answered as a HELLO without bit 0\n";++failures;}
     }
 #endif
+    // Continuation 12, settled point 3: the phone is not resumed from SELECT (the app left for the home screen, say) and
+    // sends no Active; KRdp's session fails with Error, PeerDisconnected 5 s after it started (Session.cpp's tick), while
+    // the RDP session and its picture would go on. The band says "Head tracking stopped", not "PC disconnected"; the
+    // menu still opens, Recenter is refused with that line, Brightness works.
+    {
+        struct BandLabels : PoseBand::Labels {
+            pose::StatusText text=pose::StatusText::Pending;
+            void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
+            void setQuiet(bool) override {}
+        };
+        struct MenuScreen : osd::Screen {
+            PoseBand* band=nullptr;pose::Client* client=nullptr;double value=0.47;int recenters=0;
+            void show(const osd::View&) override {}
+            osd::Recenter recenter() override {++recenters;return band->recenter(client->requestRecenter());}
+            double brightness() override {return value;}
+            void setBrightness(double v) override {value=v;}
+            void log(const std::string&) override {}
+            void goBack() override {}
+        };
+        Consumer consumer;KRdp::TrackingGrant grant;grant.peerToken=42;grant.remoteInputApproved=true;grant.active=std::make_shared<std::atomic_bool>(true);
+        grant.source.source.fill(1);grant.source.session.fill(2);grant.source.lease.fill(3);grant.source.output.fill(4);grant.source.seat="paired-headset";
+        std::deque<std::vector<std::uint8_t>> toPc,toPhone;std::uint64_t phone=5000000000ULL;const std::uint64_t started=phone;
+        st::Session pc(grant,42,{60,15,1},7,consumer,[&](std::span<const uint8_t> b){toPhone.emplace_back(b.begin(),b.end());return true;},phone);
+        test::FixtureSensor sensor(samples);
+        osd::Menu menu;MenuScreen screen;menu.attach(&screen);
+        PoseBand band;BandLabels labels;band.attach(&labels); // As Desktop.mm joins them.
+        std::vector<std::pair<pose::State,pose::Reason>> told;std::uint64_t failedAt=0;bool selected=false;
+        pose::Client client(sensor,[&](const std::vector<std::uint8_t>& m){toPc.push_back(m);return true;},
+            [&](pose::State s,pose::Reason r){told.emplace_back(s,r);band.status(s,r,15,60);},[&]{return phone;},{9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9},{5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5});
+        screen.band=&band;screen.client=&client;
+        client.setResumed(true);client.open();
+        for(int ms=0;ms<7000 && !client.closed();++ms) {
+            phone+=1000000ULL;sensor.feed(client,phone);client.pump();
+            while(!toPc.empty()){auto m=std::move(toPc.front());toPc.pop_front();pc.receive(m,phone);}
+            pc.tick(phone);
+            while(!toPhone.empty()) {
+                auto m=std::move(toPhone.front());toPhone.pop_front();
+                if(m.size()>6 && m[6]==2 && !selected){selected=true;client.setResumed(false);} // Not resumed from SELECT on.
+                if(m.size()>6 && m[6]==6 && !failedAt)failedAt=phone;
+                client.receive(m.data(),m.size(),phone);
+            }
+        }
+        const bool error11=std::any_of(told.begin(),told.end(),[](auto& t){return t.first==pose::State::Error && t.second==pose::Reason::PeerDisconnected;});
+        const double after=failedAt?(failedAt-started)/1e9:0;
+        double t=1;
+        menu.keyDown(osd::Way::Controller,osd::Key::Up,t);menu.keyUp(osd::Way::Controller,osd::Key::Up,t+0.1);t+=0.4;menu.tick(t);
+        const bool opened=menu.open();
+        menu.keyDown(osd::Way::Controller,osd::Key::Up,t);menu.tick(t+0.5);menu.keyUp(osd::Way::Controller,osd::Key::Up,t+0.6);t+=0.9;menu.tick(t);
+        const bool refused=screen.recenters==1 && !menu.open() && menu.view().refused && menu.view().line==static_cast<unsigned>(pose::StatusText::Stopped);
+        for(const auto& [key,held]:{std::pair{osd::Key::Up,false},std::pair{osd::Key::Down,false},std::pair{osd::Key::Up,true},std::pair{osd::Key::Up,false}}) {
+            menu.keyDown(osd::Way::Controller,key,t);if(held)menu.tick(t+0.5);menu.keyUp(osd::Way::Controller,key,t+(held?0.6:0.1));t+=0.9;menu.tick(t);
+        }
+        const bool brightness=menu.view().page==osd::Page::Brightness && screen.value>0.49 && screen.value<0.51;
+        std::cout<<"the phone not resumed from SELECT: KRdp sent "<<(error11?"Error, PeerDisconnected (4/11)":"no 4/11")<<" "<<after<<" s after its session started, its session "
+            <<(pc.closed()?"closed":"open")<<"; the band says "<<(labels.text==pose::StatusText::Stopped?"\"Head tracking stopped\"":labels.text==pose::StatusText::Disconnected?"\"PC disconnected\"":"another line")
+            <<"; the menu "<<(opened?"opens":"does not open")<<", Recenter "<<(refused?"refused with \"Head tracking stopped\"":"not refused with that line")
+            <<", Brightness "<<(brightness?"47% to 50%":"not reached")<<"\n";
+        if(!error11 || after<5.0 || !pc.closed()){std::cerr<<"FAIL: KRdp did not end the pose session with 4/11 after 5 s\n";++failures;}
+        if(labels.text!=pose::StatusText::Stopped){std::cerr<<"FAIL: the computer's 4/11 is not said as \"Head tracking stopped\"\n";++failures;}
+        if(!opened || !refused || !brightness){std::cerr<<"FAIL: after the computer's 4/11 the menu does not open, refuse Recenter with the band's line and set the brightness\n";++failures;}
+    }
     for(const auto& [name,fault,mount]:{std::tuple{"red, KRdp told mounting 3",test::Fault::None,std::uint16_t(3)},
                                          std::tuple{"red, quaternion w first",test::Fault::WFirst,std::uint16_t(1)},
                                          std::tuple{"red, attitude turned reference to device",test::Fault::Inverse,std::uint16_t(1)}}) {

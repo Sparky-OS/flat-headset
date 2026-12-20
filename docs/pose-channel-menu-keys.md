@@ -95,6 +95,16 @@ So the computer sends a key's state when it changes, and nothing else.
 - **No chatter.** The phone's queue takes 16 messages; one more before it has taken them fails the channel.
   A person's key changes never come near that, and an axis must not either: an axis counts as down past half its range and as up below a quarter of it, and a change shorter than 20 ms is not sent.
 
+## What the menu does with the keys, on both phones
+
+The Android arm and the iPhone arm follow the same rules here:
+
+- **A cancelled key makes no action and leaves the menu where it is.** The menu's 5 s count as they were before that key went down.
+- **A second key of the same input while one is held is not taken.** Neither its press nor its release does anything; the first key goes on. A key of another input meanwhile is not taken either.
+- **The brightness stops at 1 %.** The next press up from there gives 10 %.
+
+A key that stays down does not keep the menu up: once its hold acted, the menu closes 5 s after the hold, the key still down, and a release after a hold starts the 5 s again.
+
 ## What the phone refuses
 
 The phone fails the channel with STATUS Error, reason InvalidMessage, as for any message the protocol does not allow, when it receives any of these:

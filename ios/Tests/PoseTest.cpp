@@ -129,6 +129,34 @@ int main(int argc,char** argv) {
         check(statusText(State::Pending,Reason::SensorRestarted)==StatusText::Recenter && statusText(State::Error,Reason::None)==StatusText::Unavailable,"recenter, error");
         check(statusText(State::Unavailable,Reason::TrackerUnavailable)==StatusText::PcMissing && statusText(State::Active,Reason::None)==StatusText::Active,"PC missing, active");
         check(statusText(State::Unavailable,Reason::PeerDisconnected)==StatusText::Disconnected && statusText(State::Stopped,Reason::None)==StatusText::Stopped,"disconnected, stopped");
+        // Continuation 11, settled point 3, and continuation 12, settled points 3 and 5: the pose channel ending while the
+        // session may go on is "Head tracking stopped" (the phone's 5/11, the computer's 4/11); "PC disconnected" only for
+        // the RDP session's end (the phone's 3/11).
+        check(statusText(State::Stopped,Reason::PeerDisconnected)==StatusText::Stopped,"the channel closed (Stopped, PeerDisconnected): head tracking stopped");
+        check(statusText(State::Error,Reason::PeerDisconnected)==StatusText::Stopped,"the computer's Error, PeerDisconnected (no Active within 5 s): head tracking stopped, not \"PC disconnected\"");
+    }
+    // 5b. Continuation 12, settled point 1: what the client answers when the person chooses Recenter, as the Android arm's
+    // StereoPoseController.requestRecenter at 16fde51: not selected yet; the computer's receiver unavailable (3/6, until
+    // another status); requested (the request goes at the next pump); closed. And (settled point 3) a write that fails
+    // says "Head tracking stopped", not "PC disconnected".
+    {
+        Wire w;test::FixtureSensor sensor(samples);bool writes=true;
+        Client c(sensor,[&](const std::vector<std::uint8_t>& m){w.sent.push_back(m);return writes;},[&](State s,Reason r){w.told.push_back({s,r});},[&]{return w.now;},bytes16(0x10),bytes16(0x40));
+        c.setResumed(true);c.open();
+        check(c.requestRecenter()==RecenterAnswer::NotSelected,"before SELECT: not selected, no recenter");
+        auto select=selectFrom(w.sent[0],7);c.receive(select.data(),select.size(),w.now);c.pump();
+        auto unavailable=statusMessage(7,1,State::Unavailable,Reason::TrackerUnavailable);c.receive(unavailable.data(),unavailable.size(),w.now);c.pump();
+        check(c.requestRecenter()==RecenterAnswer::ReceiverUnavailable,"after the computer's 3/6: its receiver is unavailable, no recenter");
+        auto active=statusMessage(7,2,State::Active,Reason::None);c.receive(active.data(),active.size(),w.now);c.pump();
+        const auto before=w.sent.size();
+        check(c.requestRecenter()==RecenterAnswer::Requested,"after the computer's 1/0: requested");
+        c.pump();
+        bool asked=false;for(std::size_t i=before;i<w.sent.size();++i)if(w.sent[i][6]==static_cast<std::uint8_t>(Type::Status) && get(w.sent[i],32,2)==0 && get(w.sent[i],34,2)==10)asked=true;
+        check(asked,"the request went at the next pump (STATUS 0/10)");
+        auto clock=clockRequest(7,3,5);c.receive(clock.data(),clock.size(),w.now);writes=false;c.pump(); // Its answer's write fails.
+        check(c.closed() && !w.told.empty() && w.told.back().first==State::Stopped && w.told.back().second==Reason::PeerDisconnected
+              && statusText(w.told.back().first,w.told.back().second)==StatusText::Stopped,"a write that fails: Stopped, PeerDisconnected, \"Head tracking stopped\"");
+        check(c.requestRecenter()==RecenterAnswer::Closed,"closed: no recenter");
     }
     // 6. The mapping, literal signed axes (mounting 1, looking at the horizon, in the arbitrary frame turned 0):
     // device x down, y east, z south (out of the screen, toward the face looking north): attitude (0.5, 0.5, -0.5, 0.5),
@@ -146,8 +174,8 @@ int main(int argc,char** argv) {
         check(motion::timestampNs(12.5)==12500000000ULL,"seconds since boot to ns");
         for(const auto& s:samples)check(std::fabs(motion::gravityAngle(s.attitude,s.gravity,true))<1e-6,"fixture gravity consistent");
     }
-    // 7. The session's link: one live channel, a second ignored without harming the first, and "PC pose receiver
-    // unavailable" when the desktop connected and no pose channel came within 5 s.
+    // 7. The session's link: one live channel, a second ignored without harming the first, and (continuation 11) "Head
+    // tracking unavailable" when the desktop connected and no pose channel came within 5 s.
     {
         std::atomic<std::uint64_t> now{1000000000ULL};std::mutex m;std::vector<std::pair<State,Reason>> told;std::atomic<int> firstWrites{0},secondWrites{0};
         auto sensor=std::make_shared<test::FixtureSensor>(samples);
@@ -159,7 +187,11 @@ int main(int argc,char** argv) {
         auto request=clockRequest(0,1,5);(void)request;
         check(firstWrites==1 && secondWrites==0 && !link.facts().selected,"HELLO went to the first channel only");
         link.closed(&first);
-        {std::lock_guard<std::mutex> l(m);check(!told.empty() && told.back().second==Reason::PeerDisconnected,"the closed channel is told as PC disconnected");}
+        {std::lock_guard<std::mutex> l(m);check(!told.empty() && statusText(told.back().first,told.back().second)==StatusText::Stopped,
+            "the closed channel: \"Head tracking stopped\", not \"PC disconnected\" (continuation 11)");}
+        check(link.requestRecenter()==RecenterAnswer::Closed,"the closed channel: Recenter answered closed (continuation 12)");
+        link.connected(false);
+        {std::lock_guard<std::mutex> l(m);check(statusText(told.back().first,told.back().second)==StatusText::Disconnected,"the RDP session ended: \"PC disconnected\"");}
         link.stop();
     }
     {
@@ -169,7 +201,9 @@ int main(int argc,char** argv) {
         link.connected(true);now+=4900000000ULL;std::this_thread::sleep_for(std::chrono::milliseconds(30));
         {std::lock_guard<std::mutex> l(m);check(told.size()==1 && told[0].first==State::Pending,"nothing before 5 s");}
         now+=200000000ULL;std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        {std::lock_guard<std::mutex> l(m);check(told.size()==2 && statusText(told[1].first,told[1].second)==StatusText::PcMissing,"no channel 5 s after connecting: PC pose receiver unavailable");}
+        {std::lock_guard<std::mutex> l(m);check(told.size()==2 && statusText(told[1].first,told[1].second)==StatusText::Unavailable,
+            "no channel 5 s after connecting: the generic \"Head tracking unavailable\" (the phone cannot tell why; continuation 11)");}
+        check(link.requestRecenter()==RecenterAnswer::NoChannel,"no channel: Recenter answered no channel (continuation 12)");
         link.stop();
     }
     if(failures){std::cerr<<failures<<" checks failed\n";return 1;}

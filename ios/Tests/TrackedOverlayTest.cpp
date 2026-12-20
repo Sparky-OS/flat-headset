@@ -4,6 +4,9 @@
 #include "../Session/Pose.hpp"
 #include "../Sources/PoseBand.hpp"
 #include <iostream>
+#include <tuple>
+#include <string>
+#include <vector>
 #include <sstream>
 using namespace flatheadset::pose;
 namespace {
@@ -57,6 +60,61 @@ int main() {
             check(!labels.quiet && labels.text==StatusText::Recenter,"the recenter request: drawn, \"Face forward and recenter\"");
             band.status(State::Active,Reason::None,15,60);band.status(State::Unavailable,Reason::PeerDisconnected,15,60);
             check(!labels.quiet && labels.text==StatusText::Disconnected,"a failure after tracking worked: drawn, \"PC disconnected\"");
+        }
+        {
+            // Row 762i, continuation 12, settled points 1, 3 and 5, as the app runs them: Desktop.mm passes each status to
+            // the band's model and nothing else; the menu's Recenter asks the pose channel and the band's model answers
+            // (PoseBand::recenter). The menu is never turned off by the link: after the pose channel closed, the
+            // computer's Error with PeerDisconnected, or no channel, it opens and Brightness works; Recenter is refused
+            // with the band's own first line. "PC disconnected" only when the RDP session ended. Built on 65b5863b with
+            // that tree's join (its Desktop.mm line 270 gave the band the menu), the rows are red by behaviour.
+            struct Screen : flatheadset::osd::Screen {
+                std::vector<flatheadset::osd::View> shown;std::vector<std::string> lines;flatheadset::PoseBand* band=nullptr;
+                flatheadset::pose::RecenterAnswer answer=flatheadset::pose::RecenterAnswer::Requested;double value=0.47;int recenters=0;
+                void show(const flatheadset::osd::View& v) override {shown.push_back(v);}
+                flatheadset::osd::Recenter recenter() override {++recenters;return band->recenter(answer);}
+                double brightness() override {return value;}
+                void setBrightness(double v) override {value=v;}
+                void log(const std::string& line) override {lines.push_back(line);}
+                void goBack() override {}
+            };
+            using flatheadset::osd::Way;using flatheadset::osd::Key;using Answer=flatheadset::pose::RecenterAnswer;
+            const auto press=[](flatheadset::osd::Menu& m,Key k,double& t){m.keyDown(Way::Controller,k,t);m.keyUp(Way::Controller,k,t+0.1);t+=0.4;m.tick(t);};
+            const auto hold=[](flatheadset::osd::Menu& m,Key k,double& t){m.keyDown(Way::Controller,k,t);m.tick(t+0.5);m.keyUp(Way::Controller,k,t+0.6);t+=0.9;m.tick(t);};
+            const std::tuple<State,Reason,Answer,StatusText,const char*> ends[]={
+                {State::Stopped,Reason::PeerDisconnected,Answer::Closed,StatusText::Stopped,"the pose channel closed (5/11)"},
+                {State::Error,Reason::PeerDisconnected,Answer::Closed,StatusText::Stopped,"the computer's Error, PeerDisconnected (4/11): no Active within 5 s"},
+                {State::Unavailable,Reason::None,Answer::NoChannel,StatusText::Unavailable,"no pose channel 5 s after the desktop connected (3/0)"},
+                {State::Unavailable,Reason::TrackerUnavailable,Answer::ReceiverUnavailable,StatusText::PcMissing,"the computer's pose receiver unavailable (3/6)"},
+                {State::Pending,Reason::None,Answer::NotSelected,StatusText::Pending,"the channel open, not selected yet (0/0)"}};
+            for(const auto& [state,reason,answer,text,what]:ends) {
+                Screen screen;flatheadset::osd::Menu menu;menu.attach(&screen);
+                flatheadset::PoseBand band;Labels labels;band.attach(&labels); // As Desktop.mm joins them.
+                screen.band=&band;double t=1;
+                band.status(State::Active,Reason::None,15,60);
+                press(menu,Key::Up,t);const bool opened=menu.open();
+                band.status(state,reason,15,60);screen.answer=answer;
+                check(opened && menu.open() && !menu.suspended() && labels.text==text && !labels.quiet,std::string(what)+": the band says its sentence, the open menu stays open");
+                hold(menu,Key::Up,t);
+                check(screen.recenters==1 && !menu.open() && menu.view().refused && menu.view().line==static_cast<unsigned>(text),
+                      std::string(what)+": Recenter refused, the band's own first line shown (code "+std::to_string(menu.view().line)+")");
+                press(menu,Key::Up,t);press(menu,Key::Down,t);hold(menu,Key::Up,t);press(menu,Key::Up,t);
+                check(menu.view().page==flatheadset::osd::Page::Brightness && screen.value>0.49 && screen.value<0.51,std::string(what)+": the menu opens and Brightness works (47% to 50%)");
+            }
+            {
+                // A later Active (a new channel in the same session): Recenter goes again.
+                Screen screen;flatheadset::osd::Menu menu;menu.attach(&screen);flatheadset::PoseBand band;Labels labels;band.attach(&labels); // As Desktop.mm joins them.
+                screen.band=&band;double t=1;
+                band.status(State::Stopped,Reason::PeerDisconnected,15,60);band.status(State::Active,Reason::None,15,60);
+                press(menu,Key::Up,t);hold(menu,Key::Up,t);
+                check(screen.recenters==1 && !menu.view().refused && !menu.open(),"a new channel's Active after the old one closed: Recenter requested, no line");
+                // The band not yet told the state behind a refusal (statuses reach the screen a moment later): the refusal's
+                // own line, never "Head tracking active".
+                screen.answer=Answer::Closed;press(menu,Key::Up,t);hold(menu,Key::Up,t);
+                check(menu.view().refused && menu.view().line==static_cast<unsigned>(StatusText::Stopped),"refused while the band still reads active: \"Head tracking stopped\", not active");
+            }
+            check(statusText(State::Unavailable,Reason::PeerDisconnected)==StatusText::Disconnected && statusText(State::Error,Reason::PeerDisconnected)==StatusText::Stopped
+                  && statusText(State::Stopped,Reason::PeerDisconnected)==StatusText::Stopped,"\"PC disconnected\" only for the RDP session's end (3/11); 4/11 and 5/11 say \"Head tracking stopped\"");
         }
         {
             flatheadset::PoseBand band;Labels labels;
