@@ -6,7 +6,7 @@
 // repeat apart, which make the very steps his holds began with (a hold, predicted so). Round 9's table walked
 // hypothetical delays and predicted with gap()'s own inequality, so it could only show the code follows itself; it is
 // replaced, not extended, for that reason.
-// His phone (evidence/c10 of the lane, volume_figures_c10.py over his log): first repeat 352, 362 and 373 ms; then
+// His phone (read from his log in round 10 of the lane): first repeat 352, 362 and 373 ms; then
 // changes 17 to 99 ms apart, some carrying two steps; his own presses in the try came 0.87 s apart and slower. Clicks
 // between 0.31 and 0.41 s apart read as a hold (his delay with RepeatTolerance either side): said in the header line, and
 // no row below walks inside that band except the one at his delay.

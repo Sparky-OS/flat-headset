@@ -6,7 +6,7 @@
 // and the menu's parts in its box. The header is new in round 7, so the earlier branch cannot build this test; its red is
 // shown by cutting each rule out of the new code. Round 9's cases (15 to 19) are red on 02818788 by behaviour, built there
 // through Tests/c9-old-shim.hpp of the lane's evidence (the old classes under this round's calls). Round 10's cases (20 to
-// 23, and the changed rows of 5, 7, 10 and 17) are red on fb02db08 by behaviour, built there the same way (evidence/c10).
+// 23, and the changed rows of 5, 7, 10 and 17) are red on fb02db08 by behaviour, built there the same way (the lane's evidence of round 10).
 #include "../Sources/OsdMenu.hpp"
 #include "../Session/Pose.hpp"
 #include <algorithm>

@@ -8,7 +8,7 @@
 // under this round's calls; a timing the old rule cannot take is dropped). Round 10: the default timing is his phone's
 // (VolumeRepeat, measured in the try of 19 December); the cases that test a window his phone does not have run under the
 // stand-in (StandIn, round 8's 0.75 s) and say so. Round 10's cases (20 to 25) are red on fb02db08 by behaviour where they
-// say so, built there the same way (the lane's evidence/c10).
+// say so, built there the same way (the lane's evidence of round 10).
 #include "../Sources/VolumeKeys.hpp"
 #include <algorithm>
 #include <cmath>

@@ -55,10 +55,10 @@ inline Gap gap(double interval,bool repeated,const RepeatTiming& r) {
     if(repeated)return Gap::Later;
     return interval<r.firstEarliest-1e-9?Gap::Sooner:interval>r.firstLatest+1e-9?Gap::Later:Gap::Repeat;
 }
-// iOS's repeat on Daniel's phone (the try of 2026-12-19, build 13, a 1920x1080 panel; evidence/c10 of row 762i, its parser
-// volume_figures_c10.py): the first repeat came 352, 362 and 373 ms after the first step in the three holds where both
-// steps were delivered alone (mean 362 ms); after it, two holds moved 18 and 16 steps in 598 and 573 ms, delivered in 19
-// changes 17 to 99 ms apart (mean 62 ms), seven of them carrying two steps. Two gaps of his are left out, said in the
+// iOS's repeat on Daniel's phone (the try of 2026-12-19, build 13, a 1920x1080 panel; read from his log in round 10 of row
+// 762i): the first repeat came 352, 362 and 373 ms after the first step in the three holds where both steps were delivered
+// alone (mean 362 ms); after it, the long hold of down moved 18 steps in 598 ms and the long hold of up 15 in 570 ms,
+// delivered in 19 changes 17 to 99 ms apart (mean 62 ms), seven of them carrying two steps. Two gaps of his are left out, said in the
 // report: 736 ms was two presses at his own pace (the second read as a hold under the old 0.75 s), and 3 ms two steps
 // delivered together.
 inline constexpr double MeasuredRepeatDelay=0.362;
