@@ -307,11 +307,14 @@ int main(int argc,char** argv) {
     // up, hold up to recenter; open with down, down, hold up for brightness, up three times, hold down back, hold down to
     // close; then a hold of up from 8/16 to the top, which opens the menu; one step below the top it shows that a hold of up
     // is not seen there, at the top that up is not seen (round 9, point 3); down once brings the first notice back, down
-    // again, as the notice asks, takes it away; the menu is left to close by itself. A held button is the rig's stand-in for
-    // iOS's repeat (first after 0.5 s, then every 0.1 s: our assumption, not measured on a phone). The row runs 40 s.
+    // again, as the notice asks, takes it away; the menu is left to close by itself. A held button repeats as iOS did on
+    // Daniel's phone (round 10: the first repeat MeasuredRepeatDelay after the first step, then every MeasuredRepeatCadence;
+    // round 8 had assumed 0.5 s and 0.1 s, which his numbers read as presses). The row runs 40 s.
     struct VolumeStep { double at; int steps; };
-    const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.5,1},{1.6,1},{2.5,-1},{3.5,-1},{4.5,1},{5.0,1},{5.1,1},{6.0,1},{7.0,1},{8.0,1},
-        {9.0,-1},{9.5,-1},{9.6,-1},{10.5,-1},{11.0,-1},{11.1,-1},{12.0,1},{12.5,1},{12.6,1},{12.7,1},{12.8,1},{12.9,1},{13.0,1},{13.1,1},{14.0,-1},{15.0,-1}};
+    const double d=osd::MeasuredRepeatDelay,c=osd::MeasuredRepeatCadence;
+    const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.0+d,1},{1.0+d+c,1},{2.5,-1},{3.5,-1},{4.5,1},{4.5+d,1},{4.5+d+c,1},{6.0,1},{7.0,1},{8.0,1},
+        {9.0,-1},{9.0+d,-1},{9.0+d+c,-1},{10.5,-1},{10.5+d,-1},{10.5+d+c,-1},{12.0,1},{12.0+d,1},{12.0+d+c,1},{12.0+d+2*c,1},{12.0+d+3*c,1},
+        {12.0+d+4*c,1},{12.0+d+5*c,1},{12.0+d+6*c,1},{14.0,-1},{15.0,-1}};
     std::size_t volumeNext=0;double volume=6.0/16;int volumeSteps=0;bool volumeStarted=false;
     // FH_RIG_DECODER_REFUSES=WxH: the rig's decoder stands in for a phone whose decoder takes pictures up to WxH and
     // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run (row 1034).
