@@ -55,19 +55,25 @@ inline constexpr double BrightnessFloor=0.01;
 // end, once from one step short; the line's words change after the first).
 enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
-// and the notice under it. OFF: the link to the computer was lost in this session, so the menu is off until the next
-// Catch (the band's volume line says so); WHY: a key was pressed meanwhile, and the line that says why is shown in the
-// menu's place for CloseSeconds (row 762i, continuation 11, settled point 4).
-struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; bool off=false; bool why=false; };
-inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice && a.off==b.off && a.why==b.why;}
-// What the menu does: draws itself, recenters, reads and sets the screen's brightness, and says each act for the log.
+// and the notice under it. REFUSED (row 762i, continuation 12, settled point 1): Recenter was chosen while head tracking
+// was not active; the menu closed, and the band's own first line for that state (LINE, the screen's code for it: a
+// pose::StatusText) is shown in the menu's place for CloseSeconds.
+struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; bool refused=false; unsigned line=0; };
+inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice && a.refused==b.refused && a.line==b.line;}
+// What the pose channel answers when Recenter is chosen (continuation 12, settled point 1). REQUESTED: the request goes.
+// Otherwise head tracking is not active: LINE is the band's own first line for its state (the screen's code for it) and
+// STATE says that state and why for the log (PoseBand::recenter).
+struct Recenter { bool requested=true; unsigned line=0; std::string state; };
+// What the menu does: draws itself, recenters, reads and sets the screen's brightness, says each act for the log, and
+// (continuation 12, settled point 2) goes back as the Go back button does, once the session ended.
 struct Screen {
     virtual ~Screen()=default;
     virtual void show(const View& view)=0;
-    virtual void recenter()=0;
+    virtual Recenter recenter()=0;
     virtual double brightness()=0;
     virtual void setBrightness(double value)=0;
     virtual void log(const std::string& line)=0;
+    virtual void goBack()=0;
 };
 inline const char* pageName(Page p){return p==Page::Closed?"closed":p==Page::Main?"main":"brightness";}
 inline const char* entryName(Entry e){return e==Entry::Recenter?"recenter":"brightness";}
@@ -86,15 +92,14 @@ inline std::string describe(const View& v) {
     if(v.page==Page::Main)s+=std::string(", ")+entryName(v.marked)+" marked";
     if(v.page==Page::Brightness)s+=", "+std::to_string(static_cast<int>(std::lround(v.brightness*100)))+"%";
     if(v.page!=Page::Closed && v.notice!=Notice::None)s+=std::string(", notice: ")+noticeName(v.notice);
-    if(v.why)s+=", the line why the menu is off shown";
-    else if(v.off)s+=", off until the next Catch";
+    if(v.refused)s+=", the refused recenter's line "+std::to_string(v.line)+" shown";
     return s;
 }
 // The menu. Times are seconds on one steady clock. Either key opens the closed menu, by a press or a hold, and does nothing
 // else with that touch. On the main page: up moves the mark up, down moves it down (both go round); a hold of up chooses
-// the marked entry (recenter: the request goes and the menu closes; brightness: its page); a hold of down closes. On the
-// brightness page: up raises it a step, down lowers it a step, a hold of down goes back to the main page, a hold of up does
-// nothing. Five seconds with no key, open, closes it.
+// the marked entry (recenter: the request goes and the menu closes, or, head tracking not being active, the menu closes and
+// says so; brightness: its page); a hold of down closes. On the brightness page: up raises it a step, down lowers it a
+// step, a hold of down goes back to the main page, a hold of up does nothing. Five seconds with no key, open, closes it.
 // Keys come as down and up (a controller, the computer's MENU_KEY), and the menu tells a press from a hold; or, from a
 // source that can tell them apart only itself (the volume buttons: VolumeKeys.hpp), as a touch that begins and is then
 // told a press or a hold. Each way has its own key state; the way whose key went down first works the menu until its keys
@@ -104,9 +109,12 @@ inline std::string describe(const View& v) {
 // down; a second key of the same way while one is down is not taken; the brightness floor is BrightnessFloor. And
 // (point 5) a key that stays down does not keep the menu up: once its hold acted, the five seconds run from the hold,
 // and a release starts them again.
-// Why the menu cannot be shown now (round 9, settled point 5): each cause is lifted by itself, and the menu is shown again
-// only when none holds.
-enum class Cause : unsigned { Question=1, Picture=2, Link=4, Ended=8 };
+// Why the menu cannot be shown now (round 9, settled point 5), each while the screen shows no picture: a question holds
+// the screen (lifted when it is answered); the picture stopped (Frames::close is final, so never lifted on that screen,
+// whose session is ending); the session ended (continuation 12, settled point 2: a volume button then goes back). The
+// menu is shown again only when none holds. Continuation 12, settled point 1: the link to the computer is not one: the
+// menu opens and Brightness works whatever the pose state, while the screen shows a picture.
+enum class Cause : unsigned { Question=1, Picture=2, Ended=8 };
 // The screen's brightness read back within this of what the menu set is still the menu's (our choice, not measured: how
 // exactly UIScreen gives back a value it was given is for the phone to show; the log has both values).
 inline constexpr double BrightnessSame=0.01;
@@ -116,9 +124,10 @@ public:
     const View& view() const {return view_;}
     bool open() const {return view_.page!=Page::Closed;}
     // A way that tells its keys itself (the volume buttons): a touch of KEY begins at T. False: another way works the menu
-    // now, or the menu cannot be shown, and the touch is not taken.
+    // now, or the menu cannot be shown, and the touch is not taken. Continuation 12, settled point 2: once the session
+    // ended, the first volume touch goes back, as the Go back button does.
     bool begin(Way way,Key key,double t) {
-        if(suspended()){tellWhyOff(way,key,t);return false;}
+        if(suspended()){endedKey(key);return false;}
         auto& k=state(way,key);
         if(k.down)return true;
         if(!claim(way,key))return false;
@@ -174,28 +183,21 @@ public:
     }
     // The person's own brightness while the menu's is in force.
     std::optional<double> ownBrightness() const {return own_;}
-    // Round 8, R7-2: the menu cannot be shown now (the picture stopped, a question holds the screen; round 9: the link to
-    // the computer is lost; the screen ended: CAUSE, and WHY for the log). An open menu closes, a key down is dropped, and
-    // keys do nothing until every cause is lifted, so the menu never stays frozen over the screen.
+    // Round 8, R7-2: the menu cannot be shown now (the picture stopped, a question holds the screen, the screen ended:
+    // CAUSE, and WHY for the log). An open menu closes, a refused recenter's line goes, a key down is dropped, and keys do
+    // nothing until every cause is lifted, so the menu never stays frozen over the screen.
     void suspend(Cause cause,const std::string& why) {
         const unsigned bit=static_cast<unsigned>(cause);
         if(causes_&bit)return;
         const bool was=suspended();causes_|=bit;
         keys_={};owner_.reset();
-        // Continuation 11: the view says the menu is off for the rest of the session, so the band's line can say so.
-        if(cause==Cause::Link)view_.off=true;
+        if(view_.refused){view_.refused=false;if(!open() && screen_)screen_->show(view_);}
         if(open()){set(Page::Closed);say("closed: "+why);}
-        else {
-            if(cause==Cause::Link && screen_)screen_->show(view_);
-            if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
-        }
+        else if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
     }
-    // The link is not lifted (round 10, REVIEW-c9 point 4): once lost, the menu stays suspended whatever state comes
-    // after, until a new session brings a new screen and its own menu.
     void resume(Cause cause,double t) {
         const unsigned bit=static_cast<unsigned>(cause);
         if(!(causes_&bit))return;
-        if(cause==Cause::Link){if(screen_)screen_->log("menu: the link to the computer was lost in this session: the menu stays off until a new session");return;}
         causes_&=~bit;
         if(suspended())return;
         last_=t;
@@ -204,7 +206,7 @@ public:
     bool suspended() const {return causes_!=0;}
     // Keys that come as down and up (a controller, the computer's MENU_KEY): the menu times the hold.
     void keyDown(Way way,Key key,double t) {
-        if(suspended()){tellWhyOff(way,key,t);return;}
+        if(suspended())return;
         auto& k=state(way,key);
         if(k.down)return;
         if(!claim(way,key))return;
@@ -227,10 +229,23 @@ public:
             if(k.down && !k.told && !k.held && t-k.since>=HoldSeconds-1e-9){k.held=true;last_=t;hold(key,t);}
         }
         if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
-        if(view_.why && t-whySince_>=CloseSeconds-1e-9) {
-            view_.why=false;
-            if(screen_){screen_->show(view_);screen_->log("menu: the line why the menu is off went after 5 s");}
+        if(view_.refused && t-refusedAt_>=CloseSeconds-1e-9) {
+            view_.refused=false;
+            if(screen_){screen_->show(view_);screen_->log("menu: the refused recenter's line went after 5 s");}
         }
+    }
+    // Continuation 12, settled point 6: on the brightness page the volume buttons' steps are clicks (VolumeKeys.hpp), and
+    // the third step of one touch iOS is repeating is the hold of down: before it goes back one level, the bar returns
+    // to BAR, the value it had before that touch (and the screen's brightness with it). Only on that page.
+    void restoreBar(double bar) {
+        if(view_.page!=Page::Brightness)return;
+        bar=std::clamp(bar,0.0,1.0);
+        if(screen_) {
+            const double now=std::clamp(screen_->brightness(),0.0,1.0);
+            if(std::fabs(now-bar)>1e-9){set_=bar;screen_->setBrightness(bar);}
+        }
+        view_.brightness=bar;if(screen_)screen_->show(view_);
+        say("the bar back to its value before that touch");
     }
     // The way that works the menu now, if any.
     std::optional<Way> owner() const {return owner_;}
@@ -240,21 +255,19 @@ private:
     View view_;
     std::array<std::array<State,2>,3> keys_{};
     std::optional<Way> owner_;
-    double last_=0,set_=0,whySince_=0;
+    double last_=0,set_=0,refusedAt_=0;
     std::optional<double> own_;
     unsigned causes_=0;
+    bool wentBack_=false;
     static std::size_t index(Key k){return k==Key::Up?0:1;}
-    // Continuation 11, settled point 4: a key that goes down while the menu is off for a lost link shows, in the menu's
-    // place in both eyes, the line that says so and what to do, for CloseSeconds from that key (a later key starts them
-    // again); the log has each. The other causes show their own screen (a question, the session's end) or no picture.
-    void tellWhyOff(Way way,Key key,double t) {
-        if(!view_.off)return;
-        const bool again=view_.why;
-        view_.why=true;whySince_=t;
-        if(!screen_)return;
-        if(!again)screen_->show(view_);
-        screen_->log(std::string("menu: off until the next Catch, the link to the computer having been lost in this session: ")+(key==Key::Up?"up":"down")
-            +" of "+wayName(way)+" shows why for 5 s"+(again?" (again)":""));
+    // Continuation 12, settled point 2: the session ended and the screen keeps its end text; the first touch of a volume
+    // button goes back, as Go back does (once: the screen is leaving). Other causes do nothing. Only begin() reaches it,
+    // which only the volume buttons call; the controllers' keys (keyDown) do nothing while the menu is suspended.
+    void endedKey(Key key) {
+        if(!(causes_&static_cast<unsigned>(Cause::Ended)) || wentBack_ || !screen_)return;
+        wentBack_=true;
+        screen_->log(std::string("menu: the session ended: volume ")+(key==Key::Up?"up":"down")+" goes back, as Go back does");
+        screen_->goBack();
     }
     State& state(Way way,Key key){return keys_[static_cast<std::size_t>(way)][index(key)];}
     static std::string percent(double v){return std::to_string(static_cast<int>(std::lround(v*100)))+"%";}
@@ -312,7 +325,8 @@ private:
         say(step>0?"brightness up":"brightness down");
     }
     void openMain(Key key) {
-        view_.marked=Entry::Recenter;set(Page::Main);
+        // A refused recenter's line still shown goes: the box takes its place.
+        view_.refused=false;view_.marked=Entry::Recenter;set(Page::Main);
         say(std::string("opened with ")+(key==Key::Up?"up":"down"));
     }
     void press(Key key,double) {
@@ -322,12 +336,21 @@ private:
             case Page::Brightness:stepBrightness(key==Key::Up?1:-1);return;
         }
     }
-    void hold(Key key,double) {
+    void hold(Key key,double t) {
         switch(view_.page) {
             case Page::Closed:openMain(key);return;
             case Page::Main:
                 if(key==Key::Down){set(Page::Closed);say("closed with a hold of down");return;}
-                if(view_.marked==Entry::Recenter){set(Page::Closed);say("recenter chosen");if(screen_)screen_->recenter();return;}
+                if(view_.marked==Entry::Recenter) {
+                    const Recenter answer=screen_?screen_->recenter():Recenter{};
+                    if(answer.requested){set(Page::Closed);say("recenter chosen");return;}
+                    // Continuation 12, settled point 1, as the Android arm (StereoPoseController.requestRecenter and the
+                    // reason ViewerMenuView draws at 16fde51): no recenter; the band's own first line for the state is
+                    // shown in both eyes for CloseSeconds, and the menu closes. The log keeps this one line with the state.
+                    view_.refused=true;view_.line=answer.line;refusedAt_=t;set(Page::Closed);
+                    if(screen_)screen_->log("menu: recenter chosen, not requested: head tracking is not active ("+answer.state+"); the band's line for it shown for 5 s, the menu closed");
+                    return;
+                }
                 view_.brightness=screen_?std::clamp(screen_->brightness(),0.0,1.0):0.5;set(Page::Brightness);say("brightness chosen");return;
             case Page::Brightness:
                 if(key==Key::Down){set(Page::Main);say("back with a hold of down");}
@@ -341,9 +364,9 @@ private:
 // The notice, when there is one, is a strip of its own just under the box, as wide, above the band (EyeLayout's band
 // starts at 0.83 of the height; the box ends at 0.69 and the strip at 0.82).
 // Round 11 (settled point 7, text has a floor of 12 points): the strip is as wide as the pose band (EyeLayout's PoseBand,
-// 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. The line why the menu is off
-// fills the box inside its margins.
-struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},why{}; };
+// 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. Continuation 12: the refused
+// recenter's line fills the box inside its margins.
+struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},refused{}; };
 inline Parts parts(const View& view,const EyeRect& box) {
     Parts p;
     const double padX=0.06*box.width,padY=0.07*box.height,x=box.x+padX,w=box.width-2*padX,rowH=(box.height-3*padY)/2;
@@ -355,7 +378,7 @@ inline Parts parts(const View& view,const EyeRect& box) {
     const EyeRect menu=eyePlace(EyeElement::Menu),band=eyePlace(EyeElement::PoseBand);
     const double eye=box.width/menu.width,left=box.x-menu.x*eye;
     p.notice={left+band.x*eye,box.y+1.03*box.height,band.width*eye,0.28*box.height};
-    p.why={x,box.y+padY,w,box.height-2*padY};
+    p.refused={x,box.y+padY,w,box.height-2*padY};
     return p;
 }
 // A game controller as the two keys (the iPhone's way, see above): its Menu button held, with the directional pad's up or

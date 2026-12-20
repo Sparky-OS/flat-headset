@@ -8,7 +8,8 @@
 // under this round's calls; a timing the old rule cannot take is dropped). Round 10: the default timing is his phone's
 // (VolumeRepeat, measured in the try of 19 December); the cases that test a window his phone does not have run under the
 // stand-in (StandIn, round 8's 0.75 s) and say so. Round 10's cases (20 to 25) are red on fb02db08 by behaviour where they
-// say so, built there the same way (the lane's evidence of round 10).
+// say so, built there the same way (the lane's evidence of round 10). Continuation 12's cases (7 and 26 as changed, 28 to
+// 31) are red on 65b5863b by behaviour, built there with the round's shim (the lane's evidence of continuation 12).
 #include "../Sources/VolumeKeys.hpp"
 #include <algorithm>
 #include <cmath>
@@ -23,7 +24,8 @@ void check(bool ok,const std::string& what){std::printf("%s: %s\n",ok?"PASS":"FA
 struct Fake : Screen {
     std::vector<View> shown;int recenters=0;double screen=0.5;std::vector<double> set;std::vector<std::string> lines;
     void show(const View& v) override {shown.push_back(v);}
-    void recenter() override {++recenters;}
+    Recenter recenter() override {++recenters;return {};}
+    void goBack() override {}
     double brightness() override {return screen;}
     void setBrightness(double v) override {screen=v;set.push_back(v);}
     void log(const std::string& line) override {lines.push_back(line);}
@@ -102,7 +104,8 @@ int main() {
     }
     // 7. Round 8's unmeasured rule (the stand-in, any step within 0.75 s is the repeat): two presses closer than that
     // read as one held button. The departure from "single presses" that his phone's numbers end (case 12). Round 10
-    // (REVIEW-c9 point 7, finding 3 of the second reading): every key on every page under it.
+    // (REVIEW-c9 point 7, finding 3 of the second reading): every key on every page under it. Continuation 12, settled
+    // point 6: except on the brightness page, where each step is a click (two of down are two clicks, the page stays).
     {
         auto quick=[](VolumeKeys& v,double& now,double& volume,int direction){
             volume+=direction*Step;v.changed(volume,now);run(v,now,now+0.4);volume+=direction*Step;v.changed(volume,now);run(v,now,now+1.5);};
@@ -115,7 +118,10 @@ int main() {
         quick(vb,now,volume,1);
         check(mb.view().page==Page::Brightness && b.recenters==0,"two presses of up 0.4 s apart on the main page, brightness marked: read as a hold (its page opens)");
         quick(vb,now,volume,-1);
-        check(mb.view().page==Page::Main && b.set.empty(),"two presses of down 0.4 s apart on the brightness page: read as a hold of down (back to the main page), the brightness unchanged");
+        check(mb.view().page==Page::Brightness && b.set.size()==2 && std::fabs(b.screen-0.3)<1e-9,
+              "two presses of down 0.4 s apart on the brightness page: two clicks (50% to 40% to 30%), the page stays (continuation 12)");
+        hold(vb,now,volume,-1);
+        check(mb.view().page==Page::Main && std::fabs(b.screen-0.3)<1e-9,"a held down there: back to the main page, the bar as before that touch (30%)");
         quick(vb,now,volume,-1);
         check(!mb.open(),"two presses of down 0.4 s apart on the main page: read as a hold of down (the menu closes)");
     }
@@ -350,18 +356,14 @@ int main() {
         check(m.open() && m.view().marked==Entry::Recenter && s.recenters==0,"his two presses of up 736 ms apart: two presses (the mark goes up and round), no recenter");
     }
     // 26. Round 10, REVIEW-c9 point 5: a volume hold whose touch ends about 1 s after the hold acted starts the five
-    // seconds again at the touch's end, as a release does (the brightness page, where a hold of up does nothing).
+    // seconds again at the touch's end, as a release does. Continuation 12: on the closed menu (a hold opens it and its
+    // further steps do nothing); on the brightness page a held up is clicks now (case 28).
     {
-        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,{});double now=0,volume=0.5;v.start(volume,now);
-        volume+=Step;v.changed(volume,now);run(v,now,1.0);
-        volume-=Step;v.changed(volume,now);run(v,now,2.0);
-        hold(v,now,volume,+1);
-        check(m.view().page==Page::Brightness,"open, Brightness marked, a hold of up: its page");
-        volume=0.1;v.start(volume,now,"the test reads the volume again");
-        for(int i=0;i<18;++i){if(i)run(v,now,now+(i==1?MeasuredRepeatDelay:MeasuredRepeatCadence));volume+=Step;v.changed(volume,now);}
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,{});double now=0,volume=0.1;v.start(volume,now);
+        for(int i=0;i<18;++i){if(i)run(v,now,now+(i==1?MeasuredRepeatDelay:MeasuredRepeatCadence));volume+=Step/2;v.changed(volume,now);}
         const double ended=now+VolumeRepeat.nextLatest+DeliveryMargin;
         run(v,now,ended+CloseSeconds-0.1);
-        check(m.open() && m.view().page==Page::Brightness,"a hold of up that acted at 0.5 s and ended at 1.5 s: its page still up 4.9 s after the end");
+        check(m.open() && m.view().page==Page::Main,"a hold of up that acted at 0.5 s (the menu opened) and ended at 1.5 s: still open 4.9 s after the end");
         run(v,now,ended+CloseSeconds+0.1);
         check(!m.open(),"and closed 5 s after the touch's end");
     }
@@ -373,8 +375,8 @@ int main() {
         volume+=0.1;v.changed(volume,now);run(v,now,now+1.2);
         check(!m.open() && !v.stepLearned() && has(log,"more than one step"),"a first change of 0.1, no step learned yet: no key, nothing learned");
         volume+=0.1;v.changed(volume,now);run(v,now,now+1.2);
-        check(m.open() && v.stepLearned() && std::fabs(v.step()-0.1)<1e-6 && has(log,"volume: the phone's step is 0.1000"),
-              "a second equal change: the step 0.1 is learned and the change is a press (the menu opens)");
+        check(m.open() && v.stepProvisional() && std::fabs(v.step()-0.1)<1e-6 && has(log,"volume: the phone's step is 0.1000"),
+              "a second equal change: the step 0.1 is taken for now (continuation 12, settled point 8) and the change is a press (the menu opens)");
         volume-=0.1;v.changed(volume,now);run(v,now,now+1.2);
         check(m.view().marked==Entry::Brightness,"then one change of 0.1 is a press (the mark moves)");
         for(int i=0;i<3;++i){if(i)run(v,now,now+(i==1?MeasuredRepeatDelay:MeasuredRepeatCadence));volume+=0.1;v.changed(volume,now);}
@@ -388,6 +390,82 @@ int main() {
         Fake e;Menu me;me.attach(&e);VolumeKeys ve(me,nullptr);double te=0,vol=0.8;ve.start(vol,te);
         vol+=0.1;ve.changed(vol,te);run(ve,te,te+1.2);vol=1.0;ve.changed(vol,te);run(ve,te,te+1.2);
         check(!me.open() && !ve.stepLearned(),"two equal changes of 0.1, the second ending at the top: nothing learned, no key");
+    }
+    // 28. Continuation 12, settled point 6 ("inside the brightness sub menu, a bar is shown and clicks adjust it"; "by
+    // clicks I mean single presses on volume plus and volume down"): on the brightness page five presses of up at three a
+    // second are five clicks, and five of down five clicks, on his phone's numbers.
+    {
+        Fake s;s.screen=0.47;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});
+        double now=0,volume=0.5;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);
+        check(m.view().page==Page::Brightness && s.set.empty(),"the brightness page, at the screen's 47%");
+        const auto three=[&](int direction){for(int i=0;i<5;++i){volume+=direction*Step;v.changed(volume,now);run(v,now,now+1.0/3);}run(v,now,now+1.0);};
+        three(+1);
+        check(s.set.size()==5 && std::fabs(s.screen-0.9)<1e-9,"five presses of up 333 ms apart: five clicks, 47% to 90% (got "+std::to_string(s.set.size())+" sets, "+std::to_string(s.screen)+")");
+        three(-1);
+        check(s.set.size()==10 && std::fabs(s.screen-0.4)<1e-9 && m.view().page==Page::Brightness,"five presses of down 333 ms apart: five clicks, 90% to 40%, the page stays (got "
+              +std::to_string(s.set.size())+" sets, "+std::to_string(s.screen)+")");
+        check(has(log,"volume: a click of up on the brightness page (step 2 of its touch)"),"the log names each click and its place in its touch");
+    }
+    // 29. Continuation 12, settled point 6: a held down on the brightness page: its first two steps are clicks, its third
+    // is the hold, which goes back one level with the bar as before that touch; a held up is a click at every step.
+    {
+        Fake s;s.screen=0.47;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});
+        double now=0,volume=0.5;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);
+        press(v,now,volume,1);press(v,now,volume,1);
+        check(std::fabs(s.screen-0.6)<1e-9,"two clicks of up: 60%");
+        hold(v,now,volume,-1,6);
+        check(m.view().page==Page::Main && m.view().marked==Entry::Brightness && std::fabs(s.screen-0.6)<1e-9 && std::fabs(s.set.back()-0.6)<1e-9,
+              "a held down (six steps): back to the main page, the screen and the bar at 60% as before that touch (got "+std::to_string(s.screen)+")");
+        check(has(log,"the third step of one touch of down on the brightness page, iOS repeating it: the hold") && has(s.lines,"menu: the bar back to its value before that touch"),
+              "the log says the hold and the bar");
+        hold(v,now,volume,1,2);
+        check(m.view().page==Page::Brightness,"its page again");
+        volume=0.2;v.start(volume,now,"the test reads the volume again");
+        hold(v,now,volume,1,4);
+        check(m.view().page==Page::Brightness && std::fabs(s.screen-1.0)<1e-9,"a held up (four steps, his repeat): four clicks, 60% to 100%, the page stays");
+        // His phone delivered two steps in one change inside a hold (round 10): each is a click there too.
+        volume=0.5;v.start(volume,now,"the test reads the volume again");
+        for(int i=0;i<4;++i)press(v,now,volume,-1);
+        check(std::fabs(s.screen-0.6)<1e-9,"four clicks of down: 60%");
+        const double first=now;volume+=Step;v.changed(volume,now);run(v,now,first+MeasuredRepeatDelay);volume+=Step;v.changed(volume,now);
+        run(v,now,now+MeasuredRepeatCadence);volume+=2*Step;v.changed(volume,now);run(v,now,now+1.2);
+        check(m.view().page==Page::Brightness && std::fabs(s.screen-1.0)<1e-9,"a held up whose iOS delivered two steps together: four clicks, 60% to 100% (got "+std::to_string(s.screen)+")");
+    }
+    // 30. Continuation 12, settled point 6: on the brightness page a hold of down needs three steps of room, so the notice
+    // says it from less than three steps above the bottom there, and from less than two elsewhere.
+    {
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);
+        check(m.view().page==Page::Brightness,"the brightness page");
+        volume=2.5*Step;v.start(volume,now,"the test reads the volume again");run(v,now,now+0.1);
+        check(v.notice()==Notice::DownHoldNotSeen,"2.5 steps above the bottom on the brightness page: a hold of down not seen (it needs three)");
+        m.keyDown(Way::Controller,Key::Down,now);run(v,now,now+0.6);m.keyUp(Way::Controller,Key::Down,now);run(v,now,now+0.1);
+        check(m.view().page==Page::Main && v.notice()==Notice::None,"the same volume on the main page: no notice (two steps are enough there)");
+    }
+    // 31. Continuation 12, settled point 8: a coarse step is not taught by two-step deliveries. Start at 0.5, two isolated
+    // changes of 0.10 (his phone's two steps of 0.05 delivered together), then presses of 0.05: the step ends at 0.05, and
+    // no notice says a hold is not seen where it is.
+    {
+        Fake s;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});
+        double now=0,volume=0.5;v.start(volume,now);
+        for(int i=0;i<2;++i){volume+=0.10;v.changed(volume,now);run(v,now,now+2.0);}
+        check(std::fabs(v.step()-0.10)<1e-6 && !v.stepLearned(),"two isolated changes of 0.10: a step of 0.10 for now, not learned");
+        for(int i=0;i<3;++i){volume+=0.05;v.changed(volume,now);run(v,now,now+1.2);}
+        check(std::fabs(volume-0.85)<1e-9 && std::fabs(v.step()-0.05)<1e-6 && v.stepLearned() && !v.stepProvisional(),"then presses of 0.05: the step is 0.05 (got "+std::to_string(v.step())+")");
+        check(v.notice()==Notice::None,"at 0.85, three steps of 0.05 below the top: no notice (a hold of up is seen)");
+        check(has(log,"the phone's step is 0.0500, smaller than the one taken for now"),"the log says the finer step");
+        volume+=0.05;v.changed(volume,now);run(v,now,now+1.2);
+        check(v.notice()==Notice::None,"at 0.90, two steps below the top: no notice");
+        volume+=0.05;v.changed(volume,now);run(v,now,now+1.2);
+        check(v.notice()==Notice::UpHoldNotSeen,"at 0.95, one step below the top: a hold of up not seen (true)");
+        // More isolated changes of the size taken for now confirm nothing: four of 0.10, then presses of 0.05.
+        Fake f;Menu mf;mf.attach(&f);VolumeKeys vf(mf,nullptr);double tf=0,vol=0.3;vf.start(vol,tf);
+        for(int i=0;i<4;++i){vol+=0.10;vf.changed(vol,tf);run(vf,tf,tf+2.0);}
+        check(std::fabs(vf.step()-0.10)<1e-6 && vf.stepProvisional() && !vf.stepLearned(),"four isolated changes of 0.10: still a step of 0.10 for now, never learned from them");
+        for(int i=0;i<2;++i){vol+=0.05;vf.changed(vol,tf);run(vf,tf,tf+1.2);}
+        check(std::fabs(vol-0.8)<1e-9 && std::fabs(vf.step()-0.05)<1e-6 && vf.stepLearned() && vf.notice()==Notice::None,"then two presses of 0.05: the step is 0.05, no notice at 0.80");
     }
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"volume keys: all checks passed");
     return failures?1:0;

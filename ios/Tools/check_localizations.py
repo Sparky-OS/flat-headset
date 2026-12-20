@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check every native catalog key and product name; print the per-key coverage table."""
+import argparse
 import json
 from pathlib import Path
 import re
 import sys
+import xml.etree.ElementTree as ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 LANGUAGES = ('en', 'pl', 'pt-BR', 'fr', 'de', 'es', 'ja', 'ko', 'zh-Hans', 'zh-Hant')
@@ -18,9 +20,11 @@ KEYS = {'Localizable.strings': {'pair_in_kdeconnect','viewer_scanned_confirm','v
 # Row 762i, continuation 3: sentences added in English only. The translation lane adds them to the other nine catalogs
 # and moves each key from here to KEYS. The app reads them through FHText (Sources/Text.h), which shows the English
 # sentence until the person's catalog has the key, never the key's name.
-ENGLISH_ONLY = {'custom_curve', 'custom_curve_beyond_inward', 'custom_curve_beyond_outward', 'custom_curve_end_inward', 'custom_curve_end_outward', 'custom_curve_inward', 'custom_curve_outward', 'custom_default_name', 'custom_file_unreadable', 'custom_full', 'custom_leave', 'custom_leave_question', 'custom_missing', 'custom_name', 'custom_name_invalid', 'custom_name_note', 'custom_other_orientation', 'custom_other_panel', 'custom_other_phone', 'custom_place_button', 'custom_place_help', 'custom_profile_number', 'custom_profile_skipped', 'custom_profile_unusable', 'custom_profiles_skipped_more', 'custom_reason_beyond', 'custom_reason_curve', 'custom_reason_entries', 'custom_reason_entry_deep', 'custom_reason_entry_json', 'custom_reason_entry_large', 'custom_reason_file_folder', 'custom_reason_file_json', 'custom_reason_file_json_at', 'custom_reason_file_large', 'custom_reason_file_newer', 'custom_reason_file_profiles', 'custom_reason_file_text', 'custom_reason_file_unopened', 'custom_reason_name', 'custom_reason_orientation', 'custom_reason_panel', 'custom_reason_phone', 'custom_reason_phone_long', 'custom_reason_room', 'custom_reason_save_large', 'custom_reason_twice', 'custom_reason_write', 'custom_replace', 'custom_replace_action', 'custom_reset_note', 'custom_save', 'custom_save_failed', 'custom_save_no_folder', 'custom_save_refused', 'custom_scene_button', 'custom_scene_help', 'custom_stay', 'osd_brightness', 'osd_brightness_level', 'osd_down_hold_not_seen', 'osd_down_not_seen', 'osd_recenter', 'osd_up_hold_not_seen', 'osd_up_not_seen', 'osd_volume_band', 'osd_volume_unreadable', 'osd_menu_off_link', 'session_asking', 'session_no_answer', 'stereopose_no_fresh_pose', 'stereopose_no_fresh_pose_off', 'viewer_custom', 'viewer_fit_align', 'viewer_fit_note_own'}
+ENGLISH_ONLY = {'custom_curve', 'custom_curve_beyond_inward', 'custom_curve_beyond_outward', 'custom_curve_end_inward', 'custom_curve_end_outward', 'custom_curve_inward', 'custom_curve_outward', 'custom_default_name', 'custom_file_unreadable', 'custom_full', 'custom_leave', 'custom_leave_question', 'custom_missing', 'custom_name', 'custom_name_invalid', 'custom_name_note', 'custom_other_orientation', 'custom_other_panel', 'custom_other_phone', 'custom_place_button', 'custom_place_help', 'custom_profile_number', 'custom_profile_skipped', 'custom_profile_unusable', 'custom_profiles_skipped_more', 'custom_reason_beyond', 'custom_reason_curve', 'custom_reason_entries', 'custom_reason_entry_deep', 'custom_reason_entry_json', 'custom_reason_entry_large', 'custom_reason_file_folder', 'custom_reason_file_json', 'custom_reason_file_json_at', 'custom_reason_file_large', 'custom_reason_file_newer', 'custom_reason_file_profiles', 'custom_reason_file_text', 'custom_reason_file_unopened', 'custom_reason_name', 'custom_reason_orientation', 'custom_reason_panel', 'custom_reason_phone', 'custom_reason_phone_long', 'custom_reason_room', 'custom_reason_save_large', 'custom_reason_twice', 'custom_reason_write', 'custom_replace', 'custom_replace_action', 'custom_reset_note', 'custom_save', 'custom_save_failed', 'custom_save_no_folder', 'custom_save_refused', 'custom_scene_button', 'custom_scene_help', 'custom_stay', 'osd_brightness', 'osd_brightness_level', 'osd_down_hold_not_seen', 'osd_down_not_seen', 'osd_recenter', 'osd_up_hold_not_seen', 'osd_up_not_seen', 'osd_volume_band', 'osd_volume_unreadable', 'end_press_volume', 'session_asking', 'session_no_answer', 'stereopose_no_fresh_pose', 'stereopose_no_fresh_pose_off', 'viewer_custom', 'viewer_fit_align', 'viewer_fit_note_own'}
 # Row 762i, continuation 11, settled point 3: what the computer reports is said in one wording on both phones. These
 # are the Android arm's English sentences under the same keys (its stereopose_strings.xml, build 13526), word for word.
+# Continuation 12, settled point 10: with --android FILE (that file), each is also read from the Android arm itself and a
+# drift fails; without it the check says that it compared nothing with Android.
 SHARED_WITH_ANDROID = {'stereopose_no_fresh_pose': 'The PC gets no fresh head pose',
                        'stereopose_no_fresh_pose_off': 'The PC gets no fresh head pose; its head tracking is off',
                        'stereopose_unavailable': 'Head tracking unavailable', 'stereopose_stopped': 'Head tracking stopped',
@@ -46,11 +50,36 @@ def read_catalog(path):
     return result
 
 
-def check(root=ROOT):
+def android_strings(path):
+    """The Android arm's English values by key (res/values/*.xml), unescaped as Android resources are (\\' and \\")."""
+    try:
+        tree = ElementTree.parse(path)
+    except ElementTree.ParseError as error:
+        raise ValueError(f'{path}: not a readable Android strings file ({error})') from error
+    values = {}
+    for item in tree.getroot().iter('string'):
+        text = ''.join(item.itertext())
+        values[item.get('name')] = re.sub(r"\\(['\"\\])", r'\1', text)
+    return values
+
+
+def compare_android(english, path):
+    """Continuation 12, settled point 10: each shared sentence, read from the Android arm's own file, equals the iPhone's."""
+    android = android_strings(path)
+    for key in sorted(SHARED_WITH_ANDROID):
+        if key not in android:
+            raise ValueError(f'{path}: the Android arm has no {key}; the shared sentence {english.get(key)!r} cannot be compared')
+        if android[key] != english.get(key):
+            raise ValueError(f'{key}: the iPhone says {english.get(key)!r}, the Android arm ({Path(path).name}) says {android[key]!r}')
+    return len(SHARED_WITH_ANDROID)
+
+
+def check(root=ROOT, android=None):
     english = read_catalog(root / 'Resources' / 'en.lproj' / 'Localizable.strings')
     for key, sentence in SHARED_WITH_ANDROID.items():
         if english.get(key) != sentence:
             raise ValueError(f'en/Localizable.strings: {key} is {english.get(key)!r}; the Android arm says {sentence!r}')
+    compared = compare_android(english, android) if android else 0
     for filename, required in KEYS.items():
         for language in LANGUAGES:
             path = root / 'Resources' / f'{language}.lproj' / filename
@@ -78,11 +107,19 @@ def check(root=ROOT):
             print('| ' + filename + ': ' + key + ' | ' + ' | '.join('yes' for _ in LANGUAGES) + ' |')
     print(f'WAITING: {len(ENGLISH_ONLY)} keys in English only, for the translation lane: {", ".join(sorted(ENGLISH_ONLY))}')
     print(f'PASS: all {sum(map(len, KEYS.values()))} keys in all 10 native catalogs; {len(ENGLISH_ONLY)} in English only, read through FHText')
+    if compared:
+        print(f'PASS: the {compared} sentences shared with the Android arm are the same in {android}')
+    else:
+        print(f'NOTE: compared nothing with Android: the {len(SHARED_WITH_ANDROID)} shared sentences were checked against this file\'s own list only; '
+              'give --android FILE (the Android arm\'s res/values/stereopose_strings.xml) to compare them')
 
 
 if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--android', metavar='FILE', help="the Android arm's res/values/stereopose_strings.xml, to compare the shared sentences")
+    arguments = parser.parse_args()
     try:
-        check()
+        check(android=arguments.android)
     except (OSError, ValueError) as error:
         print(f'FAIL: {error}', file=sys.stderr)
         sys.exit(1)

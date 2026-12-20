@@ -69,16 +69,19 @@ StatusText statusText(State state,Reason reason);
 // Android arm says it: pending, paused, the recenter request, and each failure ("either it works or not and the user
 // must know"). The app's band (Desktop.mm) and the rig's tracked row (Tests/Rig) both decide by this.
 inline bool drawnOverPicture(State state,Reason reason){return statusText(state,reason)!=StatusText::Active;}
-// Round 9 (settled point 5 of continuation 9): the link to the computer is lost. The phone says PeerDisconnected itself
-// when the RDP connection drops (PoseLink::connected(false), State Unavailable: "PC disconnected"), when a write to the
-// channel fails (Client::send, the same), and when the pose channel closes while the picture may go on (PoseLink::closed,
-// State Stopped: "Head tracking stopped", continuation 11). The computer sends it too, as State Error, when the phone's
-// Active status has not come within 5 s of its pose session's start (KRdp's stereotracking Session::tick): "PC
-// disconnected", and the client closes (continuation 11 corrects round 9's "never the computer"). The menu closes at once
-// then, and it stays off until the next Catch whatever state comes after, a new channel in the same session included
-// (round 10, REVIEW-c9 point 4); a key pressed meanwhile shows why (continuation 11, OsdMenu.hpp). PoseBand tells the
-// menu, so the app and the host's tests take one path.
-inline bool linkLost(State,Reason reason){return reason==Reason::PeerDisconnected;}
+// PeerDisconnected (row 762i, continuation 12, settled points 3 and 5): "PC disconnected" only when the RDP session ended
+// (PoseLink::connected(false), State Unavailable). Every other way the pose channel ends while the picture may go on says
+// "Head tracking stopped": the channel closed (PoseLink::closed, State Stopped), a write to it failed (Client::send, State
+// Stopped), and the computer's Error when the phone's Active has not come within 5 s of its pose session's start (KRdp's
+// stereotracking Session::tick, State Error), after which the client closes. None of them turns the menu off: it opens
+// and Brightness works whatever the pose state (settled point 1).
+// What the pose channel answers when the person chooses Recenter (continuation 12, settled point 1), as the Android arm's
+// StereoPoseController.requestRecenter refuses at 16fde51: REQUESTED, the request goes at the worker's next pump; NOCHANNEL,
+// no pose channel was opened yet, or none is live; CLOSED, the channel's client has closed (the channel closed, a write
+// failed, the computer's Error or Stopped, no sensor); NOTSELECTED, the computer has not selected the stream yet;
+// RECEIVERUNAVAILABLE, the computer's last status was Unavailable, TrackerUnavailable (KRdp drops a recenter then).
+enum class RecenterAnswer { Requested, NoChannel, Closed, NotSelected, ReceiverUnavailable };
+const char* recenterAnswerName(RecenterAnswer answer);
 class Client {
 public:
     using Writer=std::function<bool(const std::vector<std::uint8_t>&)>;
@@ -99,7 +102,7 @@ public:
     // One step of the worker: up to sixteen controls, the lifecycle, a recenter request, and at most one pose.
     void pump();
     void setResumed(bool resumed);
-    void requestRecenter();
+    RecenterAnswer requestRecenter();
     // The newest reading, from the sensor's thread; only the newest is kept.
     void offer(const Reading& reading);
     // The channel closed or the session ends: the sensor is released.
@@ -130,7 +133,7 @@ private:
     bool menuKeysSelected_=false;
     std::uint64_t menuKeysReceived_=0;
     std::deque<Control> controls_;
-    bool stopped_=false,selected_=false,resumed_=false,wasResumed_=false,lifecycleChanged_=true,recenterRequested_=false;
+    bool stopped_=false,selected_=false,resumed_=false,wasResumed_=false,lifecycleChanged_=true,recenterRequested_=false,receiverUnavailable_=false;
     bool protocolFailed_=false,sensorRunning_=false,haveIncoming_=false;
     std::atomic<bool> invalidReading_{false};
     Reason protocolReason_=Reason::InvalidMessage;

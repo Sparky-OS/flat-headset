@@ -81,7 +81,8 @@ NSString* noticeText(osd::Notice notice) {
         // Round 11 (settled point 7): the band's text is never drawn under 12 points, the smallest the place pages allow;
         // its sentences are written to fit (the rig's menu pages check them at 12).
         label.font=[UIFont systemFontOfSize:element==EyeElement::PoseBand?12:15];label.adjustsFontSizeToFitWidth=YES;
-        label.minimumScaleFactor=element==EyeElement::PoseBand?1.0:0.5;
+        // Continuation 12: the end screen's line keeps the same floor (12 of 15 points).
+        label.minimumScaleFactor=element==EyeElement::PoseBand?1.0:element==EyeElement::EndKeys?12.0/15.0:0.5;
         _eyes[eye]=label;[self addSubview:label];
     }
     return self;
@@ -109,7 +110,7 @@ NSString* noticeText(osd::Notice notice) {
     UIView* _track[2];
     UIView* _fill[2];
     UILabel* _notice[2];
-    UILabel* _why[2];
+    UILabel* _refused[2];
     osd::View _view;
 }
 static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
@@ -128,19 +129,20 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
         UILabel* notice=[[UILabel alloc] init];notice.textAlignment=NSTextAlignmentCenter;notice.numberOfLines=3;notice.font=[UIFont systemFontOfSize:15];
         notice.adjustsFontSizeToFitWidth=YES;notice.minimumScaleFactor=0.8;notice.textColor=UIColor.whiteColor;
         notice.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];_notice[eye]=notice;[self addSubview:notice];
-        // Continuation 11, settled point 4: why the menu is off, in the box's place, 17 points, never under 12.
-        UILabel* why=[[UILabel alloc] init];why.textAlignment=NSTextAlignmentCenter;why.numberOfLines=0;why.font=[UIFont systemFontOfSize:17];
-        why.adjustsFontSizeToFitWidth=YES;why.minimumScaleFactor=12.0/17.0;why.textColor=UIColor.whiteColor;_why[eye]=why;[self addSubview:why];
+        // Continuation 12, settled point 1: Recenter refused, the band's own first line for the state in the box's place for
+        // 5 s, 17 points, never under 12.
+        UILabel* refused=[[UILabel alloc] init];refused.textAlignment=NSTextAlignmentCenter;refused.numberOfLines=0;refused.font=[UIFont systemFontOfSize:17];
+        refused.adjustsFontSizeToFitWidth=YES;refused.minimumScaleFactor=12.0/17.0;refused.textColor=UIColor.whiteColor;_refused[eye]=refused;[self addSubview:refused];
     }
     return self;
 }
-- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed && !view.why;[self setNeedsLayout];}
+- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed && !view.refused;[self setNeedsLayout];}
 - (void)layoutSubviews {
     [super layoutSubviews];
     const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
     const bool bar=_view.page==osd::Page::Brightness;
-    // Continuation 11: the menu is off and a key asked: only the line why, in the box (the menu itself is closed).
-    const bool why=_view.why && _view.page==osd::Page::Closed;
+    // Continuation 12: Recenter was refused: only the band's line for the state, in the box (the menu itself is closed).
+    const bool refused=_view.refused && _view.page==osd::Page::Closed;
     NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
     for(int eye=0;eye<2;++eye) {
         const auto parts=osd::parts(_view,eyes[eye]);
@@ -151,38 +153,41 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
             row.text=bar?level:(osd::Entries[i]==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
             row.backgroundColor=marked?[UIColor colorWithWhite:1 alpha:0.9]:UIColor.clearColor;
             row.textColor=marked?UIColor.blackColor:UIColor.whiteColor;
-            row.hidden=why || (bar && i==1);
+            row.hidden=refused || (bar && i==1);
         }
         _track[eye].frame=frameOf(parts.track);_fill[eye].frame=frameOf(parts.fill);
-        _track[eye].hidden=why || !bar;_fill[eye].hidden=why || !bar;
-        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=why || _view.notice==osd::Notice::None;
+        _track[eye].hidden=refused || !bar;_fill[eye].hidden=refused || !bar;
+        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=refused || _view.notice==osd::Notice::None;
         _notice[eye].text=noticeText(_view.notice);
-        _why[eye].frame=frameOf(parts.why);_why[eye].hidden=!why;_why[eye].text=FHText(@"osd_menu_off_link");
+        _refused[eye].frame=frameOf(parts.refused);_refused[eye].hidden=!refused;_refused[eye].text=poseText(static_cast<pose::StatusText>(_view.line));
     }
 }
 @end
 
 namespace {
-// What the menu does on the phone: draws itself, asks the pose channel to recenter, reads and sets the screen's
-// brightness (Apple's UIScreen brightness: kept until the phone is locked, then the person's own setting returns), and
-// writes each act to the session's log.
+// What the menu does on the phone: draws itself, asks the pose channel to recenter (the band's model answers for a refusal,
+// continuation 12, settled point 1), reads and sets the screen's brightness (Apple's UIScreen brightness: kept until the
+// phone is locked, then the person's own setting returns), writes each act to the session's log, and goes back as Go
+// back does once the session ended (settled point 2).
 class MenuScreen final : public osd::Screen {
 public:
     // BAND: the band's labels, told the volume's notice so the band says it whenever it speaks (round 9, settled point
-    // 3), and (continuation 11) that the menu is off for a lost link; owned by the same screen, made before this and
-    // destroyed after it.
-    MenuScreen(FHMenuPair* pair,UIView* view,std::shared_ptr<PoseLink> link,std::function<void(const osd::View&)> band)
-        :pair_(pair),view_(view),link_(std::move(link)),band_(std::move(band)){}
+    // 3); MODEL: the band's state; both owned by the same screen, made before this and destroyed after it.
+    MenuScreen(FHMenuPair* pair,UIView* view,std::shared_ptr<PoseLink> link,const PoseBand* model,std::function<void(const osd::View&)> band,std::function<void()> back)
+        :pair_(pair),view_(view),link_(std::move(link)),model_(model),band_(std::move(band)),back_(std::move(back)){}
     void show(const osd::View& view) override {[pair_ showView:view];if(band_)band_(view);}
-    void recenter() override {if(link_)link_->requestRecenter();}
+    osd::Recenter recenter() override {return model_->recenter(link_?link_->requestRecenter():pose::RecenterAnswer::NoChannel);}
     double brightness() override {UIScreen* screen=view_.window.screen;return screen?screen.brightness:0.5;}
     void setBrightness(double value) override {UIScreen* screen=view_.window.screen;if(screen)screen.brightness=value;}
     void log(const std::string& line) override {SessionLog::shared().write(line);}
+    void goBack() override {if(back_)back_();}
 private:
     __weak FHMenuPair* pair_;
     __weak UIView* view_;
     std::shared_ptr<PoseLink> link_;
+    const PoseBand* model_;
     std::function<void(const osd::View&)> band_;
+    std::function<void()> back_;
 };
 // The band's two labels as PoseBand sees them (round 4): its text and its quiet state go to both eyes' labels. Its third
 // line (round 8) is where the person first meets the menu, whenever the band speaks: the volume buttons open it and the
@@ -198,18 +203,15 @@ public:
     void setQuiet(bool quiet) override {pair_.quiet=quiet;}
     void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
     void setNotice(osd::Notice notice){if(notice==notice_)return;notice_=notice;if(shown_)draw();}
-    // Continuation 11: once the link is lost the volume buttons open no menu, so the line says why instead.
-    void setMenuOff(bool off){if(off==menuOff_)return;menuOff_=off;if(shown_)draw();}
 private:
     NSString* volumeLine() const {
-        if(menuOff_)return FHText(@"osd_menu_off_link");
         if(!readable_)return FHText(@"osd_volume_unreadable");
         if(NSString* notice=noticeText(notice_))return notice;
         return FHText(@"osd_volume_band");
     }
     void draw(){pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(text_),poseSource(source_,rate_),volumeLine()];}
     __weak FHEyePair* pair_;
-    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,menuOff_=false;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true;
     osd::Notice notice_=osd::Notice::None;
 };
 // Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
@@ -230,6 +232,10 @@ void* VolumeContext=&VolumeContext;
     FHEyePair* _status;
     FHEyePair* _notice;
     FHEyePair* _band;
+    // Continuation 12, settled point 2: the tracked mode's end screen adds "Press a volume button to go back." in both eyes,
+    // and a volume button then goes back; _leaving: the screen is going (Go back, by hand or by a key, acts once).
+    FHEyePair* _endKeys;
+    BOOL _endByKey, _leaving;
     PoseBand _bandModel;                       // The band's state, kept from the first status on (PoseBand.hpp).
     std::unique_ptr<EyePairLabels> _bandLabels;
     // Round 7, iStereoVR only: the on-screen menu, its view in both eyes, and a game controller as its two keys. Round 8:
@@ -266,8 +272,6 @@ void* VolumeContext=&VolumeContext;
 - (instancetype)initWithFrames:(std::shared_ptr<Frames>)frames decoderChoice:(std::shared_ptr<DecoderChoice>)choice viewer:(std::shared_ptr<const Viewer>)viewer headset:(std::shared_ptr<HeadsetVideo>)headset catchSettings:(const CatchSettings&)settings {
     self=[super initWithNibName:nil bundle:nil];
     if(self){_frames=std::move(frames);_choice=std::move(choice);_viewer=std::move(viewer);_headset=std::move(headset);_settings=settings;}
-    // Continuation 11: the band's model turns the menu off when the link is lost (PoseBand.hpp), before the view loads too.
-    if(self)_bandModel.attachMenu(&_menu);
     return self;
 }
 // The session's own clock (RdpSession marks the connection on it).
@@ -376,7 +380,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _menuPair=[[FHMenuPair alloc] initWithFrame:self.view.bounds];_menuPair.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_menuPair];
     EyePairLabels* labels=_bandLabels.get();
-    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,[labels](const osd::View& view){labels->setNotice(view.notice);labels->setMenuOff(view.off);});
+    __weak FHDesktopController* back=self;
+    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,&_bandModel,[labels](const osd::View& view){labels->setNotice(view.notice);},[back]{[back stopDesktop];});
     _menu.attach(_menuScreen.get());
     _menuKeys=std::make_unique<osd::Controller>(_menu);
     _volumeKeys=std::make_unique<osd::VolumeKeys>(_menu,[](const std::string& line){SessionLog::shared().write(line);});
@@ -421,7 +426,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 }
 // Active again (back from Control Centre, an alert, the app switcher or another app): the volume is read again as the
 // new starting point, so nothing changed meanwhile acts (a touch cut by leaving is dropped).
-- (void)becameActive {if(_volumeKeys && !_failed && _visible)[self observeVolume:"the app is active again"];}
+- (void)becameActive {if(_volumeKeys && (!_failed || _endByKey) && _visible)[self observeVolume:"the app is active again"];}
 // Round 9, settled point 2: no volume change is a key while the app is not active.
 - (void)resignedActive {if(_volumeKeys)_volumeKeys->pause("the app is not active");}
 // An audio route change (headphones in or out, a Bluetooth device): the volume is another route's now, read again as the
@@ -442,7 +447,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     if(!_volumeKeys || !_observingVolume)return;
     const auto type=static_cast<AVAudioSessionInterruptionType>([notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]);
     if(type==AVAudioSessionInterruptionTypeBegan){_volumeKeys->pause("an interruption began");return;}
-    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive && !_failed && _visible)[self observeVolume:"an interruption ended"];
+    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive && (!_failed || _endByKey) && _visible)[self observeVolume:"an interruption ended"];
 }
 // The app was left (Home button, another app): the person's own brightness comes back if it is still the menu's (R7-1,
 // round 9 point 4); the volume is no longer read. FHComputersController calls this before it takes the screen away, so the
@@ -468,18 +473,15 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)endMenu:(const char*)why {
     [_menuTimer invalidate];_menuTimer=nil;
     _menu.suspend(osd::Cause::Ended,why);_menu.giveBack(why);
-    [self stopObservingVolume];
+    [self stopObservingVolume];_endByKey=NO;
 }
 - (void)usePose:(std::shared_ptr<PoseLink>)pose menuKeys:(std::shared_ptr<osd::MessageKeys>)menuKeys {
     _pose=std::move(pose);_messageKeys=std::move(menuKeys);if(self.isViewLoaded)[self addBand];[self activityChanged];
 }
 // Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). The menu recenters
-// (round 8). Kept before the view loads.
+// (round 8). Kept before the view loads. Continuation 12, settled point 1: no pose state turns the menu off; while the
+// screen shows a picture it opens and Brightness works, and Recenter is answered by the band's model (PoseBand::recenter).
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
-    // Round 9, settled point 5: the link to the computer is lost (the connection dropped, the pose channel closed or a
-    // write to it failed): the menu closes at once, not only when the picture's source closes. Round 10 (REVIEW-c9 point
-    // 4): it stays off until a new session, whatever state comes after. Continuation 11: the band's model does it, so
-    // the host's tests run this path (TrackedOverlayTest).
     _bandModel.status(state,reason,source,rate);
 }
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
@@ -528,12 +530,25 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _showedFrame=NO;_metal.hidden=NO;_metal.paused=NO;
     if(!_holdingIdle){_oldIdleDisabled=UIApplication.sharedApplication.idleTimerDisabled;UIApplication.sharedApplication.idleTimerDisabled=YES;_holdingIdle=YES;}
 }
-- (void)stopDesktop {[self.navigationController popViewControllerAnimated:YES];}
-// The session ended: its reason in both eyes, and Go back for the hand once the phone is out of the viewer.
+// Go back, by hand or (continuation 12, settled point 2) by a volume button once the session ended: once.
+- (void)stopDesktop {if(_leaving)return;_leaving=YES;[self.navigationController popViewControllerAnimated:YES];}
+// The session ended: its reason in both eyes, and Go back for the hand once the phone is out of the viewer. Continuation
+// 12, settled point 2: in the tracked mode the screen stays (it is not dismissed) and adds one line in both eyes, "Press a
+// volume button to go back."; the volume is read again and a press of either button does what Go back does (the menu's
+// end key, OsdMenu.hpp). The Flat Headset mode is as before.
 - (void)ended:(NSString*)text {
     _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;
     [self endMenu:"the tracked session ended"];_menuPair.hidden=YES;
     _status.element=EyeElement::Status;_status.hidden=NO;_status.text=text;_back.hidden=NO;_frames->close();[self activityChanged];
+    if(_volumeKeys && !_leaving) {
+        if(!_endKeys) {
+            _endKeys=[[FHEyePair alloc] initWithElement:EyeElement::EndKeys covering:NO];_endKeys.frame=self.view.bounds;
+            _endKeys.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[self.view addSubview:_endKeys];
+        }
+        _endKeys.text=FHText(@"end_press_volume");_endKeys.hidden=NO;_endByKey=YES;
+        SessionLog::shared().write("menu: the session ended; the end screen stays, and a volume button goes back");
+        if(_visible && UIApplication.sharedApplication.applicationState==UIApplicationStateActive)[self observeVolume:"the session ended"];
+    }
 }
 - (void)failWithKey:(NSString*)key {
     if(_failed)return;[self ended:NSLocalizedString(key,nil)];if(self.onStop)self.onStop();

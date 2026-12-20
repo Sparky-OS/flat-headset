@@ -24,7 +24,8 @@ int failures=0;
 void check(bool ok,const std::string& what){std::printf("%s: %s\n",ok?"PASS":"FAIL",what.c_str());if(!ok)++failures;}
 struct Null : Screen {
     void show(const View&) override {}
-    void recenter() override {}
+    Recenter recenter() override {return {};}
+    void goBack() override {}
     double brightness() override {return 0.5;}
     void setBrightness(double) override {}
     void log(const std::string&) override {}

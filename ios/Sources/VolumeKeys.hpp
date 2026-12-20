@@ -30,7 +30,14 @@
 // OneStep sixteenths (0.094) would otherwise have no key at all, every change being "more than one step" (round 11, the
 // reading's owed point): before a step is learned, two changes in a row of the same size larger than that, outside a
 // touch iOS is repeating and not ending at the very top or bottom, teach it; the first of the two is no key, the second
-// is judged as one step.
+// is judged as one step. Continuation 12, settled point 8: such a step is only provisional, because his phone (one
+// twentieth) delivers two steps in one change at times; two one-step changes in a row of the same size, smaller than it,
+// teach the phone's own step, which then holds until the next start.
+// The brightness page (continuation 12, settled point 6: "inside the brightness sub menu, a bar is shown and clicks adjust
+// it"; "by clicks I mean single presses on volume plus and volume down"): a touch that begins there tells each step at once
+// as a click, also while iOS repeats a held button; only the third step of one touch of volume down (a touch iOS is
+// repeating) is the hold, which goes back one level with the bar as it was before that touch. A touch that begins on
+// another page keeps the rule above (round 10).
 // The ends of the range, said truthfully (round 9, settled point 3): at the top, volume up is not seen at all; less than
 // two steps below it, a press of up is seen and a hold is not (a hold is seen only through its second step); the same at
 // the bottom. Said from the start with the step the code judges by (one sixteenth until the phone's is learned).
@@ -99,7 +106,7 @@ public:
     // a change observed before T (delivered late) is no key.
     void start(double volume,double t,const std::string& why="the volume is observed") {
         drop(why);
-        paused_=false;known_=true;volume_=volume;step_=UnlearnedStep;learned_=false;lastSize_=0;coarse_=0;haveStep_=false;startedAt_=t;
+        paused_=false;known_=true;volume_=volume;step_=UnlearnedStep;learned_=false;provisional_=false;lastSize_=0;coarse_=0;haveStep_=false;startedAt_=t;
         say("volume: observed from "+number(volume)+" ("+why+")");update();
     }
     // The app is not active (Control Centre, a call, Siri, an alert), or an interruption began: no change is a key until
@@ -133,6 +140,7 @@ public:
                 say(std::string("volume: ")+name(key)+", "+std::to_string(std::lround(size/step_))+" steps delivered together, "+std::to_string(ms(t-lastStep_))
                     +" ms after the last (to "+number(volume)+", at "+seconds(t)+" s)");
                 lastStep_=t;lastSize_=0;
+                if(clicks_){repeated_=true;last_=t;click(std::lround(size/step_),t);update();return;}
                 repeat(t);update();return;
             }
         }
@@ -142,11 +150,17 @@ public:
             +" (to "+number(volume)+", at "+seconds(t)+" s)");
         lastStep_=t;haveStep_=true;
         if(same) {
-            if(g==Gap::Repeat){repeat(t);update();return;}
+            if(g==Gap::Repeat) {
+                if(clicks_){repeated_=true;last_=t;click(1,t);update();return;}
+                repeat(t);update();return;
+            }
             if(g==Gap::Sooner)say(std::string("volume: ")+name(key)+" again "+std::to_string(ms(t-last_))+" ms after the step before, sooner than iOS repeats: a click");
         }
         end(t);
-        active_=true;key_=key;start_=last_=t;repeated_=false;held_=false;
+        active_=true;key_=key;start_=last_=t;repeated_=false;held_=false;steps_=0;
+        // Continuation 12, settled point 6: a touch that begins on the brightness page is told step by step, as clicks.
+        clicks_=menu_.view().page==Page::Brightness && !menu_.suspended();
+        if(clicks_){taken_=false;bar_=menu_.view().brightness;click(1,t);update();return;}
         // A touch the menu did not take (another way works it, or it cannot be shown) acts in nothing, restarts no five
         // seconds and logs no press (REVIEW-c9 point 7, the reader's Q6); the menu's own line says why.
         taken_=menu_.begin(Way::Volume,key,t);
@@ -156,23 +170,28 @@ public:
     // repeated; a repeated touch acts HoldSeconds after its first step. The menu's own holds and five seconds run from it.
     // A step decides by its own time, never by when it arrived.
     void tick(double t) {
-        if(active_ && repeated_ && !held_ && t-start_>=HoldSeconds-1e-9)hold(t);
+        if(active_ && !clicks_ && repeated_ && !held_ && t-start_>=HoldSeconds-1e-9)hold(t);
         if(active_ && t-last_>(repeated_?timing_.nextLatest:timing_.firstLatest)+DeliveryMargin+1e-9)end(t);
         menu_.tick(t);
+        // The page the menu is on decides how much room a hold of down needs (settled point 6), so the notice follows it.
+        if(known_)update();
     }
     Notice notice() const {return notice_;}
     double volume() const {return volume_;}
-    // The step a change is judged against: UnlearnedStep until the phone's own is learned.
+    // The step a change is judged against: UnlearnedStep until the phone's own is learned (or, for now, a coarse one).
     double step() const {return step_;}
     bool stepLearned() const {return learned_;}
+    // The step was taken from two equal changes larger than one and a half sixteenths, until a smaller one shows (point 8).
+    bool stepProvisional() const {return provisional_;}
     bool paused() const {return paused_;}
     const RepeatTiming& timing() const {return timing_;}
 private:
     Menu& menu_;
     Log log_;
     RepeatTiming timing_;
-    bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false;
-    double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,start_=0,last_=0;
+    bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false,provisional_=false,clicks_=false;
+    double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,start_=0,last_=0,bar_=0;
+    long steps_=0;
     Key key_=Key::Up;
     Notice notice_=Notice::None;
     static const char* name(Key k){return k==Key::Up?"up":"down";}
@@ -181,24 +200,49 @@ private:
     static std::string seconds(double v){char b[32];std::snprintf(b,sizeof(b),"%.3f",v);return b;}
     void say(const std::string& line){if(log_)log_(line);}
     // Two one-step changes in a row of the same size, neither ending at the very top or bottom (iOS may cut a step short
-    // there), teach the phone's step once per start.
+    // there), teach the phone's step once per start; a provisional coarse step (learnCoarse) gives way to it.
     void learn(double size,bool atEnd) {
         if(learned_)return;
         if(atEnd){lastSize_=0;return;}
-        if(lastSize_>0 && std::fabs(size-lastSize_)<SameStep){step_=size;learned_=true;say("volume: the phone's step is "+number(size));return;}
+        // A step taken for now (learnCoarse) is replaced only by a finer one: more changes of its own size may be more
+        // two-step deliveries, so they confirm nothing (continuation 12, settled point 8).
+        if(provisional_ && size>=step_-SameStep){lastSize_=0;return;}
+        if(lastSize_>0 && std::fabs(size-lastSize_)<SameStep) {
+            const bool finer=provisional_ && size<step_-SameStep;
+            step_=size;learned_=true;provisional_=false;
+            say("volume: the phone's step is "+number(size)+(finer?", smaller than the one taken for now from two larger changes":""));
+            return;
+        }
         lastSize_=size;
     }
     // Before a step is learned, a change larger than one step of the unlearned sixteenth, outside a touch iOS is repeating:
     // the second of two in a row of the same size, neither ending at the very top or bottom, teaches its size as the
     // phone's step (true: the change is then judged as one step); the first, or one of another size, is no key.
     bool learnCoarse(double size,bool atEnd) {
-        if(learned_ || atEnd){coarse_=0;return false;}
+        if(learned_ || provisional_ || atEnd){coarse_=0;return false;}
         if(coarse_>0 && std::fabs(size-coarse_)<SameStep) {
-            step_=size;learned_=true;coarse_=0;lastSize_=0;
-            say("volume: the phone's step is "+number(size)+", learned from two equal changes larger than one and a half sixteenths");
+            step_=size;provisional_=true;coarse_=0;lastSize_=0;
+            say("volume: the phone's step is "+number(size)+" for now, from two equal changes larger than one and a half sixteenths; two equal smaller ones"
+                " in a row will show the phone's own (two steps delivered together look like this)");
             return true;
         }
         coarse_=size;return false;
+    }
+    // Continuation 12, settled point 6: N steps of the touch that began on the brightness page. Each step of up is a click;
+    // each step of down too, until the third step of the touch, which is the hold: the bar goes back to its value before
+    // the touch, then the menu goes back one level. The touch's further steps do nothing.
+    void click(long n,double t) {
+        for(long i=0;i<n && !held_;++i) {
+            ++steps_;
+            if(key_==Key::Down && steps_>=3) {
+                held_=true;
+                say("volume: the third step of one touch of down on the brightness page, iOS repeating it: the hold");
+                if(menu_.begin(Way::Volume,Key::Down,t)){menu_.restoreBar(bar_);menu_.held(Way::Volume,Key::Down,t);menu_.end(Way::Volume,Key::Down,t);}
+                return;
+            }
+            say(std::string("volume: a click of ")+name(key_)+" on the brightness page (step "+std::to_string(steps_)+" of its touch)");
+            if(menu_.begin(Way::Volume,key_,t))menu_.pressed(Way::Volume,key_,t);
+        }
     }
     // A step of the touch that is iOS's repeat.
     void repeat(double t) {
@@ -215,6 +259,7 @@ private:
     void end(double t) {
         if(!active_)return;
         active_=false;
+        if(clicks_){clicks_=false;return;} // Each step was told as it came.
         if(!taken_)return;
         if(!repeated_){say(std::string("volume: a press of ")+name(key_));menu_.pressed(Way::Volume,key_,t);return;}
         if(!held_)hold(t);
@@ -224,6 +269,7 @@ private:
     void drop(const std::string& why) {
         if(!active_)return;
         active_=false;
+        if(clicks_){clicks_=false;return;} // Nothing of it waits to be told.
         if(!taken_)return;
         say(std::string("volume: a touch of ")+name(key_)+" not yet told is dropped ("+why+")");
         menu_.cancel(Way::Volume,key_);
@@ -231,12 +277,13 @@ private:
     void update() {
         Notice n=Notice::None;
         if(known_) {
-            // Room for two steps, the least a hold is seen with, of the step the code judges by.
-            const double up=1.0-volume_,down=volume_,hold=2*step_-1e-6;
+            // Room for two steps, the least a hold is seen with, of the step the code judges by; on the brightness page a
+            // hold of down is its third step, so it needs three (continuation 12, settled point 6).
+            const double up=1.0-volume_,down=volume_,hold=2*step_-1e-6,holdDown=(menu_.view().page==Page::Brightness?3:2)*step_-1e-6;
             if(up<1e-6)n=Notice::UpNotSeen;
             else if(up<hold)n=Notice::UpHoldNotSeen;
             else if(down<1e-6)n=Notice::DownNotSeen;
-            else if(down<hold)n=Notice::DownHoldNotSeen;
+            else if(down<holdDown)n=Notice::DownHoldNotSeen;
         }
         if(n==notice_)return;
         notice_=n;

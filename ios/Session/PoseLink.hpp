@@ -32,7 +32,8 @@ public:
     // keeps "PC pose receiver unavailable").
     void connected(bool value);
     void setResumed(bool resumed);
-    void requestRecenter();
+    // The person chose Recenter: the live channel's client answers (continuation 12, settled point 1); NoChannel when none.
+    pose::RecenterAnswer requestRecenter();
     // The sensor's queue: the newest reading goes to the live channel's client.
     void offer(const pose::Reading& reading);
     // The session ends: the channel's client and the sensor stop, the worker ends.

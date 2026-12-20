@@ -113,6 +113,8 @@ int main() {
         questions=0;requests=0;turns(*c,10,40,questions,requests,&caps,20);
         check(questions==0 && requests==0,"Stop while asking: the computer is not asked again and the desktop is not requested when its yes comes ("
             +std::to_string(questions)+" questions, "+std::to_string(requests)+" requests from 10 s to 40 s)");
+        // Continuation 12, settled point 11: the late yes leaves "Desktop session stopped." on the status line.
+        check(said(*c)=="session stopped","Stop while asking, then the yes at 20 s: the status line still says stopped ("+said(*c)+")");
         const Json next=c->request(41);
         check(desktopRequest(next) && said(*c)=="requesting the desktop","the next Catch: the desktop is requested, the yes being known ("+said(*c)+")");
     }
@@ -123,6 +125,7 @@ int main() {
         int questions=0,requests=0;turns(*c,6,40,questions,requests,&caps,20);
         check(questions==0 && requests==0,"an invalid packet while asking: nothing more is asked, and the later yes requests nothing ("
             +std::to_string(questions)+" questions, "+std::to_string(requests)+" requests from 6 s to 40 s)");
+        check(said(*c)=="the computer sent an invalid session","and the later yes leaves its sentence on the status line ("+said(*c)+")");
         const Json next=c->request(41);
         check(desktopRequest(next),"the next Catch after the invalid packet: the desktop is requested ("+said(*c)+")");
     }

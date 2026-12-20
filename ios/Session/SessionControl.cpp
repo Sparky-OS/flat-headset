@@ -108,7 +108,10 @@ void SessionControl::receive(const Json& value,int64_t now) {
             available_=supported;answered_=true;
             // A kept ask: yes leaves it to poll(), which sends the request; no ends it with the answer's sentence.
             if(sessionId_.empty() && asked_){if(!supported){asked_=false;fail(SessionStatus::Unavailable);}}
-            else if(sessionId_.empty())status_=supported?SessionStatus::Idle:SessionStatus::Unavailable;
+            // Row 762i, continuation 12, settled point 11: a yes with nothing asked changes only the idle sentences; a
+            // session's end (Stop, a failure, a time-out) stays on the status line, and the yes is kept for the next Catch.
+            // A no with nothing asked says the computer cannot, as before.
+            else if(sessionId_.empty()){if(!supported || status_==SessionStatus::Idle || status_==SessionStatus::Unavailable)status_=supported?SessionStatus::Idle:SessionStatus::Unavailable;}
             else if(!supported)fail(SessionStatus::Unavailable);
             return;
         }

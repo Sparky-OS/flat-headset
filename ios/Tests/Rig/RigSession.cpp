@@ -283,7 +283,16 @@ int main(int argc,char** argv) {
             }
             lines.push_back({monotonic(),"shown "+osd::describe(v)+" drawn "+(v.page==osd::Page::Closed?"no":"yes")+at});
         }
-        void recenter() override {++recenters;if(recentered)*recentered=true;if(link)link->requestRecenter();}
+        // Continuation 12, settled point 1: the pose channel answers; the rig's rows run while tracking is active, so the
+        // answer is "requested" there and no refused line is drawn (the refusal is the tests' row, TrackedOverlayTest).
+        osd::Recenter recenter() override {
+            ++recenters;if(recentered)*recentered=true;
+            const auto answer=link?link->requestRecenter():pose::RecenterAnswer::NoChannel;
+            if(answer==pose::RecenterAnswer::Requested)return {};
+            lines.push_back({monotonic(),std::string("recenter refused: ")+pose::recenterAnswerName(answer)});
+            return {false,static_cast<unsigned>(pose::StatusText::Unavailable),pose::recenterAnswerName(answer)};
+        }
+        void goBack() override {lines.push_back({monotonic(),"go back"});}
         double brightness() override {return value;}
         void setBrightness(double v) override {value=v;sets.push_back(v);}
         void log(const std::string& line) override {
@@ -309,7 +318,9 @@ int main(int argc,char** argv) {
     // is not seen there, at the top that up is not seen (round 9, point 3); down once brings the first notice back, down
     // again, as the notice asks, takes it away; the menu is left to close by itself. A held button repeats as iOS did on
     // Daniel's phone (round 10: the first repeat MeasuredRepeatDelay after the first step, then every MeasuredRepeatCadence;
-    // round 8 had assumed 0.5 s and 0.1 s, which his numbers read as presses). The row runs 40 s.
+    // round 8 had assumed 0.5 s and 0.1 s, which his numbers read as presses). The row runs 40 s. Continuation 12, settled
+    // point 6: on the brightness page each step is a click, so the held down that goes back sets 0.7 and 0.6 before its
+    // third step, the hold, gives the bar back (0.8) and goes back.
     struct VolumeStep { double at; int steps; };
     const double d=osd::MeasuredRepeatDelay,c=osd::MeasuredRepeatCadence;
     const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.0+d,1},{1.0+d+c,1},{2.5,-1},{3.5,-1},{4.5,1},{4.5+d,1},{4.5+d+c,1},{6.0,1},{7.0,1},{8.0,1},

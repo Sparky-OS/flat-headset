@@ -55,7 +55,7 @@ void PoseLink::closed(const void* channel) {
     // The channel is about to be freed: no write may reach it after this.
     {std::lock_guard<std::mutex> write(writeMutex_);writer_=nullptr;channel_=nullptr;}
     auto c=std::atomic_load(&client_);
-    // The phone's own: head tracking stopped (State Stopped), and the link the menu needs is lost (continuation 11).
+    // The phone's own: head tracking stopped (State Stopped; continuation 11); the menu stays usable (continuation 12).
     if(c && !c->closed()){c->close();listener_(pose::State::Stopped,pose::Reason::PeerDisconnected,c->facts().source,c->facts().rate);}
     SessionLog::shared().write("head tracking: the pose channel closed");
 }
@@ -70,7 +70,10 @@ void PoseLink::setResumed(bool resumed) {
     {std::lock_guard<std::mutex> lock(mutex_);resumed_=resumed;}
     if(auto c=std::atomic_load(&client_))c->setResumed(resumed);
 }
-void PoseLink::requestRecenter(){if(auto c=std::atomic_load(&client_))c->requestRecenter();}
+pose::RecenterAnswer PoseLink::requestRecenter() {
+    if(auto c=std::atomic_load(&client_))return c->requestRecenter();
+    return pose::RecenterAnswer::NoChannel;
+}
 void PoseLink::offer(const pose::Reading& reading){if(auto c=std::atomic_load(&client_))c->offer(reading);}
 pose::Client::Facts PoseLink::facts() const {auto c=std::atomic_load(&client_);return c?c->facts():pose::Client::Facts{};}
 void PoseLink::stop() {

@@ -185,8 +185,11 @@ class SessionTests(unittest.TestCase):
     NAME="Daniel's iPhone fixture"
 
     def fetch(self, tmp, files, fail=False, extra=None):
-        """The real run() over a mocked process: ios-deploy fetches the one path --download names (its read_dir and
-        copy_file_callback at the pin), and prints a line with the phone's identifier, name and an address."""
+        """The real run() over a mocked process that does what the pinned ios-deploy does (ios-deploy.m at ed7de779, read in
+        row 762i's continuation 12): download_tree makes the path's folder under --to (mkdirp of its parent) and read_dir
+        copies the one file the path names, printing its path; for a path the phone lacks, AFCFileInfoOpen fails, read_dir
+        returns, nothing is copied and nothing printed, and handle_device ends with exit(0). It also prints a line with the
+        phone's identifier, name and an address."""
         work=Path(tmp)/'logs-fixture';work.mkdir()
         commands=[]
         def execute(argv, **kwargs):
@@ -198,8 +201,9 @@ class SessionTests(unittest.TestCase):
             path=next(a for a in argv if a.startswith('--download='))[len('--download='):]
             target=Path(argv[argv.index('--to')+1])
             name=path.rsplit('/',1)[-1]
+            (target/'Documents').mkdir(parents=True,exist_ok=True) # mkdirp([targetPath stringByDeletingLastPathComponent])
             if name in files:
-                (target/'Documents').mkdir(parents=True,exist_ok=True);(target/'Documents'/name).write_text(files[name]);said+=f'{path}\n'.encode()
+                (target/'Documents'/name).write_text(files[name]);said+=f'{path}\n'.encode()
             if extra: (target/'Documents').mkdir(parents=True,exist_ok=True);(target/'Documents'/extra).write_text('{}')
             return subprocess.CompletedProcess(argv,0,said,b'')
         output=io.StringIO()
@@ -246,6 +250,25 @@ class SessionTests(unittest.TestCase):
                 self.assertRegex(str(kept),'could not be copied' if fail else 'no log yet')
                 self.assertFalse((work/'phone-logs-staging').exists())
                 self.assertNotIn('fixture-device',(work/'phone-logs-copy.log').read_text())
+
+    def test_fetch_logs_said_when_the_phone_has_no_previous_log(self):
+        """Continuation 12, settled point 7: the pinned tool exits 0 and copies nothing for a path the phone lacks; the copy
+        goes on with the log it has, says the previous log is not on the phone, and keeps no empty folder."""
+        with tempfile.TemporaryDirectory() as tmp:
+            work,commands,printed,kept=self.fetch(tmp,{'flat-headset.log':'\n'.join(self.LOG_LINES)+'\n'})
+            self.assertNotIsInstance(kept,m.Stop,'a missing previous log is said, not failed')
+            self.assertEqual([p.name for p in kept],['flat-headset.log'])
+            self.assertEqual(len(commands),3,'the previous log was asked for by its own path')
+            self.assertIn('flat-headset.previous.log: none on the phone',printed)
+            self.assertEqual(sorted(p.name for p in (work/'phone-logs').iterdir()),['flat-headset.log'])
+            self.assertFalse((work/'phone-logs-staging').exists())
+
+    def test_readme_says_the_copy_was_never_run_on_a_mac(self):
+        """Continuation 12, settled point 7: the README claims no run it has not had."""
+        text=(Path(__file__).resolve().parents[1]/'README.md').read_text()
+        self.assertNotIn('and works with the phone locked',text)
+        self.assertIn('meant to work with the phone locked',text)
+        self.assertIn('never run on a Mac',text)
 
     def test_fetch_logs_refuses_anything_else(self):
         with tempfile.TemporaryDirectory() as tmp:
