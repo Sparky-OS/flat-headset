@@ -215,6 +215,11 @@ int main() {
         check(me.open() && !ve.stepLearned(),"0.97 to the top: a press of up (the menu opens), nothing learned");
         vol-=Step;ve.changed(vol,t);run(ve,t,t+1.5);vol-=Step;ve.changed(vol,t);run(ve,t,t+1.5);
         check(ve.stepLearned() && std::fabs(ve.step()-Step)<1e-9 && me.view().marked==Entry::Recenter,"then steps of 1/16 are keys and teach the step (two presses of down: round to recenter)");
+        // Round 11, step 1 (round 9's cut end-step-does-not-teach stayed green on 55305723: no row had two equal steps
+        // whose second ends at an end): such a pair teaches nothing.
+        Fake f;Menu mf;mf.attach(&f);VolumeKeys vf(mf,nullptr);double tf=0,top=1.0-2*Step;vf.start(top,tf);
+        top+=Step;vf.changed(top,tf);run(vf,tf,tf+1.5);top+=Step;vf.changed(top,tf);run(vf,tf,tf+1.5);
+        check(!vf.stepLearned(),"two steps of 1/16, the second ending at the top: nothing learned");
     }
     // 15. Round 9, settled point 3: the ends said truthfully, from the bottom: down is not seen at 0, its hold is not seen
     // one step above, both are seen from two steps.
@@ -359,6 +364,30 @@ int main() {
         check(m.open() && m.view().page==Page::Brightness,"a hold of up that acted at 0.5 s and ended at 1.5 s: its page still up 4.9 s after the end");
         run(v,now,ended+CloseSeconds+0.1);
         check(!m.open(),"and closed 5 s after the touch's end");
+    }
+    // 27. Round 11, the reading's owed point: a phone whose step is coarser than one and a half sixteenths (0.094), here
+    // one tenth. Red on 55305723 by behaviour: every change there is "more than one step", so no key is ever taken.
+    {
+        Fake s;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});
+        double now=0,volume=0.5;v.start(volume,now);
+        volume+=0.1;v.changed(volume,now);run(v,now,now+1.2);
+        check(!m.open() && !v.stepLearned() && has(log,"more than one step"),"a first change of 0.1, no step learned yet: no key, nothing learned");
+        volume+=0.1;v.changed(volume,now);run(v,now,now+1.2);
+        check(m.open() && v.stepLearned() && std::fabs(v.step()-0.1)<1e-6 && has(log,"volume: the phone's step is 0.1000"),
+              "a second equal change: the step 0.1 is learned and the change is a press (the menu opens)");
+        volume-=0.1;v.changed(volume,now);run(v,now,now+1.2);
+        check(m.view().marked==Entry::Brightness,"then one change of 0.1 is a press (the mark moves)");
+        for(int i=0;i<3;++i){if(i)run(v,now,now+(i==1?MeasuredRepeatDelay:MeasuredRepeatCadence));volume+=0.1;v.changed(volume,now);}
+        run(v,now,now+1.2);
+        check(m.view().page==Page::Brightness,"a held up on that phone (steps of 0.1, his repeat): a hold, brightness chosen");
+    }
+    {
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.3;v.start(volume,now);
+        volume+=0.1;v.changed(volume,now);run(v,now,now+1.2);volume+=0.15;v.changed(volume,now);run(v,now,now+1.2);
+        check(!m.open() && !v.stepLearned(),"two changes larger than 0.094 of different sizes (0.1, 0.15): nothing learned, no key");
+        Fake e;Menu me;me.attach(&e);VolumeKeys ve(me,nullptr);double te=0,vol=0.8;ve.start(vol,te);
+        vol+=0.1;ve.changed(vol,te);run(ve,te,te+1.2);vol=1.0;ve.changed(vol,te);run(ve,te,te+1.2);
+        check(!me.open() && !ve.stepLearned(),"two equal changes of 0.1, the second ending at the top: nothing learned, no key");
     }
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"volume keys: all checks passed");
     return failures?1:0;

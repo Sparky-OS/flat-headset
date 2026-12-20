@@ -26,7 +26,11 @@
 // The step (round 10, REVIEW-c9 points 2 and 3): until the phone shows its own, a change is judged against one sixteenth
 // (UnlearnedStep); the phone's step is learned from two one-step changes in a row of the same size that do not end at the
 // very top or bottom, once per start, and never changes until the next start. So a short first change (the volume left
-// between two marks) teaches nothing, and every full press after it is still a key.
+// between two marks) teaches nothing, and every full press after it is still a key. A phone whose step is larger than
+// OneStep sixteenths (0.094) would otherwise have no key at all, every change being "more than one step" (round 11, the
+// reading's owed point): before a step is learned, two changes in a row of the same size larger than that, outside a
+// touch iOS is repeating and not ending at the very top or bottom, teach it; the first of the two is no key, the second
+// is judged as one step.
 // The ends of the range, said truthfully (round 9, settled point 3): at the top, volume up is not seen at all; less than
 // two steps below it, a press of up is seen and a hold is not (a hold is seen only through its second step); the same at
 // the bottom. Said from the start with the step the code judges by (one sixteenth until the phone's is learned).
@@ -56,12 +60,15 @@ inline Gap gap(double interval,bool repeated,const RepeatTiming& r) {
     return interval<r.firstEarliest-1e-9?Gap::Sooner:interval>r.firstLatest+1e-9?Gap::Later:Gap::Repeat;
 }
 // iOS's repeat on Daniel's phone (the try of 2026-12-19, build 13, a 1920x1080 panel; read from his log in round 10 of row
-// 762i): the first repeat came 352, 362 and 373 ms after the first step in the three holds where both steps were delivered
-// alone (mean 362 ms); after it, the long hold of down moved 18 steps in 598 ms and the long hold of up 15 in 570 ms; the
-// steps logged with a time came 17 to 99 ms apart (19 gaps, mean 62 ms), and seven of those gaps (65 to 85 ms) also hold a
-// change of two steps that the log gives without a time. Two gaps of his are left out, said in the
-// report: 736 ms was two presses at his own pace (the second read as a hold under the old 0.75 s), and 3 ms two steps
-// delivered together.
+// 762i): a second step came 352, 362 and 373 ms after the first in three touches whose first two steps came one at a time
+// (mean 362 ms). Only the 352 ms one is shown to be a hold: its repeats went on at iOS's cadence (the long hold of down, 18
+// steps in 598 ms). The 373 ms one (down, 0.95 to 0.90) stopped with room to go on: a release about 0.37 to 0.41 s after
+// the button, or two presses. The 362 ms one (up, 0.95 to 1.00) reached the top, so it cannot show which (round 11,
+// settled point 5). After the first repeat the long hold of up moved 15 steps in 570 ms; the steps logged with a time
+// came 17 to 99 ms apart (19 gaps, mean 62 ms), and seven of those gaps (65 to 85 ms) also hold a change of two steps that
+// the log gives without a time. Two gaps of his are left out: 736 ms (up, 0.75 to 0.80; build 13's 0.75 s rule read it
+// as a hold), which nothing in the log tells from two presses or a hold that stopped, and 3 ms, two steps delivered
+// together. The next 1848 ms are not presses one at a time: the log has a change of two steps between them (21:38:28).
 inline constexpr double MeasuredRepeatDelay=0.362;
 inline constexpr double MeasuredRepeatCadence=0.062;
 // How far a repeat may come from those numbers (round 9's proposal, settled as built by REVIEW-c9; his three delays lie
@@ -92,7 +99,7 @@ public:
     // a change observed before T (delivered late) is no key.
     void start(double volume,double t,const std::string& why="the volume is observed") {
         drop(why);
-        paused_=false;known_=true;volume_=volume;step_=UnlearnedStep;learned_=false;lastSize_=0;haveStep_=false;startedAt_=t;
+        paused_=false;known_=true;volume_=volume;step_=UnlearnedStep;learned_=false;lastSize_=0;coarse_=0;haveStep_=false;startedAt_=t;
         say("volume: observed from "+number(volume)+" ("+why+")");update();
     }
     // The app is not active (Control Centre, a call, Siri, an alert), or an interruption began: no change is a key until
@@ -113,18 +120,24 @@ public:
         const Key key=delta>0?Key::Up:Key::Down;
         const bool same=active_ && key==key_;
         const Gap g=same?gap(t-last_,repeated_,timing_):Gap::Later;
+        const bool atEnd=volume<=1e-6 || volume>=1-1e-6;
         if(size>OneStep*step_+1e-9) {
-            // More than one step: a key only as steps of the touch iOS is repeating, delivered together.
+            // More than one step: a key only as steps of the touch iOS is repeating, delivered together, or as the second
+            // of two equal changes that teach a step coarser than one and a half sixteenths (learnCoarse).
             if(!(same && g==Gap::Repeat)) {
-                say("volume: a change of "+number(size)+" to "+number(volume)+", more than one step ("+number(step_)+"), is no key");
-                update();return;
+                if(!learnCoarse(size,atEnd)) {
+                    say("volume: a change of "+number(size)+" to "+number(volume)+", more than one step ("+number(step_)+"), is no key");
+                    update();return;
+                }
+            } else {
+                say(std::string("volume: ")+name(key)+", "+std::to_string(std::lround(size/step_))+" steps delivered together, "+std::to_string(ms(t-lastStep_))
+                    +" ms after the last (to "+number(volume)+", at "+seconds(t)+" s)");
+                lastStep_=t;lastSize_=0;
+                repeat(t);update();return;
             }
-            say(std::string("volume: ")+name(key)+", "+std::to_string(std::lround(size/step_))+" steps delivered together, "+std::to_string(ms(t-lastStep_))
-                +" ms after the last (to "+number(volume)+", at "+seconds(t)+" s)");
-            lastStep_=t;lastSize_=0;
-            repeat(t);update();return;
         }
-        learn(size,volume<=1e-6 || volume>=1-1e-6);
+        coarse_=0;
+        learn(size,atEnd);
         say(std::string("volume: step ")+name(key)+", "+(haveStep_?std::to_string(ms(t-lastStep_))+" ms after the last":std::string("the first since the volume was read"))
             +" (to "+number(volume)+", at "+seconds(t)+" s)");
         lastStep_=t;haveStep_=true;
@@ -159,7 +172,7 @@ private:
     Log log_;
     RepeatTiming timing_;
     bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false;
-    double volume_=0,step_=UnlearnedStep,lastSize_=0,lastStep_=0,startedAt_=0,start_=0,last_=0;
+    double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,start_=0,last_=0;
     Key key_=Key::Up;
     Notice notice_=Notice::None;
     static const char* name(Key k){return k==Key::Up?"up":"down";}
@@ -174,6 +187,18 @@ private:
         if(atEnd){lastSize_=0;return;}
         if(lastSize_>0 && std::fabs(size-lastSize_)<SameStep){step_=size;learned_=true;say("volume: the phone's step is "+number(size));return;}
         lastSize_=size;
+    }
+    // Before a step is learned, a change larger than one step of the unlearned sixteenth, outside a touch iOS is repeating:
+    // the second of two in a row of the same size, neither ending at the very top or bottom, teaches its size as the
+    // phone's step (true: the change is then judged as one step); the first, or one of another size, is no key.
+    bool learnCoarse(double size,bool atEnd) {
+        if(learned_ || atEnd){coarse_=0;return false;}
+        if(coarse_>0 && std::fabs(size-coarse_)<SameStep) {
+            step_=size;learned_=true;coarse_=0;lastSize_=0;
+            say("volume: the phone's step is "+number(size)+", learned from two equal changes larger than one and a half sixteenths");
+            return true;
+        }
+        coarse_=size;return false;
     }
     // A step of the touch that is iOS's repeat.
     void repeat(double t) {
