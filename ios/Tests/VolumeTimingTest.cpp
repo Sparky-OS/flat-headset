@@ -7,9 +7,10 @@
 // hypothetical delays and predicted with gap()'s own inequality, so it could only show the code follows itself; it is
 // replaced, not extended, for that reason.
 // His phone (read from his log in round 10 of the lane): first repeat 352, 362 and 373 ms; then
-// changes 17 to 99 ms apart, some carrying two steps; his own presses in the try came 0.87 s apart and slower. Clicks
-// between 0.31 and 0.41 s apart read as a hold (his delay with RepeatTolerance either side): said in the header line, and
-// no row below walks inside that band except the one at his delay.
+// steps logged 17 to 99 ms apart, with a change of two steps inside some of those gaps; his own presses in the try came
+// 0.87 s apart and slower. Clicks between 0.31 and 0.41 s apart (his delay with RepeatTolerance either side), or within
+// 0.11 s (his cadence with it), read as a hold: said in the header line; the rows below walk inside those bands only at
+// his delay and at 0.10 s.
 #include "../Sources/VolumeKeys.hpp"
 #include <cmath>
 #include <cstdio>
