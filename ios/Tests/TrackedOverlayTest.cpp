@@ -4,6 +4,8 @@
 #include "../Session/Pose.hpp"
 #include "../Sources/PoseBand.hpp"
 #include <iostream>
+#include <string>
+#include <vector>
 #include <sstream>
 using namespace flatheadset::pose;
 namespace {
@@ -57,6 +59,40 @@ int main() {
             check(!labels.quiet && labels.text==StatusText::Recenter,"the recenter request: drawn, \"Face forward and recenter\"");
             band.status(State::Active,Reason::None,15,60);band.status(State::Unavailable,Reason::PeerDisconnected,15,60);
             check(!labels.quiet && labels.text==StatusText::Disconnected,"a failure after tracking worked: drawn, \"PC disconnected\"");
+        }
+        {
+            // Continuation 11, settled points 3 and 4, as the app runs them (Desktop.mm passes each status to the band's
+            // model, which tells the menu): the pose channel closed while the picture goes on reads "Head tracking stopped",
+            // and the menu, open or not, is off until the next Catch, whatever state comes after.
+            struct Screen : flatheadset::osd::Screen {
+                std::vector<flatheadset::osd::View> shown;std::vector<std::string> lines;
+                void show(const flatheadset::osd::View& v) override {shown.push_back(v);}
+                void recenter() override {}
+                double brightness() override {return 0.5;}
+                void setBrightness(double) override {}
+                void log(const std::string& line) override {lines.push_back(line);}
+            } screen;
+            flatheadset::osd::Menu menu;menu.attach(&screen);
+            flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.attachMenu(&menu);
+            band.status(State::Active,Reason::None,15,60);
+            menu.keyDown(flatheadset::osd::Way::Controller,flatheadset::osd::Key::Up,1);menu.keyUp(flatheadset::osd::Way::Controller,flatheadset::osd::Key::Up,1.1);
+            const bool opened=menu.open();
+            band.status(State::Stopped,Reason::PeerDisconnected,15,60);
+            check(opened && !menu.open() && menu.suspended() && !labels.quiet && labels.text==StatusText::Stopped,
+                  "the pose channel closed while tracking worked: \"Head tracking stopped\" drawn, the open menu closed and off");
+            band.status(State::Active,Reason::None,15,60);
+            menu.keyDown(flatheadset::osd::Way::Controller,flatheadset::osd::Key::Up,3);menu.keyUp(flatheadset::osd::Way::Controller,flatheadset::osd::Key::Up,3.1);
+            check(!menu.open() && menu.suspended(),"a later Active (a new channel in the same session): the menu stays off, a press does not open it");
+            flatheadset::osd::Menu other;flatheadset::PoseBand stale;Labels third;stale.attach(&third);stale.attachMenu(&other);
+            stale.status(State::Unavailable,Reason::StaleInput,15,60);stale.status(State::Unavailable,Reason::None,15,60);
+            check(!other.suspended(),"the computer's stale input, or no channel within 5 s: the menu stays usable");
+            // Continuation 11: the computer sends PeerDisconnected too, as Error, when the phone's Active did not come within
+            // 5 s of its pose session's start (KRdp's stereotracking Session::tick): the band says "PC disconnected" and the
+            // menu is off as for the phone's own.
+            flatheadset::osd::Menu given;flatheadset::PoseBand computer;Labels fourth;computer.attach(&fourth);computer.attachMenu(&given);
+            computer.status(State::Error,Reason::PeerDisconnected,15,60);
+            check(given.suspended() && !fourth.quiet && fourth.text==StatusText::Disconnected,
+                  "the computer's Error, PeerDisconnected: \"PC disconnected\" drawn and the menu off");
         }
         {
             flatheadset::PoseBand band;Labels labels;

@@ -129,6 +129,10 @@ int main(int argc,char** argv) {
         check(statusText(State::Pending,Reason::SensorRestarted)==StatusText::Recenter && statusText(State::Error,Reason::None)==StatusText::Unavailable,"recenter, error");
         check(statusText(State::Unavailable,Reason::TrackerUnavailable)==StatusText::PcMissing && statusText(State::Active,Reason::None)==StatusText::Active,"PC missing, active");
         check(statusText(State::Unavailable,Reason::PeerDisconnected)==StatusText::Disconnected && statusText(State::Stopped,Reason::None)==StatusText::Stopped,"disconnected, stopped");
+        // Continuation 11, settled point 3: the pose channel closed while the session may go on is the phone's "Head tracking
+        // stopped"; "PC disconnected" is for the session's end.
+        check(statusText(State::Stopped,Reason::PeerDisconnected)==StatusText::Stopped && linkLost(State::Stopped,Reason::PeerDisconnected),
+              "the channel closed (Stopped, PeerDisconnected): head tracking stopped, and the link the menu needs is lost");
     }
     // 6. The mapping, literal signed axes (mounting 1, looking at the horizon, in the arbitrary frame turned 0):
     // device x down, y east, z south (out of the screen, toward the face looking north): attitude (0.5, 0.5, -0.5, 0.5),
@@ -146,8 +150,8 @@ int main(int argc,char** argv) {
         check(motion::timestampNs(12.5)==12500000000ULL,"seconds since boot to ns");
         for(const auto& s:samples)check(std::fabs(motion::gravityAngle(s.attitude,s.gravity,true))<1e-6,"fixture gravity consistent");
     }
-    // 7. The session's link: one live channel, a second ignored without harming the first, and "PC pose receiver
-    // unavailable" when the desktop connected and no pose channel came within 5 s.
+    // 7. The session's link: one live channel, a second ignored without harming the first, and (continuation 11) "Head
+    // tracking unavailable" when the desktop connected and no pose channel came within 5 s.
     {
         std::atomic<std::uint64_t> now{1000000000ULL};std::mutex m;std::vector<std::pair<State,Reason>> told;std::atomic<int> firstWrites{0},secondWrites{0};
         auto sensor=std::make_shared<test::FixtureSensor>(samples);
@@ -159,7 +163,8 @@ int main(int argc,char** argv) {
         auto request=clockRequest(0,1,5);(void)request;
         check(firstWrites==1 && secondWrites==0 && !link.facts().selected,"HELLO went to the first channel only");
         link.closed(&first);
-        {std::lock_guard<std::mutex> l(m);check(!told.empty() && told.back().second==Reason::PeerDisconnected,"the closed channel is told as PC disconnected");}
+        {std::lock_guard<std::mutex> l(m);check(!told.empty() && statusText(told.back().first,told.back().second)==StatusText::Stopped && linkLost(told.back().first,told.back().second),
+            "the closed channel: \"Head tracking stopped\", not \"PC disconnected\", and the menu's link is lost (continuation 11)");}
         link.stop();
     }
     {
@@ -169,7 +174,8 @@ int main(int argc,char** argv) {
         link.connected(true);now+=4900000000ULL;std::this_thread::sleep_for(std::chrono::milliseconds(30));
         {std::lock_guard<std::mutex> l(m);check(told.size()==1 && told[0].first==State::Pending,"nothing before 5 s");}
         now+=200000000ULL;std::this_thread::sleep_for(std::chrono::milliseconds(30));
-        {std::lock_guard<std::mutex> l(m);check(told.size()==2 && statusText(told[1].first,told[1].second)==StatusText::PcMissing,"no channel 5 s after connecting: PC pose receiver unavailable");}
+        {std::lock_guard<std::mutex> l(m);check(told.size()==2 && statusText(told[1].first,told[1].second)==StatusText::Unavailable && !linkLost(told[1].first,told[1].second),
+            "no channel 5 s after connecting: the generic \"Head tracking unavailable\" (the phone cannot tell why; continuation 11)");}
         link.stop();
     }
     if(failures){std::cerr<<failures<<" checks failed\n";return 1;}

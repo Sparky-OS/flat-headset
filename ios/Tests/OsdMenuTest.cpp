@@ -130,10 +130,13 @@ int main() {
         check(inside && left.rows[0].y+left.rows[0].height<left.rows[1].y,"both rows inside the box, one under the other");
         check(near(right.fill.x-left.fill.x,368) && near(right.fill.y,left.fill.y) && near(left.fill.width,0.6*left.track.width),"the bar filled to 60%, at the same place in both eyes");
         check(left.rows[0].height>=44,"each row at least 44 points high on the iPhone 8 Plus ("+std::to_string(left.rows[0].height)+")");
-        // Continuation 8: the notice's strip under the box, as wide, above the band, the same in both eyes.
+        // Continuation 8: the notice's strip under the box, above the band, the same in both eyes; round 11 (settled point 7,
+        // the 12-point floor): as wide as the band, no longer as the box.
         const auto band=inBothEyes(EyeElement::PoseBand,736,414);
-        check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,eyes[0].x) && near(left.notice.width,eyes[0].width)
-            && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, at the same place in both eyes");
+        check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,band[0].x) && near(left.notice.width,band[0].width)
+            && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, as wide as the band, at the same place in both eyes");
+        check(near(left.why.x,left.rows[0].x) && near(left.why.width,left.rows[0].width) && left.why.y>=eyes[0].y && left.why.y+left.why.height<=eyes[0].y+eyes[0].height+1e-9,
+              "the line why the menu is off: inside the box, within its margins (continuation 11)");
     }
     // 10. Continuation 8: a press and a hold told apart by the key's source (the volume buttons), the notice, and a key
     // cancelled when its channel ended.
@@ -326,6 +329,45 @@ int main() {
               "the controller's down pressed while its up is down: not taken (the mark stays), and the log says so");
         m.keyUp(Way::Controller,Key::Up,t+0.3);
         check(m.view().marked==Entry::Brightness,"the up released before its hold: its press (the mark moves)");
+    }
+    // 24. Row 762i, continuation 11, settled point 4: once the link is lost the menu stays off until the next Catch, and a
+    // press meanwhile shows, in the menu's place in both eyes, the line that says so and what to do, for the menu's usual
+    // 5 s; the log has it. Only describe() and the log are read, so the same rows built on 55305723 are red by behaviour.
+    {
+        Fake s;Menu m;m.attach(&s);
+        const auto now=[&]{return s.shown.empty()?std::string():describe(s.shown.back());};
+        m.suspend(Cause::Link,"the pose channel closed, head tracking stopped");
+        check(now().find("off until the next Catch")!=std::string::npos,"the link lost: the view says the menu is off until the next Catch, for the band's line ("+now()+")");
+        const std::size_t before=s.shown.size();
+        check(!m.begin(Way::Volume,Key::Up,260),"a volume press while the menu is off: not taken");
+        check(now().find("the line why the menu is off shown")!=std::string::npos && s.shown.size()==before+1,"the press shows the line why, once, in the menu's place ("+now()+")");
+        check(logged(s,"menu: off until the next Catch") && logged(s,"up of the volume buttons shows why for 5 s"),"the log has the press and why");
+        m.tick(264.9);
+        check(now().find("the line why")!=std::string::npos,"still shown 4.9 s after the press");
+        m.begin(Way::Volume,Key::Down,264.95);
+        check(logged(s,"down of the volume buttons shows why for 5 s (again)") && s.shown.size()==before+1,"a second press while it is shown: logged again, the line stays");
+        m.tick(269.85);
+        check(now().find("the line why")!=std::string::npos,"the second press starts the 5 s again: shown 4.9 s after it");
+        m.tick(269.95);
+        check(now().find("the line why")==std::string::npos && now().find("off until the next Catch")!=std::string::npos && logged(s,"the line why the menu is off went after 5 s"),
+              "5 s after the last press the line goes, and the menu stays off ("+now()+")");
+        Controller c(m);c.state(true,true,false,276);
+        check(now().find("the line why")!=std::string::npos && logged(s,"up of the phone's game controller shows why"),"the phone's game controller's key shows it as well");
+    }
+    {
+        Fake s;Menu m;m.attach(&s);
+        m.suspend(Cause::Picture,"the picture stopped");m.begin(Way::Volume,Key::Up,270);
+        check(s.shown.size()==1 && !logged(s,"shows why"),"the picture stopped, no lost link: a press shows no line (that screen says its own)");
+    }
+    // 25. Round 11, step 1: round 9's cut refused-touch-silent stayed green on 55305723, because the volume keys tell no
+    // press for a touch the menu did not take (round 10) before the menu's own guard. The guard's own row: a touch refused
+    // at begin() and told a press and a hold anyway does nothing.
+    {
+        Fake s;Menu m;m.attach(&s);
+        m.keyDown(Way::Controller,Key::Up,280);
+        check(!m.begin(Way::Volume,Key::Down,280.1),"the controller's key is down: the volume's touch is not taken");
+        m.pressed(Way::Volume,Key::Down,280.2);m.held(Way::Volume,Key::Down,280.3);
+        check(!m.open() && s.shown.size()==1,"told a press and a hold anyway: nothing happens, the menu stays closed");
     }
     std::printf(failures?"osd menu: %d checks failed\n":"osd menu: all checks passed\n",failures);
     return failures?1:0;

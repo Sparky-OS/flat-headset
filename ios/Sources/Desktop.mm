@@ -31,9 +31,11 @@ NSString* poseText(pose::StatusText text) {
         case pose::StatusText::PcMissing:return NSLocalizedString(@"stereopose_pc_missing",nil);
         case pose::StatusText::Timing:return NSLocalizedString(@"stereopose_timing",nil);
         // Both come only from the computer's STATUS (KRdp's StaleInput: no pose it accepted for 100 ms, then 250 ms); the
-        // phone's own sends never stop for them, so the band says what the computer reports (round 10, settled point 4).
-        case pose::StatusText::Stale:return FHText(@"stereopose_pc_stale");
-        case pose::StatusText::Lost:return FHText(@"stereopose_pc_lost");
+        // phone's own sends never stop for them, so the band says what the computer reports (round 10, settled point 4),
+        // and no more: what the computer then does with its view is the computer's (continuation 11, settled point 3: the
+        // Android arm's two sentences and keys, word for word).
+        case pose::StatusText::Stale:return FHText(@"stereopose_no_fresh_pose");
+        case pose::StatusText::Lost:return FHText(@"stereopose_no_fresh_pose_off");
         case pose::StatusText::Invalid:return NSLocalizedString(@"stereopose_invalid",nil);
         case pose::StatusText::Recenter:return NSLocalizedString(@"stereopose_recenter",nil);
         case pose::StatusText::Disconnected:return NSLocalizedString(@"stereopose_disconnected",nil);
@@ -76,7 +78,10 @@ NSString* noticeText(osd::Notice notice) {
     for(int eye=0;eye<2;++eye) {
         UILabel* label=[[UILabel alloc] init];label.tag=100+eye;label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;
         label.textColor=UIColor.whiteColor;label.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];
-        label.font=[UIFont systemFontOfSize:element==EyeElement::PoseBand?12:15];label.adjustsFontSizeToFitWidth=YES;label.minimumScaleFactor=0.5;
+        // Round 11 (settled point 7): the band's text is never drawn under 12 points, the smallest the place pages allow;
+        // its sentences are written to fit (the rig's menu pages check them at 12).
+        label.font=[UIFont systemFontOfSize:element==EyeElement::PoseBand?12:15];label.adjustsFontSizeToFitWidth=YES;
+        label.minimumScaleFactor=element==EyeElement::PoseBand?1.0:0.5;
         _eyes[eye]=label;[self addSubview:label];
     }
     return self;
@@ -104,6 +109,7 @@ NSString* noticeText(osd::Notice notice) {
     UIView* _track[2];
     UIView* _fill[2];
     UILabel* _notice[2];
+    UILabel* _why[2];
     osd::View _view;
 }
 static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
@@ -118,17 +124,23 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
         }
         _track[eye]=[[UIView alloc] init];_track[eye].backgroundColor=[UIColor colorWithWhite:0.35 alpha:1];[self addSubview:_track[eye]];
         _fill[eye]=[[UIView alloc] init];_fill[eye].backgroundColor=UIColor.whiteColor;[self addSubview:_fill[eye]];
+        // Round 11 (settled point 7): 15 points, never under 12.
         UILabel* notice=[[UILabel alloc] init];notice.textAlignment=NSTextAlignmentCenter;notice.numberOfLines=3;notice.font=[UIFont systemFontOfSize:15];
-        notice.adjustsFontSizeToFitWidth=YES;notice.minimumScaleFactor=0.5;notice.textColor=UIColor.whiteColor;
+        notice.adjustsFontSizeToFitWidth=YES;notice.minimumScaleFactor=0.8;notice.textColor=UIColor.whiteColor;
         notice.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];_notice[eye]=notice;[self addSubview:notice];
+        // Continuation 11, settled point 4: why the menu is off, in the box's place, 17 points, never under 12.
+        UILabel* why=[[UILabel alloc] init];why.textAlignment=NSTextAlignmentCenter;why.numberOfLines=0;why.font=[UIFont systemFontOfSize:17];
+        why.adjustsFontSizeToFitWidth=YES;why.minimumScaleFactor=12.0/17.0;why.textColor=UIColor.whiteColor;_why[eye]=why;[self addSubview:why];
     }
     return self;
 }
-- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed;[self setNeedsLayout];}
+- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed && !view.why;[self setNeedsLayout];}
 - (void)layoutSubviews {
     [super layoutSubviews];
     const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
     const bool bar=_view.page==osd::Page::Brightness;
+    // Continuation 11: the menu is off and a key asked: only the line why, in the box (the menu itself is closed).
+    const bool why=_view.why && _view.page==osd::Page::Closed;
     NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
     for(int eye=0;eye<2;++eye) {
         const auto parts=osd::parts(_view,eyes[eye]);
@@ -139,12 +151,13 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
             row.text=bar?level:(osd::Entries[i]==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
             row.backgroundColor=marked?[UIColor colorWithWhite:1 alpha:0.9]:UIColor.clearColor;
             row.textColor=marked?UIColor.blackColor:UIColor.whiteColor;
-            row.hidden=bar && i==1;
+            row.hidden=why || (bar && i==1);
         }
         _track[eye].frame=frameOf(parts.track);_fill[eye].frame=frameOf(parts.fill);
-        _track[eye].hidden=!bar;_fill[eye].hidden=!bar;
-        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=_view.notice==osd::Notice::None;
+        _track[eye].hidden=why || !bar;_fill[eye].hidden=why || !bar;
+        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=why || _view.notice==osd::Notice::None;
         _notice[eye].text=noticeText(_view.notice);
+        _why[eye].frame=frameOf(parts.why);_why[eye].hidden=!why;_why[eye].text=FHText(@"osd_menu_off_link");
     }
 }
 @end
@@ -156,10 +169,11 @@ namespace {
 class MenuScreen final : public osd::Screen {
 public:
     // BAND: the band's labels, told the volume's notice so the band says it whenever it speaks (round 9, settled point
-    // 3); owned by the same screen, made before this and destroyed after it.
-    MenuScreen(FHMenuPair* pair,UIView* view,std::shared_ptr<PoseLink> link,std::function<void(osd::Notice)> band)
+    // 3), and (continuation 11) that the menu is off for a lost link; owned by the same screen, made before this and
+    // destroyed after it.
+    MenuScreen(FHMenuPair* pair,UIView* view,std::shared_ptr<PoseLink> link,std::function<void(const osd::View&)> band)
         :pair_(pair),view_(view),link_(std::move(link)),band_(std::move(band)){}
-    void show(const osd::View& view) override {[pair_ showView:view];if(band_)band_(view.notice);}
+    void show(const osd::View& view) override {[pair_ showView:view];if(band_)band_(view);}
     void recenter() override {if(link_)link_->requestRecenter();}
     double brightness() override {UIScreen* screen=view_.window.screen;return screen?screen.brightness:0.5;}
     void setBrightness(double value) override {UIScreen* screen=view_.window.screen;if(screen)screen.brightness=value;}
@@ -168,7 +182,7 @@ private:
     __weak FHMenuPair* pair_;
     __weak UIView* view_;
     std::shared_ptr<PoseLink> link_;
-    std::function<void(osd::Notice)> band_;
+    std::function<void(const osd::View&)> band_;
 };
 // The band's two labels as PoseBand sees them (round 4): its text and its quiet state go to both eyes' labels. Its third
 // line (round 8) is where the person first meets the menu, whenever the band speaks: the volume buttons open it and the
@@ -184,15 +198,18 @@ public:
     void setQuiet(bool quiet) override {pair_.quiet=quiet;}
     void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
     void setNotice(osd::Notice notice){if(notice==notice_)return;notice_=notice;if(shown_)draw();}
+    // Continuation 11: once the link is lost the volume buttons open no menu, so the line says why instead.
+    void setMenuOff(bool off){if(off==menuOff_)return;menuOff_=off;if(shown_)draw();}
 private:
     NSString* volumeLine() const {
+        if(menuOff_)return FHText(@"osd_menu_off_link");
         if(!readable_)return FHText(@"osd_volume_unreadable");
         if(NSString* notice=noticeText(notice_))return notice;
         return FHText(@"osd_volume_band");
     }
     void draw(){pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(text_),poseSource(source_,rate_),volumeLine()];}
     __weak FHEyePair* pair_;
-    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,menuOff_=false;
     osd::Notice notice_=osd::Notice::None;
 };
 // Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
@@ -249,6 +266,8 @@ void* VolumeContext=&VolumeContext;
 - (instancetype)initWithFrames:(std::shared_ptr<Frames>)frames decoderChoice:(std::shared_ptr<DecoderChoice>)choice viewer:(std::shared_ptr<const Viewer>)viewer headset:(std::shared_ptr<HeadsetVideo>)headset catchSettings:(const CatchSettings&)settings {
     self=[super initWithNibName:nil bundle:nil];
     if(self){_frames=std::move(frames);_choice=std::move(choice);_viewer=std::move(viewer);_headset=std::move(headset);_settings=settings;}
+    // Continuation 11: the band's model turns the menu off when the link is lost (PoseBand.hpp), before the view loads too.
+    if(self)_bandModel.attachMenu(&_menu);
     return self;
 }
 // The session's own clock (RdpSession marks the connection on it).
@@ -357,7 +376,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _menuPair=[[FHMenuPair alloc] initWithFrame:self.view.bounds];_menuPair.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.view addSubview:_menuPair];
     EyePairLabels* labels=_bandLabels.get();
-    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,[labels](osd::Notice notice){labels->setNotice(notice);});
+    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,[labels](const osd::View& view){labels->setNotice(view.notice);labels->setMenuOff(view.off);});
     _menu.attach(_menuScreen.get());
     _menuKeys=std::make_unique<osd::Controller>(_menu);
     _volumeKeys=std::make_unique<osd::VolumeKeys>(_menu,[](const std::string& line){SessionLog::shared().write(line);});
@@ -457,11 +476,11 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 // Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). The menu recenters
 // (round 8). Kept before the view loads.
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
-    _bandModel.status(state,reason,source,rate);
     // Round 9, settled point 5: the link to the computer is lost (the connection dropped, the pose channel closed or a
     // write to it failed): the menu closes at once, not only when the picture's source closes. Round 10 (REVIEW-c9 point
-    // 4): it stays off until a new session, whatever state comes after (a later Paused or Active does not bring it back).
-    if(pose::linkLost(state,reason))_menu.suspend(osd::Cause::Link,"the link to the computer was lost");
+    // 4): it stays off until a new session, whatever state comes after. Continuation 11: the band's model does it, so
+    // the host's tests run this path (TrackedOverlayTest).
+    _bandModel.status(state,reason,source,rate);
 }
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
 - (void)activityChanged {

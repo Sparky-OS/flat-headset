@@ -27,7 +27,9 @@ public:
     virtual bool opened(const void* channel,Writer writer);
     virtual void received(const void* channel,const std::uint8_t* data,std::size_t size);
     virtual void closed(const void* channel);
-    // The desktop connected or ended. Connected without a channel for 5 s: "PC pose receiver unavailable".
+    // The desktop connected or ended. Connected without a channel for 5 s: the phone's own Unavailable, "Head tracking
+    // unavailable" (row 762i, continuation 11: both phones say the generic sentence; the computer's TrackerUnavailable
+    // keeps "PC pose receiver unavailable").
     void connected(bool value);
     void setResumed(bool resumed);
     void requestRecenter();

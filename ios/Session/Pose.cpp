@@ -76,7 +76,9 @@ StatusText statusText(State state,Reason reason) {
         case Reason::StaleInput:return state==State::Unavailable?StatusText::Lost:StatusText::Stale;
         case Reason::InvalidMessage:return StatusText::Invalid;
         case Reason::CalibrationRequired: case Reason::SensorRestarted:return StatusText::Recenter;
-        case Reason::PeerDisconnected:return StatusText::Disconnected;
+        // The pose channel closed while the session may go on: head tracking stopped; "PC disconnected" is for the end of
+        // the session (the connection dropped, a write failed) (row 762i, continuation 11).
+        case Reason::PeerDisconnected:return state==State::Stopped?StatusText::Stopped:StatusText::Disconnected;
         default:break;
     }
     switch(state) {

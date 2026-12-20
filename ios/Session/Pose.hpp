@@ -69,10 +69,15 @@ StatusText statusText(State state,Reason reason);
 // Android arm says it: pending, paused, the recenter request, and each failure ("either it works or not and the user
 // must know"). The app's band (Desktop.mm) and the rig's tracked row (Tests/Rig) both decide by this.
 inline bool drawnOverPicture(State state,Reason reason){return statusText(state,reason)!=StatusText::Active;}
-// Round 9 (settled point 5 of continuation 9): the link to the computer is lost. PeerDisconnected is what the phone itself
-// says when the RDP connection drops (PoseLink::connected(false)), the pose channel closes (PoseLink::closed) or a write to
-// it fails (Client::send). The menu closes at once then, not only when the picture's source closes; it may show again
-// when a state other than this one comes (a new channel in the same session).
+// Round 9 (settled point 5 of continuation 9): the link to the computer is lost. The phone says PeerDisconnected itself
+// when the RDP connection drops (PoseLink::connected(false), State Unavailable: "PC disconnected"), when a write to the
+// channel fails (Client::send, the same), and when the pose channel closes while the picture may go on (PoseLink::closed,
+// State Stopped: "Head tracking stopped", continuation 11). The computer sends it too, as State Error, when the phone's
+// Active status has not come within 5 s of its pose session's start (KRdp's stereotracking Session::tick): "PC
+// disconnected", and the client closes (continuation 11 corrects round 9's "never the computer"). The menu closes at once
+// then, and it stays off until the next Catch whatever state comes after, a new channel in the same session included
+// (round 10, REVIEW-c9 point 4); a key pressed meanwhile shows why (continuation 11, OsdMenu.hpp). PoseBand tells the
+// menu, so the app and the host's tests take one path.
 inline bool linkLost(State,Reason reason){return reason==Reason::PeerDisconnected;}
 class Client {
 public:

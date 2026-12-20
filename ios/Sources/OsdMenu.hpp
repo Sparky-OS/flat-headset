@@ -55,9 +55,11 @@ inline constexpr double BrightnessFloor=0.01;
 // end, once from one step short; the line's words change after the first).
 enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
-// and the notice under it.
-struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; };
-inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice;}
+// and the notice under it. OFF: the link to the computer was lost in this session, so the menu is off until the next
+// Catch (the band's volume line says so); WHY: a key was pressed meanwhile, and the line that says why is shown in the
+// menu's place for CloseSeconds (row 762i, continuation 11, settled point 4).
+struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; bool off=false; bool why=false; };
+inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice && a.off==b.off && a.why==b.why;}
 // What the menu does: draws itself, recenters, reads and sets the screen's brightness, and says each act for the log.
 struct Screen {
     virtual ~Screen()=default;
@@ -84,6 +86,8 @@ inline std::string describe(const View& v) {
     if(v.page==Page::Main)s+=std::string(", ")+entryName(v.marked)+" marked";
     if(v.page==Page::Brightness)s+=", "+std::to_string(static_cast<int>(std::lround(v.brightness*100)))+"%";
     if(v.page!=Page::Closed && v.notice!=Notice::None)s+=std::string(", notice: ")+noticeName(v.notice);
+    if(v.why)s+=", the line why the menu is off shown";
+    else if(v.off)s+=", off until the next Catch";
     return s;
 }
 // The menu. Times are seconds on one steady clock. Either key opens the closed menu, by a press or a hold, and does nothing
@@ -114,7 +118,7 @@ public:
     // A way that tells its keys itself (the volume buttons): a touch of KEY begins at T. False: another way works the menu
     // now, or the menu cannot be shown, and the touch is not taken.
     bool begin(Way way,Key key,double t) {
-        if(suspended())return false;
+        if(suspended()){tellWhyOff(way,key,t);return false;}
         auto& k=state(way,key);
         if(k.down)return true;
         if(!claim(way,key))return false;
@@ -178,8 +182,13 @@ public:
         if(causes_&bit)return;
         const bool was=suspended();causes_|=bit;
         keys_={};owner_.reset();
+        // Continuation 11: the view says the menu is off for the rest of the session, so the band's line can say so.
+        if(cause==Cause::Link)view_.off=true;
         if(open()){set(Page::Closed);say("closed: "+why);}
-        else if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
+        else {
+            if(cause==Cause::Link && screen_)screen_->show(view_);
+            if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
+        }
     }
     // The link is not lifted (round 10, REVIEW-c9 point 4): once lost, the menu stays suspended whatever state comes
     // after, until a new session brings a new screen and its own menu.
@@ -195,7 +204,7 @@ public:
     bool suspended() const {return causes_!=0;}
     // Keys that come as down and up (a controller, the computer's MENU_KEY): the menu times the hold.
     void keyDown(Way way,Key key,double t) {
-        if(suspended())return;
+        if(suspended()){tellWhyOff(way,key,t);return;}
         auto& k=state(way,key);
         if(k.down)return;
         if(!claim(way,key))return;
@@ -218,6 +227,10 @@ public:
             if(k.down && !k.told && !k.held && t-k.since>=HoldSeconds-1e-9){k.held=true;last_=t;hold(key,t);}
         }
         if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
+        if(view_.why && t-whySince_>=CloseSeconds-1e-9) {
+            view_.why=false;
+            if(screen_){screen_->show(view_);screen_->log("menu: the line why the menu is off went after 5 s");}
+        }
     }
     // The way that works the menu now, if any.
     std::optional<Way> owner() const {return owner_;}
@@ -227,10 +240,22 @@ private:
     View view_;
     std::array<std::array<State,2>,3> keys_{};
     std::optional<Way> owner_;
-    double last_=0,set_=0;
+    double last_=0,set_=0,whySince_=0;
     std::optional<double> own_;
     unsigned causes_=0;
     static std::size_t index(Key k){return k==Key::Up?0:1;}
+    // Continuation 11, settled point 4: a key that goes down while the menu is off for a lost link shows, in the menu's
+    // place in both eyes, the line that says so and what to do, for CloseSeconds from that key (a later key starts them
+    // again); the log has each. The other causes show their own screen (a question, the session's end) or no picture.
+    void tellWhyOff(Way way,Key key,double t) {
+        if(!view_.off)return;
+        const bool again=view_.why;
+        view_.why=true;whySince_=t;
+        if(!screen_)return;
+        if(!again)screen_->show(view_);
+        screen_->log(std::string("menu: off until the next Catch, the link to the computer having been lost in this session: ")+(key==Key::Up?"up":"down")
+            +" of "+wayName(way)+" shows why for 5 s"+(again?" (again)":""));
+    }
     State& state(Way way,Key key){return keys_[static_cast<std::size_t>(way)][index(key)];}
     static std::string percent(double v){return std::to_string(static_cast<int>(std::lround(v*100)))+"%";}
     // A key of WAY goes down: taken when no other way works the menu, and no other key of WAY is down (round 10: the
@@ -315,7 +340,10 @@ private:
 // brightness. Drawn the same in both eyes (inBothEyes moves the box by half the panel).
 // The notice, when there is one, is a strip of its own just under the box, as wide, above the band (EyeLayout's band
 // starts at 0.83 of the height; the box ends at 0.69 and the strip at 0.82).
-struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{}; };
+// Round 11 (settled point 7, text has a floor of 12 points): the strip is as wide as the pose band (EyeLayout's PoseBand,
+// 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. The line why the menu is off
+// fills the box inside its margins.
+struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},why{}; };
 inline Parts parts(const View& view,const EyeRect& box) {
     Parts p;
     const double padX=0.06*box.width,padY=0.07*box.height,x=box.x+padX,w=box.width-2*padX,rowH=(box.height-3*padY)/2;
@@ -323,7 +351,11 @@ inline Parts parts(const View& view,const EyeRect& box) {
     p.title=p.rows[0];
     p.track={x,p.rows[1].y+0.25*rowH,w,0.5*rowH};
     p.fill={p.track.x,p.track.y,p.track.width*std::clamp(view.brightness,0.0,1.0),p.track.height};
-    p.notice={box.x,box.y+1.03*box.height,box.width,0.28*box.height};
+    // The eye's width and left edge from the box (EyeLayout's Menu share of the eye), then the band's share of them.
+    const EyeRect menu=eyePlace(EyeElement::Menu),band=eyePlace(EyeElement::PoseBand);
+    const double eye=box.width/menu.width,left=box.x-menu.x*eye;
+    p.notice={left+band.x*eye,box.y+1.03*box.height,band.width*eye,0.28*box.height};
+    p.why={x,box.y+padY,w,box.height-2*padY};
     return p;
 }
 // A game controller as the two keys (the iPhone's way, see above): its Menu button held, with the directional pad's up or
