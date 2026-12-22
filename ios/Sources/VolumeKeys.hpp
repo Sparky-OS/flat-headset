@@ -20,6 +20,13 @@
 //   the repeat came later, or when the touch ends if that comes first; the touch's further steps do nothing. Inside a
 //   touch iOS is repeating, a change of more steps than one in its direction is its steps delivered together (his phone
 //   delivered two steps in one change seven times in two holds).
+//   A hold is known by its third step (continuation 16, settled point 3, on every page and with the menu closed): two steps at
+//   the distance of iOS's first repeat are the start of a hold, or a press and the first step of the next touch. A third step at
+//   iOS's cadence tells the hold, since the first step. When none comes within the next repeat's bound (nextLatest, and
+//   DeliveryMargin), the first step was a press, told then, and the second is the first step of a touch of its own, from its own
+//   time: a press if nothing follows it, a hold if its own repeats come. So presses at any even pace are presses, and a press,
+//   then a hold is that. What this withdrew: a button held only until its first repeat (0.36 to 0.42 s, two steps) was one hold
+//   and is now two presses. At the very top or bottom, where no third step can come, two steps are a hold, and it does not wait.
 // Only the buttons are keys (round 9, settled point 2): a change counts only while the app is active (pause() and start()
 // from the screen: resigning active, becoming active, an audio route change, an interruption); outside a touch iOS is
 // repeating, a change larger than one step is never a key, the first change after a start included.
@@ -36,40 +43,52 @@
 // The brightness page ("inside the brightness sub menu, a bar is shown and clicks adjust it"; "by clicks I mean single
 // presses on volume plus and volume down"; continuation 13, settled points 2 and 3): a hold is not clicks. A touch that
 // begins there tells its first two steps at once as clicks (two presses three a second look like iOS's first repeat); the
-// third step of one repeating touch is the hold, in both directions: the touch's clicks are taken back (the screen goes
-// back to its own brightness read just before the first of them), then a hold of down goes back one level and a hold of
-// up stays on the bar. A touch that begins on another page keeps the rule above (round 10).
+// third step of one repeating touch is the hold, in both directions: the hold's own two clicks are taken back and nothing
+// else (Menu::takeClicksBack), then a hold of down goes back one level and a hold of up stays on the bar. Continuation 14,
+// settled point 2: a click can come before the hold at the same distance as iOS's first repeat (0.31 to 0.41 s). What tells
+// the hold is its second repeat, which comes at iOS's cadence; so a third step again at the first repeat's distance is a
+// click, or a held button's own first repeat: the oldest click is then a click for good, and the last two steps are the ones
+// a hold would take back. A touch that begins on another page keeps the rule above (round 10).
 // The end screen (continuation 13, settled point 4): once the session ended only a touch that begins then goes back. A step
-// in the same direction no later than iOS's latest first repeat (RepeatTiming::firstLatest, 0.412 s) after the step before,
-// back to one seen before the end, continues what the person was doing (a held button, or clicks): dropped and logged.
+// in the same direction as the one before continues what the person was doing while it follows by the bound of iOS's next
+// repeats (RepeatTiming::nextLatest), back to one seen before the end; and once, at the distance of iOS's first repeat (up to
+// firstLatest, 0.412 s): dropped and logged. Continuation 14, settled point 4: only once, so a held button never leaves the
+// screen and a person's second press does.
 // The ends of the range, said truthfully (round 9, settled point 3): at the top, volume up is not seen at all; less than
 // two steps below it, a press of up is seen and a hold is not (a hold is seen only through its second step); the same at
-// the bottom. Said from the start with the step the code judges by (one sixteenth until the phone's is learned).
+// the bottom. Said from the start with the step the code judges by (one sixteenth until the phone's is learned). The brightness
+// page has its own (continuation 15, settled point 1): the hold that opens it usually fills the volume, and a press of up is
+// then not seen there; at the bottom a press of down is not, nor its hold. After a hold of down went back from the full bar the
+// main page says while there is too little room to open the bar again and raise it (continuation 17, settled point 6): RoomSteps.
 namespace flatheadset::osd {
 // The repeat of a held volume button, as windows after the step before: the first repeat, then each next one. A next
 // one has no earliest: his phone delivered repeats 3 ms and 17 ms apart (two changes in one turn of its run loop).
 struct RepeatTiming {
     double firstEarliest,firstLatest,nextLatest;
+    // Before the touch's first repeat, a step no later than this after the one before was delivered together with it (his
+    // phone: 3 ms apart), faster than a person presses twice.
+    double together;
     // Unmeasured: any step within LONGEST seconds of the one before is the repeat (continuation 8's rule; kept as the
     // tests' stand-in for a phone whose first repeat would come late).
-    static constexpr RepeatTiming upTo(double longest){return {0,longest,longest};}
+    static constexpr RepeatTiming upTo(double longest){return {0,longest,longest,longest};}
     // Measured on the phone: iOS's first repeat comes DELAY after the first step, and the next ones are delivered CADENCE
-    // apart, each within TOLERANCE.
-    static constexpr RepeatTiming measured(double delay,double cadence,double tolerance) {
-        return {delay-tolerance,delay+tolerance,cadence+tolerance};
+    // apart, each within TOLERANCE; a next one may be delivered as late as LATEST (continuation 14, settled point 3).
+    static constexpr RepeatTiming measured(double delay,double cadence,double tolerance,double latest) {
+        return {delay-tolerance,delay+tolerance,latest,cadence+tolerance};
     }
 };
 enum class Gap { Sooner, Repeat, Later };
 // The press-or-hold rule: a step INTERVAL seconds after the step before it, in a touch whose repeat has (REPEATED) or has
 // not come yet. Repeat: iOS's own repeat, the button is held. Sooner: it cannot be iOS's repeat, so it is a click. Later:
-// the touch had already ended; this step begins a new one. A step within the next window of the one before is the
-// repeat whether or not the touch was repeated yet: steps delivered together (his phone: 3 ms apart), faster than any
-// person presses twice.
+// the touch had already ended; this step begins a new one. Before the first repeat a step within TOGETHER of the one before
+// is a repeat too: steps delivered together, faster than any person presses twice.
 inline Gap gap(double interval,bool repeated,const RepeatTiming& r) {
-    if(interval<=r.nextLatest+1e-9)return Gap::Repeat;
-    if(repeated)return Gap::Later;
+    if(repeated)return interval<=r.nextLatest+1e-9?Gap::Repeat:Gap::Later;
+    if(interval<=r.together+1e-9)return Gap::Repeat;
     return interval<r.firstEarliest-1e-9?Gap::Sooner:interval>r.firstLatest+1e-9?Gap::Later:Gap::Repeat;
 }
+// A step INTERVAL after the one before it lies where iOS's first repeat of a button held since that one would.
+inline bool atFirstRepeat(double interval,const RepeatTiming& r){return interval>=r.firstEarliest-1e-9 && interval<=r.firstLatest+1e-9;}
 // iOS's repeat on Daniel's phone (the try of 2026-12-19, build 13, a 1920x1080 panel; read from his log in round 10 of row
 // 762i): a second step came 352, 362 and 373 ms after the first in three touches whose first two steps came one at a time
 // (mean 362 ms). Only the 352 ms one is shown to be a hold: its repeats went on at iOS's cadence (the long hold of down, 18
@@ -85,7 +104,12 @@ inline constexpr double MeasuredRepeatCadence=0.062;
 // How far a repeat may come from those numbers (round 9's proposal, settled as built by REVIEW-c9; his three delays lie
 // within 11 ms of their mean and his longest delivery gap 37 ms above the cadence).
 inline constexpr double RepeatTolerance=0.05;
-inline constexpr RepeatTiming VolumeRepeat=RepeatTiming::measured(MeasuredRepeatDelay,MeasuredRepeatCadence,RepeatTolerance);
+// The latest a next repeat is still the same hold's (continuation 15, settled point 3: 0.15 s; not a figure of his phone, whose
+// longest gap was 99 ms). One delivered later than cadence and tolerance (0.112 s, the bound of rounds 10 to 13) split a held
+// button in two; the 0.2 s of continuation 14 took a person's third click, 0.18 to 0.2 s after the second, for a hold's repeat.
+// Between them no bound separates a late repeat from a quick click: tests hold a row on each side (0.145 and 0.155 s).
+inline constexpr double NextRepeatLatest=0.15;
+inline constexpr RepeatTiming VolumeRepeat=RepeatTiming::measured(MeasuredRepeatDelay,MeasuredRepeatCadence,RepeatTolerance,NextRepeatLatest);
 // Continuation 8's unmeasured rule (any step within 0.75 s is the repeat), now only the tests' stand-in.
 inline constexpr double StandInRepeatSeconds=0.75;
 // The step a change is judged against until the phone shows its own (REVIEW-c9 point 3: one sixteenth). His phone's
@@ -101,6 +125,12 @@ inline constexpr double SameStep=0.002;
 // so a repeat stamped inside the window is never taken for a new touch (round 9; ours, not measured: one and a half of the
 // menu timer's 30 Hz periods). A press is told that much later.
 inline constexpr double DeliveryMargin=0.05;
+// How many steps below the top the volume must be for the hold of up that opens the brightness page to leave two presses of up
+// (continuation 17, settled point 6): the steps of a hold that acts at HoldSeconds (and up to a turn of the menu's 30 Hz timer
+// later) and is let go LETGO after the page shows, its first repeat as early as it may come, and two more. LETGO is round 16's
+// figure, ours and not measured on a person; who holds on longer fills the volume again, and the page says so again. On a phone with fewer steps than that in all, one step above the bottom is all the room there is.
+inline constexpr double LetGo=0.3;
+inline constexpr long RoomSteps=2+2+static_cast<long>((HoldSeconds+1.0/30+LetGo-VolumeRepeat.firstEarliest)/MeasuredRepeatCadence);
 class VolumeKeys {
 public:
     using Log=std::function<void(const std::string&)>;
@@ -137,17 +167,26 @@ public:
         volume_=volume;
         if(paused_){say("volume: a change to "+number(volume)+" while the app is not active is no key");update();return;}
         const Key key=delta>0?Key::Up:Key::Down;
+        const bool atEnd=volume<=1e-6 || volume>=1-1e-6;
         if(menu_.waitsToGoBack()) {
-            // Settled point 4 of continuation 13: the end screen is left only by a touch that begins on it.
-            if(seen_ && key==seenKey_ && t-seenAt_<=timing_.firstLatest+1e-9) {
+            // Settled point 4 of continuation 13: the end screen is left only by a touch that begins on it; of continuation 14:
+            // the first repeat's distance is dropped once.
+            const double since=t-seenAt_;const bool next=since<=timing_.nextLatest+1e-9;
+            if(seen_ && key==seenKey_ && (next || (!firstDropped_ && since<=timing_.firstLatest+1e-9))) {
+                if(!next)firstDropped_=true;
                 say(std::string("volume: step ")+name(key)+", "+std::to_string(ms(t-seenAt_))+" ms after the last (to "+number(volume)
                     +"), goes on from before the session ended: dropped, the end screen stays");
                 saw(key,t);update();return;
             }
         } else saw(key,t);
         const bool same=active_ && key==key_;
-        const Gap g=same?gap(t-last_,repeated_,timing_):Gap::Later;
-        const bool atEnd=volume<=1e-6 || volume>=1-1e-6;
+        Gap g=same?gap(t-last_,repeated_,timing_):Gap::Later;
+        // A third step later than iOS's next repeat, before the timer told it: the first of the two was a press, and this step is
+        // judged as the one after the second alone (continuation 16, settled point 3).
+        if(same && maybe_ && g==Gap::Later){firstWasAPress(t);g=gap(t-last_,repeated_,timing_);}
+        // On the brightness page, again at the first repeat's distance (continuation 14, settled point 2): the touch's first
+        // click is a click for good, and the step before this one may be where the button went down.
+        if(same && clicks_ && repeated_ && !held_ && g==Gap::Later && atFirstRepeat(t-last_,timing_)){g=Gap::Repeat;steps_=1;menu_.keepFirstClick();}
         if(size>OneStep*step_+1e-9) {
             // More than one step: a key only as steps of the touch iOS is repeating, delivered together, or as the second
             // of two equal changes that teach a step coarser than one and a half sixteenths (learnCoarse).
@@ -161,7 +200,7 @@ public:
                     +" ms after the last (to "+number(volume)+", at "+seconds(t)+" s)");
                 lastStep_=t;lastSize_=0;
                 if(clicks_){repeated_=true;last_=t;click(std::lround(size/step_),t);update();return;}
-                repeat(t);update();return;
+                repeat(t,true);update();return; // More steps than one: iOS's cadence, the button is held.
             }
         }
         coarse_=0;
@@ -172,26 +211,29 @@ public:
         if(same) {
             if(g==Gap::Repeat) {
                 if(clicks_){repeated_=true;last_=t;click(1,t);update();return;}
-                repeat(t);update();return;
+                repeat(t,atEnd);update();return;
             }
             if(g==Gap::Sooner)say(std::string("volume: ")+name(key)+" again "+std::to_string(ms(t-last_))+" ms after the step before, sooner than iOS repeats: a click");
         }
         end(t);
-        active_=true;key_=key;start_=last_=t;repeated_=false;held_=false;steps_=0;
+        active_=true;key_=key;start_=last_=t;repeated_=false;held_=false;maybe_=false;steps_=0;
         // Continuation 12, settled point 6: a touch that begins on the brightness page is told step by step, as clicks.
         clicks_=menu_.view().page==Page::Brightness && !menu_.suspended();
-        if(clicks_){taken_=clicked_=moved_=false;click(1,t);update();return;}
+        if(clicks_){taken_=false;click(1,t);update();return;}
         // A touch the menu did not take (another way works it, or it cannot be shown) acts in nothing, restarts no five
         // seconds and logs no press (REVIEW-c9 point 7, the reader's Q6); the menu's own line says why.
         taken_=menu_.begin(Way::Volume,key,t);
         update();
     }
     // The menu's timer: a touch whose repeat window (and the delivery margin) passed ends, told a press if it was not
-    // repeated; a repeated touch acts HoldSeconds after its first step. The menu's own holds and five seconds run from it.
+    // repeated; a repeated touch acts HoldSeconds after its first step, once its third step came. Two steps that may be a press
+    // and a new touch (MAYBE_) are that when no next repeat came. The menu's own holds and five seconds run from it.
     // A step decides by its own time, never by when it arrived.
     void tick(double t) {
-        if(active_ && !clicks_ && repeated_ && !held_ && t-start_>=HoldSeconds-1e-9)hold(t);
-        if(active_ && t-last_>(repeated_?timing_.nextLatest:timing_.firstLatest)+DeliveryMargin+1e-9)end(t);
+        if(active_ && !clicks_ && repeated_ && !held_ && !maybe_ && t-start_>=HoldSeconds-1e-9)hold(t);
+        if(active_ && maybe_ && t-last_>timing_.nextLatest+DeliveryMargin+1e-9)firstWasAPress(t);
+        // Clicks on the brightness page wait for the first repeat's window each time (continuation 14, settled point 2).
+        if(active_ && t-last_>(repeated_ && !(clicks_ && !held_)?timing_.nextLatest:timing_.firstLatest)+DeliveryMargin+1e-9)end(t);
         menu_.tick(t);
         // The page the menu is on decides how much room a hold needs, so the notice follows it.
         if(known_)update();
@@ -209,9 +251,9 @@ private:
     Menu& menu_;
     Log log_;
     RepeatTiming timing_;
-    bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false,provisional_=false,clicks_=false;
-    bool clicked_=false,moved_=false,seen_=false,endSeen_=false;
-    double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,start_=0,last_=0,before_=0,seenAt_=0;
+    bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false,provisional_=false,clicks_=false,maybe_=false;
+    bool seen_=false,endSeen_=false,firstDropped_=false,room_=false; // ROOM: the bar was seen at full volume since the menu opened, and there was not room enough since.
+    double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,repeatAfter_=-1,start_=0,last_=0,seenAt_=0;
     long steps_=0;
     Key key_=Key::Up,seenKey_=Key::Up;
     Notice notice_=Notice::None;
@@ -251,48 +293,63 @@ private:
         }
         coarse_=size;return false;
     }
-    // N steps of the touch that began on the brightness page (continuation 13, settled points 2 and 3). Its first two steps
-    // are clicks; its third is the hold, in both directions: the clicks are taken back (Menu::restoreBar), then the menu's
-    // own hold: down goes back one level, up does nothing there. The touch's further steps do nothing, and its end is the
-    // release, as on the other pages.
+    // N steps of the touch that began on the brightness page (continuation 13, settled points 2 and 3; continuation 14, points
+    // 1 and 2). The first two steps of what may be a held button are clicks; the third is the hold, in both directions: those
+    // two clicks are taken back (Menu::takeClicksBack), then the menu's own hold: down goes back one level, up does nothing
+    // there. The touch's further steps do nothing, and its end is the release, as on the other pages.
     void click(long n,double t) {
         for(long i=0;i<n && !held_;++i) {
             ++steps_;
             if(steps_>=3) {
                 held_=true;
                 say(std::string("volume: the third step of one touch of ")+name(key_)+" on the brightness page, iOS repeating it: a hold, its clicks taken back");
+                menu_.takeClicksBack(t);
                 taken_=menu_.begin(Way::Volume,key_,t);
-                if(!taken_)return;
-                if(clicked_)menu_.restoreBar(before_,moved_);
-                menu_.held(Way::Volume,key_,t);
+                if(taken_)menu_.held(Way::Volume,key_,t);
                 return;
             }
             say(std::string("volume: a click of ")+name(key_)+" on the brightness page (step "+std::to_string(steps_)+" of its touch)");
-            if(!menu_.begin(Way::Volume,key_,t))continue;
-            // The screen's own brightness just before the touch's first click; before a later one, whether someone else moved it.
-            if(!clicked_){clicked_=true;before_=menu_.screenBrightness();}
-            else if(menu_.movedOutside())moved_=true;
-            menu_.pressed(Way::Volume,key_,t);
+            menu_.clickBar(key_,t);
         }
     }
-    // A step of the touch that is iOS's repeat.
-    void repeat(double t) {
-        if(!repeated_) {
-            repeated_=true;
-            if(taken_)say(std::string("volume: ")+name(key_)+" repeated "+std::to_string(ms(t-start_))+" ms after its first step: a hold");
-        }
+    // A step of the touch that is iOS's repeat. SURE: the step after it will tell nothing (it came with others, or it reached
+    // an end of the range). Without it the touch's second step, at the first repeat's distance, may be a new touch's first
+    // (settled point 3 of continuation 16), where iOS's next repeat and its first can be told apart (not under the stand-in).
+    void repeat(double t,bool sure) {
+        const bool first=!repeated_;
+        if(first){repeated_=true;repeatAfter_=t-start_;}
+        maybe_=first && !sure && timing_.firstEarliest>timing_.nextLatest && atFirstRepeat(repeatAfter_,timing_);
         last_=t;
+        if(maybe_)return;
+        sayRepeated();
         if(!held_ && t-start_>=HoldSeconds-1e-9)hold(t);
     }
+    // The button is held: said once, with when its first repeat came.
+    void sayRepeated() {
+        if(repeatAfter_<0)return;
+        if(taken_)say(std::string("volume: ")+name(key_)+" repeated "+std::to_string(ms(repeatAfter_))+" ms after its first step: a hold");
+        repeatAfter_=-1;
+    }
+    // At T no third step came at iOS's cadence after two at the first repeat's distance: the first was a press, told now, and
+    // the second begins a touch of its own, from its own time.
+    void firstWasAPress(double t) {
+        say(std::string("volume: ")+name(key_)+" twice "+std::to_string(ms(repeatAfter_))+" ms apart and no repeat "+std::to_string(ms(t-last_))+" ms after: the first was a press");
+        tellPress(t);
+        start_=last_;repeated_=false;maybe_=false;repeatAfter_=-1;
+        taken_=!menu_.suspended() && menu_.begin(Way::Volume,key_,t); // A step from before the session ended never goes back.
+    }
+    void tellPress(double t){if(!taken_)return;say(std::string("volume: a press of ")+name(key_));menu_.pressed(Way::Volume,key_,t);}
     void hold(double t){held_=true;if(!taken_)return;say(std::string("volume: a hold of ")+name(key_));menu_.held(Way::Volume,key_,t);}
-    // The touch ends: one step not repeated is a press; a repeated touch is a hold, which acts now if it has not yet (its
-    // repeats stopped before HoldSeconds: the end of the range).
+    // The touch ends: a step not repeated is a press; a repeated touch is a hold, which acts now if it has not yet (its repeats
+    // stopped before HoldSeconds: the end of the range, or the other button).
     void end(double t) {
         if(!active_)return;
         active_=false;
-        if(clicks_){clicks_=false;if(held_ && taken_)menu_.end(Way::Volume,key_,t);return;} // Each step was told as it came.
+        if(clicks_){clicks_=false;menu_.forgetClicks();if(held_ && taken_)menu_.end(Way::Volume,key_,t);return;} // Each step was told as it came.
+        if(maybe_)firstWasAPress(t); // Ended by the other button before a third step could tell a hold.
+        if(!repeated_){tellPress(t);return;}
         if(!taken_)return;
-        if(!repeated_){say(std::string("volume: a press of ")+name(key_));menu_.pressed(Way::Volume,key_,t);return;}
+        sayRepeated();
         if(!held_)hold(t);
         menu_.end(Way::Volume,key_,t);
     }
@@ -300,18 +357,32 @@ private:
     void drop(const std::string& why) {
         if(!active_)return;
         active_=false;
-        if(clicks_){clicks_=false;if(held_ && taken_)menu_.cancel(Way::Volume,key_);return;} // Nothing of it waits to be told.
+        if(clicks_){clicks_=false;menu_.forgetClicks();if(held_ && taken_)menu_.cancel(Way::Volume,key_);return;} // Nothing of it waits to be told.
         if(!taken_)return;
         say(std::string("volume: a touch of ")+name(key_)+" not yet told is dropped ("+why+")");
         menu_.cancel(Way::Volume,key_);
     }
+    // Where the mark will be once the touch now going on is told, if it is presses: as it is, or one further.
+    bool brightnessNext() const {
+        const bool one=active_ && taken_ && !clicks_ && !repeated_;
+        return (menu_.view().marked==Entry::Brightness)!=one;
+    }
     void update() {
         Notice n=Notice::None;
+        // Told by the volume, so it goes with the press that made the room, not half a second later when that press is told.
+        const Page page=menu_.view().page;
+        if(page==Page::Closed)room_=false;
+        if(page==Page::Brightness && known_ && volume_>1-1e-6)room_=true;
+        if(page==Page::Main && 1-volume_>=std::min(RoomSteps*step_,1-step_)-1e-6 && brightnessNext())room_=false;
         if(known_) {
-            // Room for two steps, the least a hold is seen with, of the step the code judges by; on the brightness page a
-            // hold is its third step, so it needs three, in both directions (continuation 13, settled point 2).
-            const double up=1.0-volume_,down=volume_,hold=(menu_.view().page==Page::Brightness?3:2)*step_-1e-6;
-            if(up<1e-6)n=Notice::UpNotSeen;
+            // Room for two steps, the least a hold is seen with, of the step the code judges by. On the brightness page a
+            // hold is its third step, so a hold of down needs three (continuation 13, settled point 2) and has a notice of its
+            // own; nothing is said of a hold of up there, which does nothing on the bar (continuation 14, settled point 6). A
+            // press that is not seen is said there too, at both ends (continuation 15, settled point 1).
+            const double up=1.0-volume_,down=volume_,hold=2*step_-1e-6;
+            if(menu_.view().page==Page::Brightness)n=up<1e-6?Notice::BarUpNotSeen:down<1e-6?Notice::BarDownNotSeen:down<3*step_-1e-6?Notice::BarHoldNotSeen:Notice::None;
+            else if(page==Page::Main && room_)n=Notice::MakeRoom;
+            else if(up<1e-6)n=Notice::UpNotSeen;
             else if(up<hold)n=Notice::UpHoldNotSeen;
             else if(down<1e-6)n=Notice::DownNotSeen;
             else if(down<hold)n=Notice::DownHoldNotSeen;
@@ -324,6 +395,10 @@ private:
             case Notice::UpHoldNotSeen:say("volume: a hold of up is not seen near the top of the volume, only a press");break;
             case Notice::DownNotSeen:say("volume: down is not seen at the bottom of the volume");break;
             case Notice::DownHoldNotSeen:say("volume: a hold of down is not seen near the bottom of the volume, only a press");break;
+            case Notice::BarHoldNotSeen:say("volume: a hold of down is not seen this near the bottom of the volume on the brightness page, so it cannot go back");break;
+            case Notice::BarUpNotSeen:say("volume: up is not seen at the top of the volume, on the brightness page");break;
+            case Notice::MakeRoom:say("volume: too little room below the top to open the brightness page and raise it; presses of down make it");break;
+            case Notice::BarDownNotSeen:say("volume: down is not seen at the bottom of the volume, on the brightness page, so a hold cannot go back");break;
         }
         menu_.setNotice(n);
     }

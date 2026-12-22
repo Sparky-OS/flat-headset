@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 #include "EyeLayout.hpp"
 // iStereoVR's on-screen menu (row 762i, continuation 7), apart from UIKit so the host's tests and the rig drive the code
 // the app runs. Daniel, 2026-12-19: "how to recenter - time to introduce a OSD menu that the user access using the
@@ -53,7 +54,17 @@ inline constexpr double BrightnessFloor=0.01;
 // cannot come), so a hold acts as a press there. The same at the bottom with volume down. The open menu says so in both
 // eyes, and the band does when it speaks, with what to do: press the other button until the line goes (twice from the
 // end, once from one step short; the line's words change after the first).
-enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen };
+// The brightness page (continuation 14, settled point 6) has one notice of its own, BARHOLDNOTSEEN: the volume is too low for
+// a hold of volume down to go back; a controller's hold still does (hold() below), and the menu closes by itself. Nothing is
+// said of a hold of volume up there: it does nothing on the bar. Continuation 15, settled point 1: a press that is not seen is
+// said there as well. BARUPNOTSEEN, at the top, where the hold that opens the page usually leaves the volume, with what makes
+// room: a hold of down, back to the main page. How much room that made depends on how long the button was held, so no number of
+// presses after it is right for every hold (continuation 17, settled point 6: four presses, round 16's words, are too few after a
+// short hold, and after a long one find the bottom before the fourth: the mark stays on Recenter, or the last two read as a hold
+// and close the menu, or, unseen, they do not keep it open). So the main page then says itself, as MAKEROOM, that there is too
+// little room, until a press of down made it and left the mark on Brightness (VolumeKeys.hpp, RoomSteps);
+// BARDOWNNOTSEEN, at the bottom, where neither a press nor a hold of volume down is seen, and volume up makes room.
+enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen, BarHoldNotSeen, BarUpNotSeen, BarDownNotSeen, MakeRoom };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
 // and the notice under it. REFUSED (row 762i, continuation 13, settled point 1, as the Android arm's ViewerMenu keeps its
 // failure): Recenter was chosen while head tracking was not active; the main page stays with Recenter marked, and the
@@ -61,6 +72,9 @@ enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen
 // the next key acts or the menu closes. Only on the main page.
 struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; bool refused=false; unsigned line=0; };
 inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice && a.refused==b.refused && a.line==b.line;}
+// The volume's line in the band (continuation 15, settled point 7: one sentence once): left out while the open menu shows the
+// same notice in its own strip; said with the menu closed, and with it open when it shows none.
+inline bool bandSaysVolume(const View& v){return v.page==Page::Closed || v.notice==Notice::None;}
 // What the pose channel answers when Recenter is chosen (continuation 12, settled point 1). REQUESTED: the request goes.
 // Otherwise head tracking is not active: LINE is the band's own first line for its state (the screen's code for it) and
 // STATE says that state and why for the log (PoseBand::recenter).
@@ -84,6 +98,10 @@ inline const char* noticeName(Notice n) {
         case Notice::UpHoldNotSeen:return "a hold of volume up not seen";
         case Notice::DownNotSeen:return "volume down not seen";
         case Notice::DownHoldNotSeen:return "a hold of volume down not seen";
+        case Notice::BarHoldNotSeen:return "a hold of volume down not seen on the brightness page";
+        case Notice::BarUpNotSeen:return "volume up not seen on the brightness page";
+        case Notice::BarDownNotSeen:return "volume down not seen on the brightness page";
+        case Notice::MakeRoom:return "too little room to raise the brightness";
         case Notice::None:break;
     }
     return "none";
@@ -119,15 +137,27 @@ enum class Cause : unsigned { Question=1, Picture=2, Ended=8 };
 // The screen's brightness read back within this of what the menu set is still the menu's (our choice, not measured: how
 // exactly UIScreen gives back a value it was given is for the phone to show; the log has both values).
 inline constexpr double BrightnessSame=0.01;
+// How long after its last write the menu takes a value on the way to it for its own (continuation 16, settled point 2; ours, not
+// measured: Apple's page does not say when a value that was set can be read back, nor whether the values between are read
+// meanwhile). ON THE WAY: a value the screen had, or the menu wrote, since the last value read back, or one between two of them
+// that follow each other; once a later one was read, the earlier ones no longer are. Such a read says nothing: the menu's own
+// value stands, on the page too, and the person's own brightness stays the one given back. Any other value was set by someone
+// else and is followed at once. After it every value that is not the menu's is someone else's. The log has how long the screen
+// took for each write, so this figure can be set from the phone.
+inline constexpr double BrightnessSettle=0.6;
+// How long the log waits for a value to be read back before it says that it was not (ours: longer than the figure above, so a
+// screen slower than it shows in the log).
+inline constexpr double BrightnessMeasure=2;
 class Menu {
 public:
-    void attach(Screen* screen){screen_=screen;if(screen_)screen_->show(view_);}
+    void attach(Screen* screen){screen_=screen;known_=false;if(screen_)screen_->show(view_);}
     const View& view() const {return view_;}
     bool open() const {return view_.page!=Page::Closed;}
     // A way that tells its keys itself (the volume buttons): a touch of KEY begins at T. False: another way works the menu
     // now, or the menu cannot be shown, and the touch is not taken. Continuation 12, settled point 2: once the session
     // ended, the first volume touch goes back, as the Go back button does.
     bool begin(Way way,Key key,double t) {
+        at(t);
         if(suspended()){endedKey(key);return false;}
         auto& k=state(way,key);
         if(k.down)return true;
@@ -138,6 +168,7 @@ public:
     // The touch told a press (it ends) or a hold (it goes on until end()). Only a touch that began and was taken acts: one
     // refused at begin(), or dropped by suspend(), does nothing.
     void pressed(Way way,Key key,double t) {
+        at(t);
         if(suspended())return;
         auto& k=state(way,key);
         if(!k.down)return;
@@ -145,6 +176,7 @@ public:
         press(key,t);release(way);
     }
     void held(Way way,Key key,double t) {
+        at(t);
         if(suspended())return;
         auto& k=state(way,key);
         if(!k.down || k.held)return;
@@ -169,18 +201,21 @@ public:
     // your app" (UIScreen brightness), so nothing else gives it back.
     // Round 9, settled point 4: given back only while the screen still shows what the menu set. A value the person or the
     // phone (auto-brightness) set meanwhile stays, and the log says so; a value set meanwhile and then changed again by the
-    // menu is the person's own from then on.
+    // menu is the person's own from then on. Continuation 14, settled point 1: whose value it is comes from look(), so a read
+    // that lags the menu's last write is not taken for someone else's.
     void giveBack(const std::string& why) {
         if(!own_)return;
-        const double own=*own_;own_.reset();
+        const double own=*own_,now=look(now_);
+        for(const auto& w:sets_)measured(w,"not read back before the brightness was given back");
+        sets_.clear();
+        own_.reset();known_=moved_=false;base_.reset();ops_.clear();way_.clear();
         if(!screen_)return;
-        const double now=std::clamp(screen_->brightness(),0.0,1.0);
-        if(std::fabs(now-set_)>BrightnessSame){
-            screen_->log("menu: the brightness is left at "+percent(now)+", set since the menu's "+percent(set_)+" by the person or the phone; "
-                +percent(own)+" is not given back ("+why+")");
+        if(!ours_) {
+            screen_->log("menu: the brightness is left at "+percent(now)+", set since the menu's "+percent(set_)+" by the person or the phone"
+                +(same(own,now)?std::string():"; "+percent(own)+" is not given back")+" ("+why+")");
             return;
         }
-        screen_->setBrightness(own);screen_->log("menu: the brightness is given back to "+percent(own)+" ("+why+")");
+        ours_=false;screen_->setBrightness(own);screen_->log("menu: the brightness is given back to "+percent(own)+" ("+why+")");
     }
     // The person's own brightness while the menu's is in force.
     std::optional<double> ownBrightness() const {return own_;}
@@ -191,7 +226,7 @@ public:
         const unsigned bit=static_cast<unsigned>(cause);
         if(causes_&bit)return;
         const bool was=suspended();causes_|=bit;
-        keys_={};owner_.reset();
+        keys_={};owner_.reset();forgetClicks();
         if(open()){set(Page::Closed);say("closed: "+why);}
         else if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
     }
@@ -209,6 +244,7 @@ public:
     bool waitsToGoBack() const {return (causes_&static_cast<unsigned>(Cause::Ended)) && !wentBack_;}
     // Keys that come as down and up (a controller, the computer's MENU_KEY): the menu times the hold.
     void keyDown(Way way,Key key,double t) {
+        at(t);
         if(suspended())return;
         auto& k=state(way,key);
         if(k.down)return;
@@ -227,34 +263,62 @@ public:
     // that has not acted yet (not yet a press or a hold) keeps it open; a hold that acted counts as the last key, even
     // while it is still down (round 10, REVIEW-c9 point 5: "as any osd after some 5 sec it also goes away").
     void tick(double t) {
+        at(t);
         for(const Way way:{Way::Controller,Way::Computer})for(const Key key:{Key::Up,Key::Down}) {
             auto& k=state(way,key);
             if(k.down && !k.told && !k.held && t-k.since>=HoldSeconds-1e-9){k.held=true;last_=t;hold(key,t);}
         }
+        follow(t);
         if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
     }
-    // On the brightness page the volume buttons' first two steps are clicks and the third step of one repeating touch is the
-    // hold (VolumeKeys.hpp), which takes the clicks back (continuation 13, settled points 2 and 3): the screen and the bar
-    // return to BEFORE, the screen's own brightness read just before that touch's first click (never the bar's remembered
-    // value: the person or the phone may have moved the brightness since). MOVED, or the screen no longer shows what the
-    // menu set: the brightness was moved outside the menu during the touch, so nothing is put back, the bar shows the
-    // screen's, and the log says so. Only on that page.
-    void restoreBar(double before,bool moved) {
-        if(view_.page!=Page::Brightness || !screen_)return;
-        const double now=screenBrightness();
-        if(moved || movedOutside()) {
-            view_.brightness=now;screen_->show(view_);
-            say("the brightness was moved outside the menu during that touch, by the person or the phone: nothing is put back, "+percent(now)+" stays");
-            return;
-        }
-        before=std::clamp(before,0.0,1.0);
-        if(std::fabs(now-before)>1e-9)screen_->setBrightness(before);
-        set_=before;view_.brightness=before;screen_->show(view_);
-        say("the bar back to "+percent(before)+", the screen's brightness before that touch");
+    // Continuation 15, settled point 6: while the brightness page is shown, its number and its bar follow the screen's
+    // brightness as it is read at each poll, whoever moved it. A move is logged once, when a poll finds it standing still. On
+    // the other pages it is read only until each of the menu's writes was read back, for that write's line in the log.
+    void follow(double t) {
+        const bool shown=view_.page==Page::Brightness;
+        if(!screen_ || (!shown && sets_.empty()) || t<=followed_+1e-9)return;
+        followed_=t;
+        const double before=shown_,now=look(t);
+        if(now==before)sayMoved();
+        if(!shown || now==view_.brightness)return;
+        view_.brightness=now;screen_->show(view_);
     }
-    // The screen's own brightness now, and whether it is no longer what the menu last set.
-    double screenBrightness() const {return screen_?std::clamp(screen_->brightness(),0.0,1.0):view_.brightness;}
-    bool movedOutside() const {return screen_ && std::fabs(screenBrightness()-set_)>BrightnessSame;}
+    // The volume buttons on the brightness page (continuation 13, settled points 2 and 3; continuation 14, settled points 1
+    // and 2). VolumeKeys tells each step there at once as a click, and learns only at a later step that the last two were
+    // iOS's repeat of a held button. The hold then takes away its own two clicks and nothing else: the brightness becomes
+    // what it would be had they never happened. So the menu keeps, while a volume touch goes on there, the brightness before
+    // it (BASE) and what moved it since, in order (OPS): the touch's clicks, another way's clicks, a value set from outside.
+    // One click of volume KEY. Not taken (another way works the menu now): kept as a click that moved nothing.
+    void clickBar(Key key,double t) {
+        const bool taken=begin(Way::Volume,key,t);
+        if(suspended())return;
+        if(!base_)base_=look(t);
+        const auto before=ops_.size();
+        if(taken){mine_=true;pressed(Way::Volume,key,t);mine_=false;}
+        if(std::none_of(ops_.begin()+static_cast<std::ptrdiff_t>(before),ops_.end(),[](const Op& o){return o.mine;}))ops_.push_back({true,0,{}});
+    }
+    // The oldest click kept is a click for good: the button that is held now went down after it.
+    void keepFirstClick() {
+        if(!base_)return;
+        const auto first=std::find_if(ops_.begin(),ops_.end(),[](const Op& o){return o.mine;});
+        if(first==ops_.end())return;
+        double v=*base_;
+        for(auto o=ops_.begin();o!=first;++o)v=o->outside?*o->outside:next(v,o->step);
+        base_=next(v,first->step);ops_.erase(ops_.begin(),first+1);
+    }
+    // The hold: the kept clicks are taken back.
+    void takeClicksBack(double t) {
+        if(!base_ || !screen_)return;
+        look(t);
+        double v=*base_;
+        for(const auto& o:ops_)if(!o.mine)v=o.outside?*o.outside:next(v,o.step);
+        forgetClicks();sayMoved();
+        if(std::fabs(shown_-v)>1e-9)write(v,t);
+        view_.brightness=v;screen_->show(view_);
+        say("the bar back to "+percent(v)+", as if that hold's clicks had not been");
+    }
+    // The touch is over, or was dropped: its clicks stay.
+    void forgetClicks(){base_.reset();ops_.clear();}
     // The way that works the menu now, if any.
     std::optional<Way> owner() const {return owner_;}
 private:
@@ -263,8 +327,21 @@ private:
     View view_;
     std::array<std::array<State,2>,3> keys_{};
     std::optional<Way> owner_;
-    double last_=0,set_=0;
+    double last_=0,now_=0; // NOW: the latest time told, for giveBack.
+    // The screen's brightness as the menu knows it (look()): SHOWN, what the screen shows; OURS, the menu wrote it; SET, the
+    // menu's last written value, at WROTEAT; WAY, the values the screen goes through to it, in order, from the last one read back
+    // to SET (empty once SET was read back); MOVED, someone else moved it since and the log has not said so; OWN, the person's
+    // own, given back at the end. SETS, each value written and not read back yet, for the log: AT, when; HAD, the screen may have
+    // given it before; OTHERS, what was read since.
+    double shown_=0,set_=0,wroteAt_=0,followed_=-1;
+    bool known_=false,ours_=false,moved_=false,mine_=false;
+    std::vector<double> way_;
+    struct Set { double value,at; bool had; std::vector<double> others; };
+    std::vector<Set> sets_;
     std::optional<double> own_;
+    struct Op { bool mine; int step; std::optional<double> outside; };
+    std::optional<double> base_;
+    std::vector<Op> ops_;
     unsigned causes_=0;
     bool wentBack_=false;
     static std::size_t index(Key k){return k==Key::Up?0:1;}
@@ -313,22 +390,96 @@ private:
         view_.marked=Entries[static_cast<std::size_t>(((at+step)%n+n)%n)];
         if(screen_)screen_->show(view_);
     }
-    // To the next tenth above or below (0.47 goes to 0.5 or 0.4), kept from BrightnessFloor to 1 (the floor's next step
-    // up is 10%, as on the Android arm).
-    void stepBrightness(int step) {
-        const double tenths=view_.brightness/BrightnessStep;
-        const double next=step>0?std::floor(tenths+1e-9)+1:std::ceil(tenths-1e-9)-1;
-        view_.brightness=std::clamp(next*BrightnessStep,BrightnessFloor,1.0);
+    void at(double t){now_=std::max(now_,t);}
+    static bool same(double a,double b){return std::fabs(a-b)<=BrightnessSame;}
+    // READ is on the way to the menu's last value at T (BrightnessSettle); what lies before it no longer is.
+    bool onTheWay(double read,double t) {
+        if(t-wroteAt_>BrightnessSettle+1e-9){way_.clear();return false;}
+        for(std::size_t i=0;i<way_.size();++i) {
+            const bool here=same(read,way_[i]);
+            if(!here && (i+1==way_.size() || same(read,way_[i+1]) || read<std::min(way_[i],way_[i+1]) || read>std::max(way_[i],way_[i+1])))continue;
+            way_.erase(way_.begin(),way_.begin()+static_cast<std::ptrdiff_t>(i));
+            if(way_.size()==1)way_.clear(); // The menu's last value itself: nothing older can come any more.
+            return true;
+        }
+        return false;
+    }
+    // Each write's line in the log, once: how long until the screen first gave the value back, and what it gave before that.
+    void measure(double read,double t) {
+        const auto back=std::find_if(sets_.begin(),sets_.end(),[&](const Set& w){return same(w.value,read);});
+        if(back!=sets_.end()) {
+            for(auto w=sets_.begin();w!=back;++w)measured(*w,"never read back, a later one was read first");
+            measured(*back,"read back after "+std::to_string(std::lround((t-back->at)*1000))+" ms"+(back->had?" (or later: the screen had that value shortly before too)":""));
+            sets_.erase(sets_.begin(),back+1);
+        }
+        for(auto& w:sets_)if(w.others.empty() || !same(w.others.back(),read))w.others.push_back(read);
+        while(!sets_.empty() && t-sets_.front().at>BrightnessMeasure+1e-9) {
+            measured(sets_.front(),"not read back in "+std::to_string(std::lround(BrightnessMeasure*1000))+" ms");sets_.erase(sets_.begin());
+        }
+    }
+    void measured(const Set& w,const std::string& what) {
+        std::string line="menu: brightness set to "+percent(w.value)+": "+what;
+        for(std::size_t i=0;i<w.others.size();++i)line+=(i?", ":"; read before that: ")+percent(w.others[i]);
+        if(screen_)screen_->log(line);
+    }
+    // What the screen shows, read at T before any write of this call (continuation 14, settled point 1). The menu's own
+    // value while the read gives it back, or gives one on the way to it (onTheWay); anything else was set by someone else, the
+    // person or the phone: from then on that is the screen's, and the person's own, followed to the exact value (a slider's last
+    // hundredth is not lost: continuation 15, settled point 6). A value of the menu's that is read only after such a move is
+    // still the menu's, never the person's own (continuation 16, settled point 2).
+    double look(double t) {
+        if(!screen_)return view_.brightness;
+        const double read=std::clamp(screen_->brightness(),0.0,1.0);
+        if(!known_){known_=true;ours_=false;shown_=read;way_.clear();return read;}
+        measure(read,t);
+        const bool way=onTheWay(read,t);
+        if(ours_ && (way || same(read,shown_)))return shown_;
+        if(way){if(same(read,set_)){ours_=true;shown_=set_;}return shown_;}
+        if(!ours_ && same(read,shown_)) {
+            if(read!=shown_){shown_=read;if(own_)own_=read;if(base_)outside(read);}
+            return shown_;
+        }
+        ours_=false;shown_=read;
+        if(own_){own_=read;moved_=true;}
+        if(base_)outside(read);
+        return read;
+    }
+    // Set from outside during a volume touch there; a move that goes on is one, with its latest value.
+    void outside(double value) {
+        if(!ops_.empty() && ops_.back().outside)ops_.back().outside=value;
+        else ops_.push_back({false,0,value});
+    }
+    void write(double value,double t) {
+        if(way_.empty() || t-wroteAt_>BrightnessSettle+1e-9)way_={shown_};
+        else if(!ours_)way_.push_back(shown_);
+        way_.push_back(value);
+        const bool had=std::any_of(way_.begin(),way_.end()-1,[&](double v){return same(v,value);});
+        sets_.push_back({value,t,had,{}});
+        known_=ours_=true;shown_=set_=value;wroteAt_=t;screen_->setBrightness(value);
+    }
+    // Round 10 (finding 12 of the second reading): the person or the phone (auto-brightness) moved it, said once.
+    void sayMoved() {
+        if(!moved_)return;
+        moved_=false;
+        screen_->log("menu: the brightness was moved to "+percent(shown_)+" outside the menu, by the person or the phone, since the menu's "+percent(set_)
+            +"; "+percent(shown_)+" is now the brightness given back at the end");
+    }
+    // The next tenth above or below V (0.47 goes to 0.5 or 0.4), kept from BrightnessFloor to 1 (the floor's next step up is
+    // 10%, as on the Android arm); STEP 0 moves nothing.
+    static double next(double v,int step) {
+        if(!step)return v;
+        const double tenths=v/BrightnessStep;
+        return std::clamp((step>0?std::floor(tenths+1e-9)+1:std::ceil(tenths-1e-9)-1)*BrightnessStep,BrightnessFloor,1.0);
+    }
+    // From the screen as it is (continuation 14, settled point 5): the bar's own value while nobody moved it since.
+    void stepBrightness(int step,double t) {
+        const double from=look(t);
+        view_.brightness=next(from,step);
+        if(base_)ops_.push_back({mine_,step,{}});
         if(screen_) {
-            const double now=std::clamp(screen_->brightness(),0.0,1.0);
-            if(!own_)own_=now;
-            else if(std::fabs(now-set_)>BrightnessSame) {
-                // Round 10 (finding 12 of the second reading): the person or the phone (auto-brightness) moved it.
-                screen_->log("menu: the brightness was moved to "+percent(now)+" outside the menu, by the person or the phone, since the menu's "+percent(set_)
-                    +"; "+percent(now)+" is now the brightness given back at the end");
-                own_=now;
-            }
-            set_=view_.brightness;screen_->setBrightness(view_.brightness);screen_->show(view_);
+            sayMoved();
+            if(!own_)own_=from;
+            write(view_.brightness,t);screen_->show(view_);
         }
         say(step>0?"brightness up":"brightness down");
     }
@@ -339,15 +490,15 @@ private:
     // The next key that acts clears a refused recenter's reason and does what it does on that page (continuation 13, settled
     // point 1; the Android arm's action() clears its failure first). A hold leaves the main page (set() clears it) or asks
     // again.
-    void press(Key key,double) {
+    void press(Key key,double t) {
         view_.refused=false;
         switch(view_.page) {
             case Page::Closed:openMain(key);return;
             case Page::Main:mark(key==Key::Up?-1:1);say(key==Key::Up?"up":"down");return;
-            case Page::Brightness:stepBrightness(key==Key::Up?1:-1);return;
+            case Page::Brightness:stepBrightness(key==Key::Up?1:-1,t);return;
         }
     }
-    void hold(Key key,double) {
+    void hold(Key key,double t) {
         switch(view_.page) {
             case Page::Closed:openMain(key);return;
             case Page::Main:
@@ -363,7 +514,7 @@ private:
                     if(screen_)screen_->log("menu: recenter chosen, not requested: head tracking is not active ("+answer.state+"); the reason under Recenter, the menu stays");
                     return;
                 }
-                view_.brightness=screen_?std::clamp(screen_->brightness(),0.0,1.0):0.5;set(Page::Brightness);say("brightness chosen");return;
+                view_.brightness=screen_?look(t):0.5;set(Page::Brightness);say("brightness chosen");return;
             case Page::Brightness:
                 if(key==Key::Down){set(Page::Main);say("back with a hold of down");}
                 return;
@@ -379,6 +530,14 @@ private:
 // 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. Continuation 13: a refused
 // recenter's reason lies inside the Recenter row, under its word: the row's top 0.34 holds the word (REFUSEDTITLE), the
 // rest three lines of 12 points (REFUSED; our split, from the 12-point floor on the iPhone 8 Plus). The rows do not move.
+// Continuation 14, settled point 9: the band is as high as its text (EyeLayout's bandInBothEyes), so a longer language's band
+// may reach the menu; the menu then stands higher by as much, box and notice together, never over the panel's top. BOX is
+// the menu's usual place, BANDTOP where the band begins now (the panel's height when it draws nothing).
+inline EyeRect menuAbove(const View& view,EyeRect box,double bandTop) {
+    const double bottom=box.y+(view.notice==Notice::None?1.0:1.31)*box.height;
+    box.y-=std::clamp(bottom-bandTop,0.0,std::max(box.y,0.0));
+    return box;
+}
 struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},refusedTitle{},refused{}; };
 inline Parts parts(const View& view,const EyeRect& box) {
     Parts p;

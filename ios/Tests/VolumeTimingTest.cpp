@@ -2,15 +2,13 @@
 // Round 10 (row 762i, continuation 10; REVIEW-c9 point 1, finding 6 of the second reading): the press-or-hold rule
 // (Sources/VolumeKeys.hpp: gap() over VolumeRepeat) on walks a person makes and on the touches of Daniel's own try of
 // 2026-12-19. Each row's prediction is what the person did (a click is a press, a hold is a hold), written from his
-// phone's numbers and not from the code's rule: the one row a rule cannot get right is two clicks exactly his first
-// repeat apart, which make the very steps his holds began with (a hold, predicted so). Round 9's table walked
+// phone's numbers and not from the code's rule. Since continuation 16 two clicks his first repeat apart are two clicks: a
+// hold is known by its third step. Round 9's table walked
 // hypothetical delays and predicted with gap()'s own inequality, so it could only show the code follows itself; it is
 // replaced, not extended, for that reason.
 // His phone (read from his log in round 10 of the lane): first repeat 352, 362 and 373 ms; then
 // steps logged 17 to 99 ms apart, with a change of two steps inside some of those gaps; his own presses in the try came
-// 0.87 s apart and slower. Clicks between 0.31 and 0.41 s apart (his delay with RepeatTolerance either side), or within
-// 0.11 s (his cadence with it), read as a hold: said in the header line; the rows below walk inside those bands only at
-// his delay and at 0.10 s.
+// 0.87 s apart and slower. Clicks within 0.11 s (his cadence with RepeatTolerance) read as a hold: said in the header line.
 #include "../Sources/VolumeKeys.hpp"
 #include <cmath>
 #include <cstdio>
@@ -70,14 +68,16 @@ struct Row { std::string walk; double from; std::vector<std::pair<double,double>
 }
 int main() {
     std::printf("Press or hold on his phone's numbers: first repeat %.0f ms, then every %.0f ms; a step %.0f to %.0f ms after the first is the repeat;"
-                " clicks %.2f to %.2f s apart, or within %.2f s (steps delivered together), therefore read as a hold\n",MeasuredRepeatDelay*1000,MeasuredRepeatCadence*1000,
-                VolumeRepeat.firstEarliest*1000,VolumeRepeat.firstLatest*1000,VolumeRepeat.firstEarliest,VolumeRepeat.firstLatest,VolumeRepeat.nextLatest);
+                " a third step within %.2f s of it tells the hold; clicks within %.2f s (steps delivered together) read as a hold\n",MeasuredRepeatDelay*1000,MeasuredRepeatCadence*1000,
+                VolumeRepeat.firstEarliest*1000,VolumeRepeat.firstLatest*1000,VolumeRepeat.nextLatest,VolumeRepeat.together);
     std::vector<Row> rows{
         {"one click",0.5,steps(0.5,1,{0}),{1,0},"a click"},
         {"two clicks 0.10 s apart (quicker than a person presses twice)",0.5,steps(0.5,1,clickTimes(2,0.10)),{0,1},"the same as iOS delivering two steps together: cannot be told, a hold"},
         {"two clicks 0.25 s apart (a quick person)",0.5,steps(0.5,1,clickTimes(2,0.25)),{2,0},"two clicks"},
         {"two clicks 0.30 s apart",0.5,steps(0.5,1,clickTimes(2,0.30)),{2,0},"two clicks"},
-        {"two clicks 0.362 s apart (his first repeat)",0.5,steps(0.5,1,clickTimes(2,0.362)),{0,1},"the same two steps as the start of his holds: cannot be told, a hold"},
+        {"two clicks 0.362 s apart (his first repeat)",0.5,steps(0.5,1,clickTimes(2,0.362)),{2,0},"no third step at the cadence: two clicks (continuation 16)"},
+        {"two clicks 0.33 s apart",0.5,steps(0.5,1,clickTimes(2,0.33)),{2,0},"two clicks"},
+        {"four clicks 0.40 s apart",0.3,steps(0.3,1,clickTimes(4,0.40)),{4,0},"four clicks"},
         {"two clicks 0.45 s apart",0.5,steps(0.5,1,clickTimes(2,0.45)),{2,0},"two clicks"},
         {"three clicks 0.50 s apart",0.3,steps(0.3,1,clickTimes(3,0.50)),{3,0},"three clicks"},
         {"two clicks 0.87 s apart (his own pace in the try)",0.5,steps(0.5,-1,clickTimes(2,0.871)),{2,0},"two clicks"},
@@ -86,14 +86,24 @@ int main() {
         {"a click, then a hold from 0.25 s",0.1,steps(0.1,1,join({0},holdTimes(0.25,0.8))),{1,1},"a click, then a hold"},
         {"a click, then a hold from 0.50 s",0.1,steps(0.1,1,join({0},holdTimes(0.50,0.8))),{1,1},"a click, then a hold"},
         {"a click, then a hold from 1.0 s",0.1,steps(0.1,1,join({0},holdTimes(1.0,0.8))),{1,1},"a click, then a hold"},
+        // Continuation 14, settled point 3: a repeat delivered later than any of his (99 ms) is still the hold's.
+        {"a hold with one gap of 130 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.616,0.678}),{0,1},"a hold, one repeat late"},
+        // Continuation 15, settled point 3: the bound is 0.15 s (round 14's 0.2 s read three quick clicks as a hold); a row each side.
+        {"a hold with one gap of 145 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.631,0.693}),{0,1},"a hold, one repeat late"},
+        {"a hold with one gap of 155 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.641,0.703}),{0,2},"later than the bound: the hold is split in two (its cost)"},
+        {"a hold with one gap of 190 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.676,0.738}),{0,2},"later than the bound: the hold is split in two (its cost)"},
+        // Continuation 15, settled point 4: a click, then a hold at the distance of the first repeat.
+        {"a click, then a hold from 0.36 s",0.1,steps(0.1,1,join({0},holdTimes(0.36,0.8))),{1,1},"a click, then a hold"},
+        {"three clicks 0.36 s apart",0.3,steps(0.3,1,clickTimes(3,0.36)),{3,0},"three clicks (continuation 16)"},
+        {"three clicks 0.36 and 0.20 s apart",0.3,steps(0.3,1,{0,0.36,0.56}),{3,0},"the third is sooner than a first repeat: three clicks"},
         // His touches, as his log has them (iphone-build13-flat-headset.log; times from the first step). A change of two
         // steps is logged without its time; it is placed halfway between the steps around it.
         {"his hold of down, 21:38:33 (352 ms, two steps together four times)",1.0,{{0,0.95},{0.352,0.90},{0.3935,0.80},{0.435,0.75},{0.468,0.70},{0.518,0.65},{0.560,0.55},
             {0.602,0.50},{0.635,0.45},{0.702,0.40},{0.7425,0.30},{0.783,0.25},{0.800,0.20},{0.869,0.15},{0.9095,0.05},{0.950,0.00}},{0,1},"he held down"},
         {"his hold of up, 21:38:42 (from 0.15; two steps 3 ms apart, two steps together three times)",0.15,{{0,0.20},{0.003,0.25},{0.066,0.30},{0.1085,0.40},{0.151,0.45},
             {0.173,0.50},{0.237,0.55},{0.2695,0.65},{0.302,0.70},{0.356,0.75},{0.389,0.80},{0.4315,0.90},{0.474,0.95},{0.573,1.00}},{0,1},"he held up"},
-        {"his hold of down, 21:41:10 (373 ms)",1.0,{{0,0.95},{0.373,0.90}},{0,1},"he held down"},
-        {"his hold of up, 21:41:12 (362 ms)",0.90,{{0,0.95},{0.362,1.00}},{0,1},"he held up"},
+        {"his two steps of down, 21:41:10 (373 ms)",1.0,{{0,0.95},{0.373,0.90}},{2,0},"two steps with room to go on and no third: two presses (continuation 16; a hold until then)"},
+        {"his hold of up, 21:41:12 (362 ms)",0.90,{{0,0.95},{0.362,1.00}},{0,1},"two steps, the second at the top, where no third can come: a hold"},
         {"his two presses of up, 21:38:26, 736 ms apart",0.70,{{0,0.75},{0.736,0.80}},{2,0},"two presses (the 0.75 s rule took them for a hold)"},
     };
     std::printf("walk | predicted (why) | told under his numbers | told under round 8's 0.75 s\n");

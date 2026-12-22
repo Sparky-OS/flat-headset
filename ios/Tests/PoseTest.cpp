@@ -158,6 +158,34 @@ int main(int argc,char** argv) {
               && statusText(w.told.back().first,w.told.back().second)==StatusText::Stopped,"a write that fails: Stopped, PeerDisconnected, \"Head tracking stopped\"");
         check(c.requestRecenter()==RecenterAnswer::Closed,"closed: no recenter");
     }
+    // 5c. Continuation 14, settled point 10: the computer's 3/6 cancels a recenter not sent yet, tells it once and before the
+    // state, and nothing goes to the computer even when the receiver is back in the same batch; one already sent is not
+    // cancelled, and a 3/6 with none asked says nothing.
+    {
+        Wire w;test::FixtureSensor sensor(samples);int cancelled=0;std::size_t toldThen=0;
+        Client c(sensor,[&](const std::vector<std::uint8_t>& m){w.sent.push_back(m);return true;},[&](State s,Reason r){w.told.push_back({s,r});},[&]{return w.now;},bytes16(0x10),bytes16(0x40));
+        c.onRecenterCancelled([&]{++cancelled;toldThen=w.told.size();});
+        c.setResumed(true);c.open();auto select=selectFrom(w.sent[0],7);c.receive(select.data(),select.size(),w.now);c.pump();
+        const auto recenters=[&]{int n=0;for(const auto& m:w.sent)if(m[6]==static_cast<std::uint8_t>(Type::Status) && get(m,32,2)==0 && get(m,34,2)==10)++n;return n;};
+        const int before=recenters();const std::size_t told=w.told.size();
+        check(c.requestRecenter()==RecenterAnswer::Requested,"a recenter requested");
+        auto unavailable=statusMessage(7,1,State::Unavailable,Reason::TrackerUnavailable);c.receive(unavailable.data(),unavailable.size(),w.now);
+        auto active=statusMessage(7,2,State::Active,Reason::None);c.receive(active.data(),active.size(),w.now);c.pump();c.pump();
+        check(cancelled==1 && recenters()==before && toldThen==told,"3/6 before it was sent, and 1/0 in the same batch: cancelled, told once and before the state, never sent");
+        check(c.requestRecenter()==RecenterAnswer::Requested,"asked again");c.pump();
+        check(recenters()==before+1,"and sent");
+        auto again=statusMessage(7,3,State::Unavailable,Reason::TrackerUnavailable);c.receive(again.data(),again.size(),w.now);c.pump();
+        check(cancelled==1,"a 3/6 after it was sent cancels nothing");
+    }
+    // 5d. Continuation 14, settled point 8: a status before SELECT closes the client whatever it says, so it is told as a state
+    // from which only a new session brings head tracking back.
+    for(const auto& [state,reason]:{std::pair{State::Unavailable,Reason::TrackerUnavailable},std::pair{State::Error,Reason::UnsupportedVersion},std::pair{State::Unavailable,Reason::NoSensor}}) { // 3/1 ends it by itself, so it keeps its own state.
+        Wire w;test::FixtureSensor sensor(samples);
+        Client c(sensor,[&](const std::vector<std::uint8_t>& m){w.sent.push_back(m);return true;},[&](State s,Reason r){w.told.push_back({s,r});},[&]{return w.now;},bytes16(0x10),bytes16(0x40));
+        c.open();auto refusal=statusMessage(0,0,state,reason);c.receive(refusal.data(),refusal.size(),w.now);c.pump();
+        check(c.closed() && !w.told.empty() && w.told.back().first==(state==State::Error || reason==Reason::NoSensor?state:State::Stopped) && w.told.back().second==reason,
+              "a refusal before SELECT ("+std::to_string(static_cast<int>(state))+"/"+std::to_string(static_cast<int>(reason))+"): closed, told as ended");
+    }
     // 6. The mapping, literal signed axes (mounting 1, looking at the horizon, in the arbitrary frame turned 0):
     // device x down, y east, z south (out of the screen, toward the face looking north): attitude (0.5, 0.5, -0.5, 0.5),
     // gravity +x. Turned into the world, gravity points down only when the attitude is read device to reference.

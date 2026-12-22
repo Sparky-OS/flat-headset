@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,30 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('catalogs', ROOT / 'Tools/check_localizations.py')
 catalogs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalogs)
+# Row 762i, continuation 17, settled point 5: every decision about the computer last linked is ComputersScreen's, which
+# last-computer-test runs. No phone runs here, so this holds the rest: Computers.mm reports each event once, from the method
+# where it happens. Every report that is not so is said, not only the first.
+computers=(ROOT/'Sources/Computers.mm').read_text()
+methods={}
+for part in re.split(r'\n(?=- \()',computers[computers.index('\n@implementation FHComputersController'):]):
+    signature=part.split('{',1)[0]
+    methods[''.join(re.findall(r'(\w+:)\(',signature)) or re.sub(r'^- \([^)]*\)','',signature).strip()]=part
+events={'opened':'viewDidLoad','cameIntoView':'viewDidAppear:','covered':'viewWillDisappear:','left':'leftApp','active':'becameActive','closed':'disconnect',
+        'stopped':'leftLinkClosed','disconnected':'disconnectPressed','noIdentity':'identityMissing:because:','searchFailed':'netServiceBrowser:didNotSearch:',
+        'found':'netServiceDidResolveAddress:','lost':'netServiceBrowser:didRemoveService:moreComing:','tapped':'tableView:didSelectRowAtIndexPath:',
+        'linkBegan':'link:','linkMade':'link:','linkRefused':'refused:kind:because:','linkFailed':'link:','catchPressed':'catchDesktop','tick':'tickIn:'}
+wrong=[]
+for event,name in events.items():
+    call='_screen->'+event+'(';times=computers.count(call)
+    if times!=1 or call not in methods.get(name,''):
+        wrong.append(event);print(f'FAIL: the Computers screen reports "{event}" once, from "{name}": {times} times, '+(', '.join(n for n,m in methods.items() if call in m) or 'nowhere'))
+public=re.search(r'class ComputersScreen \{\npublic:\n(.*?)\nprivate:',(ROOT/'Sources/LastComputer.hpp').read_text(),re.S)
+unlisted=set(re.findall(r'^    (?:void|bool) (\w+)\(',public.group(1),re.M))^set(events) if public else {'ComputersScreen'}
+if unlisted:wrong.append('events');print('FAIL: the events of ComputersScreen are the ones held here: '+', '.join(sorted(unlisted)))
+kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
+assert set(re.findall(r'@"([a-z.]+)"',kept))=={'computer.last.id','computer.last.name'},kept
+assert not wrong,'reported otherwise: '+', '.join(wrong)
+print('PASS: the Computers screen reports each event once, from the method where it happens, and keeps the last computer\'s identity and name alone')
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     shutil.copytree(ROOT / 'Resources', root / 'Resources')
@@ -66,7 +91,7 @@ with tempfile.TemporaryDirectory() as scratch:
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         catalogs.check(root, android=android)
-    assert 'the 7 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
+    assert 'the 6 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         catalogs.check(root)
@@ -79,6 +104,29 @@ with tempfile.TemporaryDirectory() as scratch:
         assert 'stereopose_stopped' in str(error) and 'Head tracking has stopped' in str(error), error
     else:
         raise AssertionError('A shared sentence drifted on the Android arm was accepted')
+    # Continuation 14, settled point 7: stereopose_reconnect differs on purpose; it names this phone's own button.
+    write_android(dict(catalogs.SHARED_WITH_ANDROID, stereopose_reconnect='Connect again to get head tracking back.'))
+    with contextlib.redirect_stdout(io.StringIO()):
+        catalogs.check(root, android=android)
+    english = root / 'Resources/en.lproj/Localizable.strings'
+    english.write_text(english.read_text().replace('press Catch.";', 'connect again.";'))
+    try:
+        catalogs.check(root)
+    except ValueError as error:
+        assert 'stereopose_reconnect' in str(error) and 'Catch' in str(error), error
+    else:
+        raise AssertionError('A reconnect sentence that names no button of this phone was accepted')
+    # Continuation 15, settled point 2: and this mode's own entry; a plain start is the Flat Headset mode.
+    shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
+    english.write_text(english.read_text().replace('press and hold its icon, choose iStereoVR and press Catch.";', 'open it again and press Catch.";'))
+    try:
+        catalogs.check(root)
+    except ValueError as error:
+        assert 'stereopose_reconnect' in str(error) and 'iStereoVR' in str(error), error
+    else:
+        raise AssertionError('A reconnect sentence that does not name the tracked mode\'s entry was accepted')
+    shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
+    print('PASS: the reconnect sentence may differ from the Android arm\'s and must name this phone\'s button and the tracked mode\'s entry')
     missing_key = {key: value for key, value in catalogs.SHARED_WITH_ANDROID.items() if key != 'stereopose_pc_missing'}
     write_android(missing_key)
     try:

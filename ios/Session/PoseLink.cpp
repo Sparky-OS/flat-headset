@@ -21,6 +21,7 @@ PoseLink::PoseLink(std::shared_ptr<pose::Sensor> sensor,pose::Client::Clock cloc
 }
 PoseLink::~PoseLink(){stop();}
 void PoseLink::setMenuKeys(pose::Client::MenuKeys keys){std::lock_guard<std::mutex> lock(mutex_);menuKeys_=std::move(keys);}
+void PoseLink::setRecenterCancelled(pose::Client::Cancelled cancelled){std::lock_guard<std::mutex> lock(mutex_);recenterCancelled_=std::move(cancelled);}
 bool PoseLink::opened(const void* channel,Writer writer) {
     std::shared_ptr<pose::Client> client;
     {
@@ -38,6 +39,7 @@ bool PoseLink::opened(const void* channel,Writer writer) {
         };
         client=std::make_shared<pose::Client>(*sensor_,sent,told,clock_,randomBytes(),bootNonce_);
         if(menuKeys_)client->acceptMenuKeys(menuKeys_);
+        if(recenterCancelled_)client->onRecenterCancelled(recenterCancelled_);
         client->setResumed(resumed_);
         std::atomic_store(&client_,client);
     }

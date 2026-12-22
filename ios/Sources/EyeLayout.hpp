@@ -28,9 +28,9 @@ inline EyeRect eyePlace(EyeElement element) {
         // Above the two hand-worked buttons of the decoder choice (from 0.60 of the height down).
         case EyeElement::DecoderQuestion:return {0.06,0.08,0.88,0.44};
         case EyeElement::CodecNotice:return {0.06,0.08,0.88,0.28};
-        // As the Android arm's PoseStatusView: a band along the bottom, 12 points in from each eye's sides.
-        // Continuation 13: from 0.825 (0.83 before), so five lines of 12 points fit on the iPhone 8 Plus ("Head tracking
-        // stopped", what brings it back, the source and the volume line's two).
+        // As the Android arm's PoseStatusView: a band along the bottom, 12 points in from each eye's sides. Its sides are
+        // these; its height is its text's (continuation 14, settled point 9: bandInBothEyes below), this share only the room
+        // five lines of 12 points take on the iPhone 8 Plus.
         case EyeElement::PoseBand:return {0.03,0.825,0.94,0.175};
         // In the middle of each eye's picture, above the band (round 7; our placement).
         case EyeElement::Menu:return {0.20,0.27,0.60,0.42};
@@ -53,5 +53,15 @@ inline std::array<EyeRect,2> inBothEyes(EyeElement element,double width,double h
     const auto place=eyePlace(element);const double eye=width/2;
     const EyeRect left{place.x*eye,place.y*height,place.width*eye,place.height*height};
     return {left,EyeRect{left.x+eye,left.y,left.width,left.height}};
+}
+// The band as high as its text (continuation 14, settled point 9; a fixed share held the English to the last point, and a
+// longer language would have lost its last lines): TEXTHEIGHT is the text laid out at the band's width, and the band stands
+// on the panel's bottom edge, BandPadding over and under the text, the same in both eyes; at most the whole panel.
+inline constexpr double BandPadding=3; // Points (ours).
+inline std::array<EyeRect,2> bandInBothEyes(double width,double height,double textHeight) {
+    auto eyes=inBothEyes(EyeElement::PoseBand,width,height);
+    const double h=textHeight+2*BandPadding<height?textHeight+2*BandPadding:height;
+    for(auto& e:eyes){e.y=height-h;e.height=h;}
+    return eyes;
 }
 }

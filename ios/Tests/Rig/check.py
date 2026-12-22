@@ -6,7 +6,8 @@ h264-picture: the desktop arrived over the graphics pipeline's H.264, both eyes 
 hevc-picture: KRdp streamed HEVC on org.sparky.Headset.Video1 and the receiver decoded it, both eyes the same.
 tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the receiver's pose channel reached KRdp, and
   the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
-  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin; no
+  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin (from
+  then on the path turned back by the head's yaw at the recenter, so its first pose looks forward); no
   text drawn over the picture while tracking was active, and every other state drawn (row 1090).
 tracked-menu: tracked-pose, and iStereoVR's on-screen menu (round 7) worked on rig-session's script with a game controller
   on the phone: three opens, a recenter chosen in it, the brightness 0.5 to 0.8 in tenths, back and closed by holds,
@@ -19,8 +20,8 @@ tracked-volume: tracked-menu's acts by the volume buttons as iOS shows them (rou
   each step is a click, so the held down that goes back takes two clicks, 0.7 and 0.6, and its third step, the hold,
   puts the screen's 0.8 back); under the open menu, one step below the top that a hold
   of up is not seen, at the top that up is not seen, one step below again the hold's notice, and none after the second
-  press of down (round 9, point 3), and once before on the brightness page, two steps below the top, where a hold needs
-  three (continuation 13, settled point 2); KRdp as it is, so the menu keys offered and not chosen.
+  press of down (round 9, point 3), and none on the brightness page, two steps below the top, where a hold of up does
+  nothing anyway (continuation 14, settled point 6); KRdp as it is, so the menu keys offered and not chosen.
 Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
 rig picture painted that no taken picture shows within FREEZE_LIMIT seconds (the picture painted on, the phone did not
 follow). A picture that stops painting (a still screen) paints no frame and is not counted.
@@ -211,7 +212,8 @@ elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volu
     # Row 1090: no text over the picture while tracking works, and every other state still said. Each status line is
     # "T ms STATE/REASON text N source S R Hz drawn yes|no"; a line without "drawn" comes from a receiver that drew the
     # band in every state, so it counts as drawn.
-    shown_while_active, hidden_otherwise = 0, 0
+    # Continuation 14: a 0/10 while tracking works (the answer to each Recenter) is not said either, as on the Android arm.
+    shown_while_active, hidden_otherwise, works = 0, 0, False
     for line in text('pose-statuses.log').splitlines():
         fields = line.split()
         if len(fields) < 3 or '/' not in fields[2]:
@@ -219,14 +221,18 @@ elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volu
         state, reason = fields[2].split('/')
         drawn = fields[fields.index('drawn') + 1] == 'yes' if 'drawn' in fields else True
         if (state, reason) == ('1', '0'):
+            works = True
+            shown_while_active += drawn
+        elif works and (state, reason) == ('0', '10'):
             shown_while_active += drawn
         else:
+            works = False
             hidden_otherwise += not drawn
     result['textWhileTracking'] = shown_while_active
     result['stateNotSaid'] = hidden_otherwise
     # The tracked mode is the desktop with head tracking: the picture must arrive as in a flat row, and the poses too.
     passed = (enough and summary.get('tracked') is True and pose.get('registered', 0) >= 1 and len(poses) >= 200
-              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
+              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('recenterYawDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
               and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True
               and result['textWhileTracking'] == 0 and result['stateNotSaid'] == 0)
     if expect != 'tracked-pose':
@@ -256,8 +262,8 @@ elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volu
                       and menu.get('keysSent') == 22 and pose.get('menuKeys') == 22)
         elif expect == 'tracked-volume':
             passed = (passed and menu.get('way') == 'volume' and offered is True and chosen is False and pose.get('menuKeys') == 0
-                      and menu.get('volumeSteps') == 28 and menu.get('noticesShown') == 4 and menu.get('noticeCleared') is True
-                      and menu.get('noticeNames') == ['a hold of volume up not seen', 'a hold of volume up not seen', 'volume up not seen', 'a hold of volume up not seen'])
+                      and menu.get('volumeSteps') == 28 and menu.get('noticesShown') == 3 and menu.get('noticeCleared') is True
+                      and menu.get('noticeNames') == ['a hold of volume up not seen', 'volume up not seen', 'a hold of volume up not seen'])
         else:
             passed = passed and menu.get('way', '1') == '1' and chosen is not True
 else:

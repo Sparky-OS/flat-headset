@@ -10,6 +10,7 @@
 #include "../Session/SessionLog.hpp"
 #include "../Session/PoseLink.hpp"
 #include "CatchSettings.hpp"
+#include "LastComputer.hpp"
 #include "OsdMenu.hpp"
 #include <netdb.h>
 #include <algorithm>
@@ -18,6 +19,7 @@
 #include <cerrno>
 #include <mutex>
 #include <thread>
+#include <utility>
 #include <stdexcept>
 #include <fcntl.h>
 #include <poll.h>
@@ -55,7 +57,9 @@ id sharedIdentity(NSString* group) {
       (__bridge id)kSecAttrAccessGroup:group,(__bridge id)kSecReturnRef:@YES,
       (__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitAll};
     CFTypeRef raw=nullptr;
-    if(SecItemCopyMatching((__bridge CFDictionaryRef)query,&raw)!=errSecSuccess)throw std::runtime_error("Open KDE Connect first");
+    const OSStatus status=SecItemCopyMatching((__bridge CFDictionaryRef)query,&raw);
+    if(status==errSecItemNotFound)throw LinkRefusal(LinkFailure::NoIdentity,"Open KDE Connect first");
+    if(status!=errSecSuccess)throw LinkRefusal(LinkFailure::Unreadable,"KDE Connect's identity cannot be read: keychain "+std::to_string(status));
     NSArray* items=CFBridgingRelease(raw);
     if(items.count!=1)throw std::runtime_error("Ambiguous KDE Connect identity");
     return items.firstObject;
@@ -77,15 +81,23 @@ std::string sharedPeerPin(NSString* group,const std::string& peer) {
       (__bridge id)kSecAttrAccessGroup:group,(__bridge id)kSecAttrLabel:text(peer),
       (__bridge id)kSecReturnData:@YES,(__bridge id)kSecMatchLimit:(__bridge id)kSecMatchLimitOne};
     CFTypeRef raw=nullptr;
-    if(SecItemCopyMatching((__bridge CFDictionaryRef)query,&raw)!=errSecSuccess)return {};
+    // Only "no such item" is a pairing that is gone; a keychain that does not answer is not (continuation 17, settled point 4).
+    const OSStatus status=SecItemCopyMatching((__bridge CFDictionaryRef)query,&raw);
+    if(status==errSecItemNotFound)throw LinkRefusal(LinkFailure::PairingGone,"KDE Connect holds no pairing with this computer");
+    if(status!=errSecSuccess)throw LinkRefusal(LinkFailure::Unreadable,"KDE Connect's pairing cannot be read: keychain "+std::to_string(status));
     NSData* der=CFBridgingRelease(raw);return certificatePin(certificateFromDer(dataBytes(der)));
 }
 void requireSharedTrust(NSString* group,const std::string& peer,const SharedTrust& trust) {
     if(!trust.matches(certificatePin(certificateFromDer(sharedCertificate(sharedIdentity(group)))),sharedPeerPin(group,peer)))
-        throw std::runtime_error("KDE Connect pairing was removed or changed");
+        throw LinkRefusal(LinkFailure::PairingChanged,"KDE Connect pairing was changed");
+}
+// Inside a catch: the kind of what was thrown, and its reason in the log's words.
+std::pair<LinkFailure,std::string> thrown(LinkFailure otherwise) {
+    try {throw;}catch(const std::exception& error){return {failureOf(error,otherwise),error.what()};}catch(...){return {otherwise,"unknown error"};}
 }
 struct Run {
-    std::atomic<bool> canceled{false}, approved{false}, leaving{false};std::atomic<int> action{0};std::mutex mutex;int fd=-1;
+    std::atomic<bool> canceled{false}, approved{false}, leaving{false}, ended{false}; // ENDED: its thread is over.
+    std::atomic<int> action{0};std::mutex mutex;int fd=-1;
     std::shared_ptr<RdpSession> rdp;
     // Under MUTEX: the Catch settings read at the latest Catch, and iStereoVR's pose link of the running session with the
     // menu keys its computer sends (MENU_KEY, round 8), which the desktop screen applies to its menu.
@@ -139,14 +151,48 @@ NSString* documentsFile(NSString* name) {
     NSString* folder=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     return folder.length?[folder stringByAppendingPathComponent:name]:nil;
 }
-// The computer last linked in this run of the app, linked again when the person comes back (after the Home button).
-NSString* lastPeerId;
+// The computer last linked, looked for and linked again by itself: LastComputer.hpp, which decides; this file reports what
+// happened and does what it is told. Only what the computer announces about itself is kept.
+class LastComputerSettings : public LastComputerStore {
+public:
+    LastComputer load() override {
+        NSUserDefaults* settings=NSUserDefaults.standardUserDefaults;
+        return {bytes([settings stringForKey:@"computer.last.id"] ?: @""),bytes([settings stringForKey:@"computer.last.name"] ?: @"")};
+    }
+    void save(const LastComputer& computer) override {
+        NSUserDefaults* settings=NSUserDefaults.standardUserDefaults;
+        [settings setObject:text(computer.id) forKey:@"computer.last.id"];[settings setObject:text(computer.name) forKey:@"computer.last.name"];
+    }
+    void clear() override {
+        NSUserDefaults* settings=NSUserDefaults.standardUserDefaults;
+        [settings removeObjectForKey:@"computer.last.id"];[settings removeObjectForKey:@"computer.last.name"];
+    }
+};
+double seconds(){return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 }
 
 @interface FHComputersController () <NSNetServiceBrowserDelegate,NSNetServiceDelegate>
-- (void)failureBecause:(const std::string&)reason;
+- (void)sayAbout:(Say)what computer:(const LastComputer&)computer listed:(BOOL)listed;
+- (void)tickIn:(double)delay;
+- (void)discover;
+- (void)linkId:(const std::string&)peerId;
+- (void)catchNow;
 @end
+namespace {
+// What ComputersScreen has the screen do.
+class Hands : public ComputersHands {
+public:
+    explicit Hands(FHComputersController* owner):owner_(owner){}
+    void say(Say what,const LastComputer& computer,bool listed) override {[owner_ sayAbout:what computer:computer listed:listed];}
+    void tickIn(double delay) override {[owner_ tickIn:delay];}
+    void search() override {[owner_ discover];}
+    void link(const std::string& id) override {[owner_ linkId:id];}
+    void catchDesktop() override {[owner_ catchNow];}
+private:
+    __weak FHComputersController* owner_;
+};
+}
 @implementation FHComputersController {
     NSNetServiceBrowser* _browser;
     NSMutableArray<NSNetService*>* _services;
@@ -161,13 +207,16 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     UIBarButtonItem* _codecButton;
     NSString* _codecNotice;
     BOOL _tracked;
-    BOOL _relinking, _wasInBackground;
+    LastComputerSettings _settings;
+    std::unique_ptr<Hands> _hands;
+    std::unique_ptr<ComputersScreen> _screen; // Every decision about the computer last linked, the list and Catch's waiting.
+    NSString* _reason; // The sentence of the failure reported last (Say::Reason).
     UIBackgroundTaskIdentifier _leaving;
     pose::State _poseState;pose::Reason _poseReason;uint16_t _poseSource,_poseRate;
 }
 - (instancetype)initTracked:(BOOL)tracked {
     self=[super initWithStyle:UITableViewStylePlain];
-    if(self){_tracked=tracked;_leaving=UIBackgroundTaskInvalid;_poseState=pose::State::Pending;_poseReason=pose::Reason::None;_poseSource=pose::GameRotationVector;_poseRate=60;}
+    if(self){_tracked=tracked;_hands=std::make_unique<Hands>(self);_screen=std::make_unique<ComputersScreen>(_settings,*_hands);_leaving=UIBackgroundTaskInvalid;_poseState=pose::State::Pending;_poseReason=pose::Reason::None;_poseSource=pose::GameRotationVector;_poseRate=60;}
     return self;
 }
 - (instancetype)initWithStyle:(UITableViewStyle)style {return [self initTracked:NO];}
@@ -178,11 +227,11 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeComputers)];
     _services=[NSMutableArray array];_peers=[NSMutableArray array];
     _status=[[UILabel alloc] initWithFrame:CGRectMake(0,0,500,90)];_status.numberOfLines=0;_status.textAlignment=NSTextAlignmentCenter;
-    _status.text=NSLocalizedString(@"finding_computers",nil);self.tableView.tableHeaderView=_status;
+    _status.text=NSLocalizedString(@"finding_computers",nil);self.tableView.tableHeaderView=_status;_screen->opened(seconds());
     _viewerButton=[[UIBarButtonItem alloc] initWithTitle:[FHViewerSettings name] style:UIBarButtonItemStylePlain target:self action:@selector(chooseViewer)];
     _codecButton=[[UIBarButtonItem alloc] initWithTitle:[FHViewerSettings codecName] style:UIBarButtonItemStylePlain target:self action:@selector(chooseCodec)];
     self.navigationItem.rightBarButtonItems=@[_viewerButton,_codecButton,
-      [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"disconnect",nil) style:UIBarButtonItemStylePlain target:self action:@selector(disconnect)],
+      [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"disconnect",nil) style:UIBarButtonItemStylePlain target:self action:@selector(disconnectPressed)],
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"catch_desktop",nil) style:UIBarButtonItemStylePlain target:self action:@selector(catchDesktop)],
       [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"stop_session",nil) style:UIBarButtonItemStylePlain target:self action:@selector(stopSession)]];
     // The Home button cannot be read by an app; pressing it leaves the app, which Apple tells through
@@ -196,7 +245,10 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
             std::lock_guard<std::mutex> lock(identityMutex);
             Identity identity=loadSharedIdentity(sharedGroup());
             dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=weak;if(!strong)return;strong->_identityId=identity.id;strong->_ready=YES;[strong discover];});
-        } catch(...) {dispatch_async(dispatch_get_main_queue(), ^{[weak pairingRequired];});}
+        } catch(...) {
+            const auto [kind,reason]=thrown(LinkFailure::Unreadable);const LinkFailure why=kind;const std::string said=reason;
+            dispatch_async(dispatch_get_main_queue(), ^{[weak identityMissing:why because:said];});
+        }
     });
 }
 - (void)chooseViewer {
@@ -220,15 +272,36 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-- (void)closeComputers {[self disconnect];[self dismissViewControllerAnimated:YES completion:nil];}
-- (void)becameActive {
-    if(!self.view.window)return;
-    // Back from the Home Screen (not from Control Center, which never left the app): the person is on this screen,
-    // and the computer last used is linked again so Catch is ready.
-    if(_wasInBackground && lastPeerId && !_run){_relinking=YES;SessionLog::shared().write("returned to the app: linking the computer last used again");}
-    _wasInBackground=NO;
-    if(self.navigationController.topViewController==self)[self discover];
+- (void)identityMissing:(LinkFailure)kind because:(const std::string&)reason {
+    _reason=failureMessage(NSLocalizedString(@"pairing_failed",nil),reason);_screen->noIdentity(kind);
 }
+// What ComputersScreen has the status say. Its sentences about the last computer carry that computer's name.
+- (void)sayAbout:(Say)what computer:(const LastComputer&)computer listed:(BOOL)listed {
+    NSString* choose=listed?NSLocalizedString(@"choose_computer",nil):NSLocalizedString(@"finding_computers",nil);
+    switch(what) {
+        case Say::Looking:
+            SessionLog::shared().write("looking for the computer last linked, to link it again");
+            _status.text=[NSString stringWithFormat:FHText(@"last_computer_looking"),text(computer.name)];break;
+        case Say::NotFound:
+            SessionLog::shared().write("the computer last linked was not found");
+            _status.text=[NSString stringWithFormat:@"%@\n%@",[NSString stringWithFormat:FHText(@"last_computer_not_found"),text(computer.name)],choose];break;
+        case Say::Choose:_status.text=choose;break;
+        case Say::PairFirst:_status.text=sessionText(SessionStatus::Untrusted);break;
+        case Say::PairInKdeConnect:_status.text=NSLocalizedString(@"pair_in_kdeconnect",nil);break;
+        case Say::Reason:_status.text=_reason;break;
+    }
+}
+// The block tells whatever is on top of this screen by then (continuation 17, settled point 2).
+- (void)tickIn:(double)delay {
+    __weak FHComputersController* weak=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,static_cast<int64_t>(delay*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+        FHComputersController* strong=weak;if(strong)strong->_screen->tick(seconds());
+    });
+}
+- (void)disconnectPressed {_screen->disconnected();[self disconnect];}
+- (void)closeComputers {[self disconnectPressed];[self dismissViewControllerAnimated:YES completion:nil];}
+// Back from the Home Screen, or only from Control Centre or an alert, which never left the app: ComputersScreen knows which.
+- (void)becameActive {SessionLog::shared().write("the app is active");_screen->active(seconds());}
 // Row 1078: the Home button leaves the app, and the session stops cleanly: the computer is told (KDE Connect's stop
 // after the RDP session closes), the log says so, the desktop screen is gone, and the link is closed. Apple: "first
 // call beginBackgroundTask(expirationHandler:) and then run the task on a dispatch queue or secondary thread."
@@ -236,7 +309,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     bool session=_desktop!=nil;
     if(_run){std::lock_guard<std::mutex> lock(_run->mutex);session=session || _run->rdp!=nullptr;}
     SessionLog::shared().write(session?"the app was left (Home button or another app): the desktop session stops":"the app was left: the link to the computer closes");
-    _wasInBackground=YES;
+    _screen->left(_run && session);
     // Round 8, R6-2: only the desktop screen goes (its session stops below). The Custom viewer page stays as it is, with
     // any change not saved yet: iOS gives an app no moment to ask at the Home button, a lock or a call, so nothing is
     // asked and nothing is lost; if iOS ends the app meanwhile, the page's unsaved state goes with it (ios/README.md).
@@ -258,27 +331,35 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     if(_leaving==UIBackgroundTaskInvalid)return;
     [UIApplication.sharedApplication endBackgroundTask:_leaving];_leaving=UIBackgroundTaskInvalid;
 }
+// The session left with the Home button is over: only now is there no link.
+- (void)leftLinkClosed {[self disconnect];[self endLeaving];_screen->stopped(seconds());}
 - (void)discover {
     if(!_ready || !self.view.window || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)return;
+    // The new search finds every service again; the list keeps its own.
+    for(NSNetService* service in _services)service.delegate=nil;
+    [_services removeAllObjects];
     [_browser stop];_browser=[NSNetServiceBrowser new];_browser.delegate=self;
     [_browser searchForServicesOfType:@"_kdeconnect._udp." inDomain:@"local."];
 }
-- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];if(_ready)[self discover];[self offerCodecNotice];}
-- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];if(self.isBeingDismissed || self.isMovingFromParentViewController || self.navigationController.isBeingDismissed)[self disconnect];}
+// Also after the page that covered this one closed (the Custom viewer, the desktop).
+- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_screen->cameIntoView(seconds());[self offerCodecNotice];}
+- (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];_screen->covered();if(self.isBeingDismissed || self.isMovingFromParentViewController || self.navigationController.isBeingDismissed)[self disconnect];}
 - (void)dealloc {[[NSNotificationCenter defaultCenter] removeObserver:self];[_browser stop];if(_run)_run->stop();}
 - (void)disconnect {
     [_desktop showSessionStatus:NSLocalizedString(@"disconnected",nil) terminal:YES];
     ++_generation;if(_run)_run->stop();_run.reset();[_browser stop];
     for(NSNetService* service in _services){service.delegate=nil;[service stop];}
-    [_services removeAllObjects];[_peers removeAllObjects];[self.tableView reloadData];
+    [_services removeAllObjects];[_peers removeAllObjects];[self.tableView reloadData];_screen->closed();
     // Round 8, R6-2: only this screen's own questions go; a question of a page above it (the Custom viewer's name for Save
     // profile, its replace question) stays with what the person typed.
     if(self.presentedViewController && self.navigationController.topViewController==self)[self dismissViewControllerAnimated:NO completion:nil];
     _status.text=NSLocalizedString(@"disconnected",nil);
 }
 // Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
-- (void)catchDesktop {
-    if(!(_run && _run->approved && !_run->canceled)){_status.text=sessionText(SessionStatus::Untrusted);return;}
+- (void)catchDesktop {SessionLog::shared().write("Catch pressed");_screen->catchPressed(seconds());}
+// There is a link, or one is being made (the link's loop takes the act once the computer is trusted).
+- (void)catchNow {
+    if(!_run)return;
     CatchSettings settings;settings.fit=[FHViewerSettings builtInFitForScreen:self.view.window.screen];
     NSString* path=documentsFile(@(CatchSettingsName));
     if(path && [NSFileManager.defaultManager fileExistsAtPath:path]) {
@@ -306,15 +387,16 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     _run->action=4;
 }
 - (void)stopSession {if(_run){_run->stopRdp();_run->action=5;}}
-- (void)pairingRequired {_status.text=NSLocalizedString(@"pair_in_kdeconnect",nil);}
-- (void)failure {[self failureBecause:std::string()];}
-- (void)failureBecause:(const std::string&)reason {_status.text=failureMessage(NSLocalizedString(@"pairing_failed",nil),reason);}
-- (void)netServiceBrowser:(NSNetServiceBrowser*)browser didNotSearch:(NSDictionary<NSString*,NSNumber*>*)error {[self failure];}
+- (void)netServiceBrowser:(NSNetServiceBrowser*)browser didNotSearch:(NSDictionary<NSString*,NSNumber*>*)error {
+    _reason=failureMessage(NSLocalizedString(@"pairing_failed",nil),std::string());_screen->searchFailed();
+}
 - (void)netServiceBrowser:(NSNetServiceBrowser*)browser didFindService:(NSNetService*)service moreComing:(BOOL)more {
     if(_services.count>=64)return;[_services addObject:service];service.delegate=self;[service resolveWithTimeout:5];
 }
 - (void)netServiceBrowser:(NSNetServiceBrowser*)browser didRemoveService:(NSNetService*)service moreComing:(BOOL)more {
-    [_services removeObject:service];NSIndexSet* indexes=[_peers indexesOfObjectsPassingTest:^BOOL(NSDictionary* p,NSUInteger i,BOOL* stop){return [p[@"service"] isEqual:service];}];[_peers removeObjectsAtIndexes:indexes];[self.tableView reloadData];
+    [_services removeObject:service];NSIndexSet* indexes=[_peers indexesOfObjectsPassingTest:^BOOL(NSDictionary* p,NSUInteger i,BOOL* stop){return [p[@"service"] isEqual:service];}];
+    for(NSDictionary* gone in [_peers objectsAtIndexes:indexes])_screen->lost(bytes(gone[@"id"]));
+    [_peers removeObjectsAtIndexes:indexes];[self.tableView reloadData];
 }
 - (void)netServiceDidResolveAddress:(NSNetService*)service {
     NSDictionary* txt=[NSNetService dictionaryFromTXTRecordData:service.TXTRecordData ?: [NSData data]];
@@ -323,29 +405,39 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     NSString* peerName=[[NSString alloc] initWithData:txt[@"name"] ?: [NSData data] encoding:NSUTF8StringEncoding];
     if(!peerId.length || [peerId isEqualToString:text(_identityId)] || ![version isEqualToString:@"8"] || !service.addresses.count || service.port<1716 || service.port>1764)return;
     if(!peerName.length || peerName.length>128 || [peerName rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location!=NSNotFound)peerName=peerId;
-    for(NSDictionary* old in _peers)if([old[@"id"] isEqual:peerId])return;
-    [_peers addObject:@{@"id":peerId,@"name":peerName,@"service":service}];[self.tableView reloadData];
-    if(_relinking && !_run && [peerId isEqualToString:lastPeerId]){_relinking=NO;[self link:_peers.lastObject];return;}
-    if(!_run || !_run->approved)_status.text=NSLocalizedString(@"choose_computer",nil);
+    NSDictionary* peer=@{@"id":peerId,@"name":peerName,@"service":service};
+    // Known already: with the address it has now, since a link by itself takes it from the list.
+    for(NSUInteger i=0;i<_peers.count;++i)if([_peers[i][@"id"] isEqual:peerId]){[_peers replaceObjectAtIndex:i withObject:peer];return;}
+    [_peers addObject:peer];[self.tableView reloadData];
+    _screen->found(bytes(peerId));
 }
 - (NSInteger)tableView:(UITableView*)view numberOfRowsInSection:(NSInteger)section {return _peers.count;}
 - (UITableViewCell*)tableView:(UITableView*)view cellForRowAtIndexPath:(NSIndexPath*)path {
     UITableViewCell* cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];NSDictionary* peer=_peers[path.row];cell.textLabel.text=peer[@"name"];
     cell.detailTextLabel.text=NSLocalizedString(@"pair_in_kdeconnect",nil);return cell;
 }
-- (void)tableView:(UITableView*)view didSelectRowAtIndexPath:(NSIndexPath*)path {[self link:_peers[path.row]];}
+- (void)tableView:(UITableView*)view didSelectRowAtIndexPath:(NSIndexPath*)path {_screen->tapped(bytes(_peers[path.row][@"id"]));}
+- (void)linkId:(const std::string&)peerId {
+    SessionLog::shared().write("linking a computer of the list");
+    for(NSDictionary* peer in _peers)if(bytes(peer[@"id"])==peerId){[self link:peer];return;}
+}
+- (void)refused:(const std::string&)peerId kind:(LinkFailure)kind because:(NSString*)reason {_reason=reason;_screen->linkRefused(peerId,kind);}
 - (void)link:(NSDictionary*)peer {
-    if(!_ready)return;NSNetService* service=peer[@"service"];lastPeerId=peer[@"id"];
-    const std::string peerId=bytes(peer[@"id"]);std::string pin;Identity identity;NSString* group;
+    if(!_ready)return;NSNetService* service=peer[@"service"];
+    const std::string peerId=bytes(peer[@"id"]),peerName=bytes(peer[@"name"]);std::string pin;Identity identity;NSString* group;
     try {group=sharedGroup();identity=loadSharedIdentity(group);pin=sharedPeerPin(group,peerId);SharedTrust trust(certificatePin(identity.certificate),pin);}
-    catch(...){[self pairingRequired];return;}
+    catch(...) {
+        const auto [kind,reason]=thrown(LinkFailure::Unreadable);
+        SessionLog::shared().write("the link cannot begin: "+reason);
+        [self refused:peerId kind:kind because:failureMessage(NSLocalizedString(@"pairing_failed",nil),reason)];return;
+    }
     std::shared_ptr<const Viewer> viewer;
     // A Custom viewer refused says what failed and what to do, as its sentence (round 4); other faults keep their reason.
     try {viewer=[FHViewerSettings viewerForWindow:self.view.window];}
-    catch(const FHViewerRefusal& refusal){SessionLog::shared().write(std::string("Catch refused: ")+refusal.what());_status.text=@(refusal.what()) ?: NSLocalizedString(@"viewer_invalid",nil);return;}
-    catch(const std::exception& error){SessionLog::shared().write(std::string("Catch refused: the viewer cannot be used: ")+error.what());_status.text=failureMessage(NSLocalizedString(@"viewer_invalid",nil),error.what());return;}
-    catch(...){_status.text=NSLocalizedString(@"viewer_invalid",nil);return;}
-    if(_run)_run->stop();auto run=std::make_shared<Run>();_run=run;const NSUInteger generation=++_generation;
+    catch(const FHViewerRefusal& refusal){SessionLog::shared().write(std::string("the link cannot begin: ")+refusal.what());[self refused:peerId kind:LinkFailure::Viewer because:@(refusal.what()) ?: NSLocalizedString(@"viewer_invalid",nil)];return;}
+    catch(const std::exception& error){SessionLog::shared().write(std::string("the link cannot begin: the viewer cannot be used: ")+error.what());[self refused:peerId kind:LinkFailure::Viewer because:failureMessage(NSLocalizedString(@"viewer_invalid",nil),error.what())];return;}
+    catch(...){[self refused:peerId kind:LinkFailure::Viewer because:NSLocalizedString(@"viewer_invalid",nil)];return;}
+    if(_run)_run->stop();auto run=std::make_shared<Run>();_run=run;const NSUInteger generation=++_generation;const bool catchWaited=_screen->linkBegan(peerId);
     UIScreen* screen=self.view.window.screen;
     const CGRect bounds=screen.nativeBounds;
     PanelSize panel{static_cast<int>(std::max(bounds.size.width,bounds.size.height)),static_cast<int>(std::min(bounds.size.width,bounds.size.height)),static_cast<int>(screen.maximumFramesPerSecond*1000),viewer->profileId()};
@@ -355,11 +447,11 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     const std::uint16_t rotation=self.view.window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeLeft?3:1;
     NSArray<NSData*>* addresses=[service.addresses copy];__weak FHComputersController* weak=self;
     _status.text=NSLocalizedString(@"connecting",nil);
-    std::thread([run,identity,peerId,pin,addresses,weak,generation,panel,viewer,group,tracked,rotation]{@autoreleasepool {
-        bool sessionPhase=false;bool trustFailure=false;
+    std::thread([run,identity,peerId,peerName,pin,addresses,weak,generation,panel,viewer,group,tracked,rotation]{@autoreleasepool {
+        bool sessionPhase=false;
         try {
             const SharedTrust trust(certificatePin(identity.certificate),pin);
-            auto checkTrust=[&]{try{requireSharedTrust(group,peerId,trust);}catch(...){trustFailure=true;throw;}};
+            auto checkTrust=[&]{requireSharedTrust(group,peerId,trust);};
             checkTrust();
             for(NSData* address in addresses) {
                 if(run->canceled)break;
@@ -418,6 +510,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                 if(session)session->stop();send(control.stop(status));
             };
             checkTrust();run->approved=true;
+            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=weak;if(strong && strong->_generation==generation && run->approved)strong->_screen->linkMade({peerId,peerName});});
             while(!run->canceled) {
                 checkTrust();
                 const int action=run->action.exchange(0);
@@ -473,6 +566,11 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                                 });
                             });
                             *link=poseLink;
+                            poseLink->setRecenterCancelled([recipient,epoch]{
+                                dispatch_async(dispatch_get_main_queue(),^{
+                                    FHComputersController* strong=recipient;if(strong && strong->_generation==epoch)[strong->_desktop recenterCancelled];
+                                });
+                            });
                             // Round 8: the menu takes the keys of the computer's controller (MENU_KEY on the pose channel,
                             // docs/pose-channel-menu-keys.md), so HELLO offers them; set before the channel can open. The
                             // pose worker hands each key to this queue; the desktop screen applies them on its menu timer.
@@ -494,17 +592,25 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                 // KDE Connect is the sole pairing UI and trust writer. A peer asking
                 // to pair again cannot grant a session through this receiver.
                 run->approved=false;finish(SessionStatus::Untrusted);control.revoke();
-                trustFailure=true;throw std::runtime_error("Pair in KDE Connect");
+                throw LinkRefusal(LinkFailure::PairingGone,"Pair in KDE Connect");
             }
-            run->approved=false;control.revoke();run->stopRdp();run->closeSocket();
+            run->approved=false;run->ended=true;control.revoke();run->stopRdp();run->closeSocket();
             __weak FHComputersController* recipient=weak;const auto epoch=generation;
             const bool left=run->leaving;
             dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];strong->_status.text=NSLocalizedString(@"disconnected",nil);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];
-                if(left){[strong disconnect];[strong endLeaving];}}});
-        }catch(...) {run->approved=false;run->stopRdp();run->closeSocket();__weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;const bool failedSession=sessionPhase;const bool missingTrust=trustFailure;
-            std::string reason;try{throw;}catch(const std::exception& error){reason=error.what();}catch(...){reason="unknown error";}
-            if(!task->canceled)SessionLog::shared().write(std::string(missingTrust?"pairing is missing: ":failedSession?"the session ended by an error: ":"the link to the computer failed: ")+reason);
-            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch && !task->canceled){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];if(missingTrust){[strong pairingRequired];[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}else if(failedSession){strong->_status.text=failureMessage(sessionText(SessionStatus::Failed),reason);[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}else [strong failureBecause:reason];}});}
+                if(left)[strong leftLinkClosed];}});
+        }catch(...) {run->approved=false;run->ended=true;run->stopRdp();run->closeSocket();__weak FHComputersController* recipient=weak;const auto epoch=generation;const auto task=run;const bool failedSession=sessionPhase;
+            // Only an error that says so is a pairing that is gone (continuation 17, settled point 4).
+            const auto told=thrown(failedSession?LinkFailure::Session:LinkFailure::Network);const LinkFailure kind=told.first;const std::string reason=told.second;
+            const bool gone=kind==LinkFailure::PairingGone;
+            if(!task->canceled)SessionLog::shared().write(std::string(gone?"pairing is missing: ":failedSession?"the session ended by an error: ":"the link to the computer failed: ")+reason);
+            dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch && !task->canceled){if(strong.presentedViewController)[strong dismissViewControllerAnimated:YES completion:nil];
+                // The app was left and the computer could not be told: as after a stop it was told of, the link is over.
+                if(task->leaving && !gone){[strong leftLinkClosed];return;}
+                strong->_reason=failureMessage(failedSession?sessionText(SessionStatus::Failed):NSLocalizedString(@"pairing_failed",nil),reason);
+                strong->_screen->linkFailed(peerId,kind);
+                if(gone || failedSession)[strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}});}
     }}).detach();
+    if(catchWaited)[self catchNow];
 }
 @end

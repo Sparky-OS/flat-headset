@@ -224,6 +224,8 @@ int main(int argc,char** argv) {
         pose::StatusText text=pose::StatusText::Pending;bool quiet=false;
         void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
         void setQuiet(bool q) override {quiet=q;}
+        void setRecovery(pose::Recovery) override {}
+        void setCancelled(bool,bool) override {}
     } bandLabels;
     PoseBand band;
     std::mutex toldMutex;std::vector<std::pair<long long,std::string>> told;
@@ -320,8 +322,8 @@ int main(int argc,char** argv) {
     // Daniel's phone (round 10: the first repeat MeasuredRepeatDelay after the first step, then every MeasuredRepeatCadence;
     // round 8 had assumed 0.5 s and 0.1 s, which his numbers read as presses). The row runs 40 s. Continuation 12, settled
     // point 6: on the brightness page each step is a click, so the held down that goes back sets 0.7 and 0.6 before its
-    // third step, the hold, puts the screen's 0.8 back and goes back. Continuation 13: a hold needs three steps of room there
-    // in both directions, so at 14/16 on the brightness page the notice of a hold of up shows too, once more.
+    // third step, the hold, puts the screen's 0.8 back and goes back. Continuation 14: at 14/16 on the brightness page nothing is
+    // said of a hold of up, which does nothing there.
     struct VolumeStep { double at; int steps; };
     const double d=osd::MeasuredRepeatDelay,c=osd::MeasuredRepeatCadence;
     const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.0+d,1},{1.0+d+c,1},{2.5,-1},{3.5,-1},{4.5,1},{4.5+d,1},{4.5+d+c,1},{6.0,1},{7.0,1},{8.0,1},
@@ -471,7 +473,12 @@ int main(int argc,char** argv) {
     if(tracked) {
         const auto records=sink->records();
         std::ofstream sdvr(out+"/sdvr-records.log");
-        unsigned registered=0,poses=0,invalidated=0,unregistered=0;double maxError=0;std::uint64_t maxOrigin=0;unsigned unmatched=0;
+        unsigned registered=0,poses=0,invalidated=0,unregistered=0;double maxError=0,recenterYaw=0;
+        // A Recenter turns the origin by the head's yaw at that moment, so what is expected after it is the path turned back by that
+        // yaw (row 762i, continuation 16: until then the path itself was expected, and a row whose Recenter fell while pitch and
+        // roll gave the head a yaw of 0.9 degrees failed on it). TURNS: each later origin's turn, from its first pose: it must be a
+        // turn about the vertical alone (what is not counts as error), and that pose must look forward (recenterYaw).
+        std::map<std::uint64_t,motion::Quaternion> turns;std::uint64_t maxOrigin=0;unsigned unmatched=0;
         for(const auto& r:records) {
             sdvr<<r.kind<<' '<<r.capture<<' '<<r.source<<' '<<r.uncertainty<<' '<<r.origin<<' '<<r.xyzw[0]<<' '<<r.xyzw[1]<<' '<<r.xyzw[2]<<' '<<r.xyzw[3]
                 <<' '<<r.epoch<<' '<<r.mounting<<' '<<r.valid<<' '<<r.reason<<'\n';
@@ -480,13 +487,23 @@ int main(int argc,char** argv) {
             ++poses;maxOrigin=std::max(maxOrigin,r.origin);
             const auto* sample=sensor->sampleAt(r.source);
             if(!sample){++unmatched;continue;}
-            maxError=std::max(maxError,test::angleBetween({r.xyzw[0],r.xyzw[1],r.xyzw[2],r.xyzw[3]},sample->canonical));
+            const motion::Quaternion got{r.xyzw[0],r.xyzw[1],r.xyzw[2],r.xyzw[3]};
+            auto turn=turns.find(r.origin);
+            if(turn==turns.end()) {
+                const auto by=turns.empty()?motion::Quaternion{0,0,0,1}:motion::multiply(got,motion::conjugate(sample->canonical));
+                turn=turns.emplace(r.origin,by).first;
+                if(turns.size()>1) {
+                    maxError=std::max(maxError,2*std::asin(std::min(1.0,std::hypot(by[0],by[2])))*180/M_PI);
+                    const auto back=motion::rotate(got,{0,0,1});recenterYaw=std::max(recenterYaw,std::fabs(std::atan2(back[0],back[2]))*180/M_PI);
+                }
+            }
+            maxError=std::max(maxError,test::angleBetween(got,motion::multiply(turn->second,sample->canonical)));
         }
         std::ofstream statuses(out+"/pose-statuses.log");
         {std::lock_guard<std::mutex> lock(toldMutex);for(const auto& [t,line]:told)statuses<<(t-started)/1000000<<" ms "<<line<<'\n';}
         const auto facts=link->facts();
         poseSummary<<", \"pose\": {\"socketConnections\": "<<sink->connections()<<", \"registered\": "<<registered<<", \"poses\": "<<poses<<", \"invalidated\": "<<invalidated
-            <<", \"unregistered\": "<<unregistered<<", \"unmatched\": "<<unmatched<<", \"maxErrorDegrees\": "<<maxError<<", \"maxOrigin\": "<<maxOrigin
+            <<", \"unregistered\": "<<unregistered<<", \"unmatched\": "<<unmatched<<", \"maxErrorDegrees\": "<<maxError<<", \"recenterYawDegrees\": "<<recenterYaw<<", \"maxOrigin\": "<<maxOrigin
             <<", \"selected\": "<<(facts.selected?"true":"false")<<", \"rate\": "<<facts.rate<<", \"mounting\": "<<facts.mounting<<", \"published\": "<<facts.published
             <<", \"sensorStarts\": "<<sensor->starts()<<", \"recentered\": "<<(recentered?"true":"false")
             <<", \"menuKeysOffered\": "<<(facts.menuKeysOffered?"true":"false")<<", \"menuKeysChosen\": "<<(facts.menuKeysSelected?"true":"false")<<", \"menuKeys\": "<<facts.menuKeys<<"}";

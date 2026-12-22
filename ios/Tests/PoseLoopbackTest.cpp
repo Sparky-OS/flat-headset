@@ -11,6 +11,8 @@
 // The file also builds against a phone without the menu keys (9fe392d8): every phone there is the old one.
 // Continuation 12, settled point 3: a phone not resumed from SELECT gets KRdp's Error, PeerDisconnected (4/11) 5 s after
 // the session started; the band (as Desktop.mm joins it) says "Head tracking stopped" and the menu still opens.
+// Continuation 16, settled point 5: what a KRdp does when its pose receiver is not there or goes away, when the permission is
+// not the connection's, and when the desktop session is released; the band's sentence after each.
 #include "../Session/Pose.hpp"
 #include "../Sources/PoseBand.hpp"
 #include "MenuKeyStandIn.hpp"
@@ -28,7 +30,12 @@ namespace st=KRdp::StereoTracking;
 namespace {
 struct Consumer : KRdp::StereoPoseConsumer {
     std::vector<KRdp::StereoPose> poses;unsigned registered=0,invalidated=0;
-    bool registerSource(const KRdp::TrackingSource&) noexcept override {++registered;return true;}
+    // THERE: the computer's pose receiver runs. As KRdp's own HeadsetPoseConsumer (its server/HeadsetPoseConsumer.h): away, the
+    // source is not registered, for the reason TrackerUnavailable.
+    bool there=true,connected=false;
+    bool available() const noexcept override {return connected && there;}
+    KRdp::TrackingReason unavailableReason() const noexcept override {return KRdp::TrackingReason::TrackerUnavailable;}
+    bool registerSource(const KRdp::TrackingSource&) noexcept override {++registered;return connected=there;}
     void submitPose(const KRdp::StereoPose& p) noexcept override {poses.push_back(p);}
     void invalidateSource(const KRdp::TrackingSource&,KRdp::TrackingReason) noexcept override {++invalidated;}
     void unregisterSource(const KRdp::TrackingSource&) noexcept override {}
@@ -125,7 +132,12 @@ int main(int argc,char** argv) {
     auto menuSay=[&](const char* name,const Result& r){say(name,r);std::cout<<"  menu keys: offered "<<(r.offered?"yes":"no")<<", chosen "<<(r.chosen?"yes":"no")
         <<", sent "<<r.keysSent<<", delivered "<<r.keysDelivered<<", phone channel "<<(r.phoneClosed?"closed":"open")<<"\n";};
     const auto phoneWithMenu=run(samples,test::Fault::None,1,{true,false,false});menuSay("a phone with the menu, KRdp as it is",phoneWithMenu);
-    if(!sameSession(green,phoneWithMenu) || phoneWithMenu.chosen){std::cerr<<"FAIL: a phone that offers the menu keys changed KRdp's session\n";++failures;}
+#if __has_include("stereotracking/MenuKeys.h")
+    const bool krdpHasKeys=true; // Row 1301's KRdp (6.7.4-1+stereo3d35 has it) chooses them by itself.
+#else
+    const bool krdpHasKeys=false;
+#endif
+    if(!sameSession(green,phoneWithMenu) || phoneWithMenu.chosen!=krdpHasKeys){std::cerr<<"FAIL: a phone that offers the menu keys changed KRdp's session\n";++failures;}
     const auto withStandIn=run(samples,test::Fault::None,1,{true,true,false});menuSay("a phone with the menu, the stand-in computer with the menu keys",withStandIn);
     if(!sameSession(green,withStandIn)){std::cerr<<"FAIL: the menu keys changed the session\n";++failures;}
     if(!withStandIn.offered || !withStandIn.chosen || withStandIn.keysSent!=4 || withStandIn.keysDelivered!=4){std::cerr<<"FAIL: the four keys did not reach the phone's menu\n";++failures;}
@@ -183,6 +195,9 @@ int main(int argc,char** argv) {
             pose::StatusText text=pose::StatusText::Pending;
             void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
             void setQuiet(bool) override {}
+            pose::Recovery recovery=pose::Recovery::None;
+            void setRecovery(pose::Recovery what) override {recovery=what;}
+            void setCancelled(bool,bool) override {}
         };
         struct MenuScreen : osd::Screen {
             PoseBand* band=nullptr;pose::Client* client=nullptr;double value=0.47;int recenters=0;
@@ -233,7 +248,52 @@ int main(int argc,char** argv) {
             <<", Brightness "<<(brightness?"47% to 50%":"not reached")<<"\n";
         if(!error11 || after<5.0 || !pc.closed()){std::cerr<<"FAIL: KRdp did not end the pose session with 4/11 after 5 s\n";++failures;}
         if(labels.text!=pose::StatusText::Stopped){std::cerr<<"FAIL: the computer's 4/11 is not said as \"Head tracking stopped\"\n";++failures;}
+        if(labels.recovery!=pose::Recovery::NewSession){std::cerr<<"FAIL: after the computer's 4/11 the band does not say how to get head tracking back\n";++failures;}
         if(!opened || !refused || !brightness){std::cerr<<"FAIL: after the computer's 4/11 the menu does not open, refuse Recenter with the band's line and set the brightness\n";++failures;}
+    }
+    {
+        struct Labels : PoseBand::Labels {
+            pose::Recovery recovery=pose::Recovery::None;pose::StatusText text=pose::StatusText::Pending;
+            void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
+            void setQuiet(bool) override {}
+            void setRecovery(pose::Recovery what) override {recovery=what;}
+            void setCancelled(bool,bool) override {}
+        };
+        enum class What { ReceiverAway, ReceiverLost, OtherPeer, NewGrant, Released };
+        const auto session=[&](What what,std::vector<std::string>& told,std::size_t& poses,pose::Recovery& after,bool& closed){
+            Consumer consumer;consumer.there=what!=What::ReceiverAway;
+            KRdp::TrackingGrant grant;grant.peerToken=what==What::OtherPeer?41:42;grant.remoteInputApproved=true;auto active=std::make_shared<std::atomic_bool>(true);grant.active=active;
+            grant.source.source.fill(1);grant.source.session.fill(2);grant.source.lease.fill(3);grant.source.output.fill(4);grant.source.seat="paired-headset";
+            std::deque<std::vector<std::uint8_t>> toPc,toPhone;std::uint64_t phone=5000000000ULL;
+            st::Session pc(grant,42,{60,15,1},7,consumer,[&](std::span<const uint8_t> b){toPhone.emplace_back(b.begin(),b.end());return true;},phone);
+            test::FixtureSensor sensor(samples);PoseBand band;Labels labels;band.attach(&labels);
+            pose::Client client(sensor,[&](const std::vector<std::uint8_t>& m){toPc.push_back(m);return true;},
+                [&](pose::State s,pose::Reason r){const auto now=std::to_string(static_cast<int>(s))+"/"+std::to_string(static_cast<int>(r));if(told.empty() || told.back()!=now)told.push_back(now);band.status(s,r,15,60);},
+                [&]{return phone;},{9,9,9,9,9,9,9,9,9,9,9,9,9,9,9,9},{5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5});
+            client.setResumed(true);client.open();
+            for(int ms=0;ms<8000 && !client.closed();++ms) {
+                phone+=1000000ULL;if(ms==2000 && what==What::ReceiverLost)consumer.there=false;
+                if(ms==4000){consumer.there=true;if(what==What::Released)*active=false;}
+                sensor.feed(client,phone);client.pump();
+                while(!toPc.empty()){auto m=std::move(toPc.front());toPc.pop_front();pc.receive(m,phone);}
+                pc.tick(phone);
+                while(!toPhone.empty()){auto m=std::move(toPhone.front());toPhone.pop_front();client.receive(m.data(),m.size(),phone);}
+            }
+            client.pump();poses=consumer.poses.size();after=labels.recovery;closed=client.closed();
+        };
+        const auto list=[](const std::vector<std::string>& v){std::string s;for(const auto& t:v)s+=(s.empty()?"":", ")+t;return s;};
+        const auto said=[](pose::Recovery r){return r==pose::Recovery::NewSession?"how to get head tracking back":r==pose::Recovery::Update?"an update is needed":"nothing more";};
+        for(const auto& [what,name]:{std::pair{What::ReceiverAway,"the PC's pose receiver not there for the first 4 s"},std::pair{What::ReceiverLost,"the PC's pose receiver gone from 2 s to 4 s"},
+                                     std::pair{What::OtherPeer,"a permission that is not this connection's"},
+                                     std::pair{What::NewGrant,"the next connection, with its own permission"},std::pair{What::Released,"the desktop session released after 4 s"}}) {
+            std::vector<std::string> told;std::size_t poses=0;pose::Recovery after=pose::Recovery::None;bool closed=false;session(what,told,poses,after,closed);
+            std::cout<<name<<": KRdp's states as the phone was told them: "<<list(told)<<"; "<<poses<<" poses; the channel "<<(closed?"closed":"open")<<"; the band says "<<said(after)<<"\n";
+            const bool six=std::find(told.begin(),told.end(),"4/6")!=told.end();
+            const bool ok=what==What::ReceiverAway || what==What::ReceiverLost?!closed && !six && std::find(told.begin(),told.end(),"3/6")!=told.end() && told.back()=="1/0" && poses>100 && after==pose::Recovery::None:
+                what==What::OtherPeer?closed && told.back()=="4/3" && poses==0 && after==pose::Recovery::NewSession:
+                what==What::NewGrant?!closed && poses>100:closed && told.back()=="5/0" && after==pose::Recovery::NewSession;
+            if(!ok){std::cerr<<"FAIL: "<<name<<"\n";++failures;}
+        }
     }
     for(const auto& [name,fault,mount]:{std::tuple{"red, KRdp told mounting 3",test::Fault::None,std::uint16_t(3)},
                                          std::tuple{"red, quaternion w first",test::Fault::WFirst,std::uint16_t(1)},

@@ -75,6 +75,32 @@ inline bool drawnOverPicture(State state,Reason reason){return statusText(state,
 // Stopped), and the computer's Error when the phone's Active has not come within 5 s of its pose session's start (KRdp's
 // stereotracking Session::tick, State Error), after which the client closes. None of them turns the menu off: it opens
 // and Brightness works whatever the pose state (settled point 1).
+// The states after which the phone's client is closed and only a new session brings head tracking back (continuation 14,
+// settled point 8; read from Pose.cpp): Error and Stopped with any reason (the computer's status, a malformed message, a
+// channel closed, a write that failed) and "no sensor" (Client::select, Client::startSensor). A status that comes before the
+// computer selected the stream closes the client too, whatever it says, and is told as Stopped with its own reason. The
+// others go on: no channel yet (3/0), the computer's receiver (3/6), no fresh pose (2/8, 3/8); after 3/11 the whole session
+// ended, which the end screen says.
+inline bool endsHeadTracking(State state,Reason reason) {
+    return state==State::Error || state==State::Stopped || (state==State::Unavailable && reason==Reason::NoSensor);
+}
+// What the person is told after such a state (continuation 15, settled point 2), true for that end. NEWSESSION: a new desktop
+// session opens the pose channel again (a malformed message, no clock exchange, no Active in time, the channel closed, an error
+// without a reason). UPDATE: another version of the channel ends every session the same way until the app or the computer is
+// updated. NONE: the state's own sentence alone: a sensor that is not there (the phone's 3/1, the computer's 4/1), and a
+// computer whose pose receiver is not there (4/6, 5/6). Read again in continuation 16 (settled point 5) at the KRdp that is
+// installed, 6.7.4-1+stereo3d35: it never ends a session for its receiver. It says Unavailable, TrackerUnavailable (3/6), also
+// to a phone that comes while the receiver is not running (Session.cpp 105-107), and tries it again every second
+// (PoseState.cpp 172-180), so head tracking comes back by itself. A computer that ends it with 4/6 (KRdp of order762b at
+// 2a19c52b) would do so again at the next Catch while its receiver is not running, so nothing is promised. A permission refused
+// (4/3): KRdp makes a new grant, for the new connection's own token, at every connection (PanelSessionService.cpp 143-161), so a
+// new session has a new permission. The reason decides, also for a refusal before the stream was selected, told as Stopped.
+enum class Recovery { None, NewSession, Update };
+inline Recovery recovery(State state,Reason reason) {
+    if(!endsHeadTracking(state,reason))return Recovery::None;
+    if(reason==Reason::NoSensor || reason==Reason::TrackerUnavailable)return Recovery::None;
+    return reason==Reason::UnsupportedVersion?Recovery::Update:Recovery::NewSession;
+}
 // What the pose channel answers when the person chooses Recenter (continuation 12, settled point 1), as the Android arm's
 // StereoPoseController.requestRecenter refuses at 16fde51: REQUESTED, the request goes at the worker's next pump; NOCHANNEL,
 // no pose channel was opened yet, or none is live; CLOSED, the channel's client has closed (the channel closed, a write
@@ -95,6 +121,11 @@ public:
     // capability, and each key the computer sends goes to KEYS from the worker's pump, under the client's lock. Without it
     // HELLO and every rule are today's.
     void acceptMenuKeys(MenuKeys keys);
+    // Before open: told when a recenter the person chose was cancelled before it was sent, because the computer's pose
+    // receiver became unavailable (3/6; continuation 14, settled point 10, as the Android arm's StereoPoseController), from
+    // the worker's pump, under the client's lock.
+    using Cancelled=std::function<void()>;
+    void onRecenterCancelled(Cancelled cancelled);
     // The channel opened: HELLO goes out (its time is the phone's clock).
     void open();
     // Bytes from the computer, received at RECEIVEDNS on the phone's clock. False: malformed; the next pump tells and closes.
@@ -129,6 +160,7 @@ private:
     std::optional<Reading> latest_;
     Framer framer_;
     MenuKeys menuKeys_;
+    Cancelled recenterCancelled_;
     MenuKeyOrder keyOrder_;
     bool menuKeysSelected_=false;
     std::uint64_t menuKeysReceived_=0;
