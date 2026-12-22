@@ -54,6 +54,7 @@ NSString* noticeText(osd::Notice notice) {
         case osd::Notice::UpHoldNotSeen:return FHText(@"osd_up_hold_not_seen");
         case osd::Notice::DownNotSeen:return FHText(@"osd_down_not_seen");
         case osd::Notice::DownHoldNotSeen:return FHText(@"osd_down_hold_not_seen");
+        case osd::Notice::BarHoldNotSeen:return FHText(@"osd_bar_hold_not_seen");
         case osd::Notice::None:break;
     }
     return nil;
@@ -68,6 +69,10 @@ NSString* noticeText(osd::Notice notice) {
 // Nothing drawn, the element kept: the pose band while tracking works (row 1090). Nothing takes a touch (round 8: the
 // band's tap to recenter went once the volume buttons opened the menu, which recenters).
 @property(nonatomic) BOOL quiet;
+// The pose band is as high as its text (EyeLayout's bandInBothEyes); BANDTOP is where it begins now, the view's height while
+// it draws nothing, and ONBAND is told when that may have changed (the menu stands above it, osd::menuAbove).
+@property(nonatomic,readonly) CGFloat bandTop;
+@property(nonatomic,copy) void (^onBand)(void);
 @end
 @implementation FHEyePair {
     UILabel* _eyes[2];
@@ -88,11 +93,20 @@ NSString* noticeText(osd::Notice notice) {
     return self;
 }
 - (void)setElement:(EyeElement)element {_element=element;[self setNeedsLayout];}
-- (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;}
-- (void)setQuiet:(BOOL)quiet {_quiet=quiet;_eyes[0].hidden=quiet;_eyes[1].hidden=quiet;}
+- (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;[self bandChanged];}
+- (void)setQuiet:(BOOL)quiet {_quiet=quiet;_eyes[0].hidden=quiet;_eyes[1].hidden=quiet;[self bandChanged];}
+- (void)bandChanged {if(_element!=EyeElement::PoseBand)return;[self setNeedsLayout];if(self.onBand)self.onBand();}
+// Continuation 14, settled point 9: the band's rectangles from its own text laid out at the band's width (Apple's sizeThatFits),
+// so no line is cut in any language.
+- (std::array<EyeRect,2>)bandEyes {
+    const CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
+    const CGFloat across=inBothEyes(EyeElement::PoseBand,w,h)[0].width;
+    return bandInBothEyes(w,h,std::ceil([_eyes[0] sizeThatFits:CGSizeMake(across,CGFLOAT_MAX)].height));
+}
+- (CGFloat)bandTop {return _quiet || self.hidden?self.bounds.size.height:[self bandEyes][0].y;}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    const auto eyes=inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
+    const auto eyes=_element==EyeElement::PoseBand?[self bandEyes]:inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
     for(int eye=0;eye<2;++eye)_eyes[eye].frame=CGRectMake(eyes[eye].x,eyes[eye].y,eyes[eye].width,eyes[eye].height);
 }
 @end
@@ -103,6 +117,8 @@ NSString* noticeText(osd::Notice notice) {
 // touch.
 @interface FHMenuPair : UIView
 - (void)showView:(const osd::View&)view;
+// The pose band, which the menu stands above when its text is high (osd::menuAbove).
+@property(nonatomic,weak) FHEyePair* band;
 @end
 @implementation FHMenuPair {
     UIView* _box[2];
@@ -142,12 +158,14 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
 - (void)layoutSubviews {
     [super layoutSubviews];
     const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
+    const CGFloat bandTop=self.band?self.band.bandTop:self.bounds.size.height;
     const bool bar=_view.page==osd::Page::Brightness;
     const bool refused=_view.refused;
     NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
     for(int eye=0;eye<2;++eye) {
-        const auto parts=osd::parts(_view,eyes[eye]);
-        _box[eye].frame=frameOf(eyes[eye]);
+        const auto box=osd::menuAbove(_view,eyes[eye],bandTop);
+        const auto parts=osd::parts(_view,box);
+        _box[eye].frame=frameOf(box);
         for(int i=0;i<2;++i) {
             const bool reason=refused && osd::Entries[i]==osd::Entry::Recenter;
             UILabel* row=_rows[eye][i];row.frame=frameOf(reason?parts.refusedTitle:parts.rows[i]);
@@ -204,6 +222,8 @@ public:
         text_=text;source_=source;rate_=rate;shown_=true;draw();
     }
     void setQuiet(bool quiet) override {pair_.quiet=quiet;}
+    void setRecovery(bool said) override {if(said==recovery_)return;recovery_=said;draw();}
+    void setCancelled(bool said,bool alone) override {if(said==cancelled_ && alone==alone_)return;cancelled_=said;alone_=alone;draw();}
     void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
     void setNotice(osd::Notice notice){if(notice==notice_)return;notice_=notice;if(shown_)draw();}
 private:
@@ -212,14 +232,17 @@ private:
         if(NSString* notice=noticeText(notice_))return notice;
         return FHText(@"osd_volume_band");
     }
-    // Continuation 13, settled point 5: "Head tracking stopped" is followed by what brings it back (PoseBand.hpp).
+    // The state (continuation 14, settled points 7 and 8: followed by what brings head tracking back, when only a new session
+    // does), the source, the volume line; first a cancelled recenter's reason (point 10), alone while head tracking works.
     void draw() {
+        if(cancelled_ && alone_){pair_.text=poseText(pose::StatusText::PcMissing);return;}
         NSString* state=poseText(text_);
-        if(saysConnectAgain(text_))state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
+        if(recovery_)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
+        if(cancelled_)state=[NSString stringWithFormat:@"%@\n%@",poseText(pose::StatusText::PcMissing),state];
         pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",state,poseSource(source_,rate_),volumeLine()];
     }
     __weak FHEyePair* pair_;
-    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,recovery_=false,cancelled_=false,alone_=false;
     osd::Notice notice_=osd::Notice::None;
 };
 // Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
@@ -386,6 +409,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     // each press, and a key at the end of the range is not seen, which the menu says); a game controller connected to the
     // phone (its Menu button held with the pad's up or down); and the controller connected to the computer (MENU_KEY).
     _menuPair=[[FHMenuPair alloc] initWithFrame:self.view.bounds];_menuPair.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    _menuPair.band=_band;__weak FHMenuPair* above=_menuPair;_band.onBand=^{[above setNeedsLayout];};
     [self.view addSubview:_menuPair];
     EyePairLabels* labels=_bandLabels.get();
     __weak FHDesktopController* back=self;
@@ -468,6 +492,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)pollMenu {
     if(!_menuKeys || _failed)return;
     const double t=menuClock();
+    _bandModel.tick(t);
     if(_messageKeys)_messageKeys->apply(_menu,t);
     if(_volumeKeys)_volumeKeys->tick(t);
     NSArray<GCController*>* controllers=GCController.controllers;
@@ -492,6 +517,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
     _bandModel.status(state,reason,source,rate);
 }
+- (void)recenterCancelled {if(_visible && !_failed && UIApplication.sharedApplication.applicationState==UIApplicationStateActive)_bandModel.recenterCancelled(menuClock());}
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
 - (void)activityChanged {
     if(_pose)_pose->setResumed(_visible && !_failed && UIApplication.sharedApplication.applicationState==UIApplicationStateActive);

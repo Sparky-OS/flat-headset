@@ -16,6 +16,8 @@
 // iStereoVR: the pose channel's link and the menu keys its computer sends (MENU_KEY, round 8), and the link's latest
 // state. The menu recenters; the band only says the state.
 - (void)usePose:(std::shared_ptr<flatheadset::PoseLink>)pose menuKeys:(std::shared_ptr<flatheadset::osd::MessageKeys>)menuKeys;
+// The person's recenter was cancelled before it was sent: the computer's pose receiver is unavailable (PoseBand.hpp).
+- (void)recenterCancelled;
 - (void)showPoseState:(flatheadset::pose::State)state reason:(flatheadset::pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate;
 // The app was left (the Home button, another app): the person's own brightness comes back and the volume is no longer
 // read. Called by FHComputersController before it takes this screen away (round 9, settled point 4: one log line, the

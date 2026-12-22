@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as scratch:
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         catalogs.check(root, android=android)
-    assert 'the 7 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
+    assert 'the 6 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         catalogs.check(root)
@@ -79,6 +79,20 @@ with tempfile.TemporaryDirectory() as scratch:
         assert 'stereopose_stopped' in str(error) and 'Head tracking has stopped' in str(error), error
     else:
         raise AssertionError('A shared sentence drifted on the Android arm was accepted')
+    # Continuation 14, settled point 7: stereopose_reconnect differs on purpose; it names this phone's own button.
+    write_android(dict(catalogs.SHARED_WITH_ANDROID, stereopose_reconnect='Connect again to get head tracking back.'))
+    with contextlib.redirect_stdout(io.StringIO()):
+        catalogs.check(root, android=android)
+    english = root / 'Resources/en.lproj/Localizable.strings'
+    english.write_text(english.read_text().replace('press Catch.";', 'connect again.";'))
+    try:
+        catalogs.check(root)
+    except ValueError as error:
+        assert 'stereopose_reconnect' in str(error) and 'Catch' in str(error), error
+    else:
+        raise AssertionError('A reconnect sentence that names no button of this phone was accepted')
+    shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
+    print('PASS: the reconnect sentence may differ from the Android arm\'s and must name this phone\'s button')
     missing_key = {key: value for key, value in catalogs.SHARED_WITH_ANDROID.items() if key != 'stereopose_pc_missing'}
     write_android(missing_key)
     try:

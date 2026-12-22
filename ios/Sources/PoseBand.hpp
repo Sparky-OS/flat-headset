@@ -7,11 +7,12 @@
 // iStereoVR's band, apart from UIKit so the host's tests drive the code the app runs (round 4, findings 4 and 5).
 // The view behind it is two labels, one in each eye (Desktop.mm's FHEyePair), reached through Labels.
 namespace flatheadset {
-// Continuation 13, settled point 5: after "Head tracking stopped" the band adds "Connect again to get head tracking back."
-// The computer opens the pose channel once per desktop session: KRdp makes its Channel object only when there is none
-// (RdpConnection.cpp 585-587), Channel::close() closes the handle and keeps the object (Channel.cpp 48-56), and the object
-// goes only with the session (672; order762b at 156a422b), so only a new session brings head tracking back.
-inline bool saysConnectAgain(pose::StatusText text){return text==pose::StatusText::Stopped;}
+// Every state from which only a new session brings head tracking back (pose::endsHeadTracking) is followed by what the person
+// does on this phone: leave the app, open it again, press Catch (continuation 13, settled point 5, for "Head tracking stopped";
+// continuation 14, points 7 and 8, for each of them, with this phone's own acts: no control ends a session from inside it
+// but leaving the app, which returns to the page whose button is Catch). The computer opens the pose channel once per desktop
+// session: KRdp makes its Channel object only when there is none (RdpConnection.cpp 585-587), Channel::close() closes the
+// handle and keeps the object (Channel.cpp 48-56), and the object goes only with the session (672; order762b at 156a422b).
 class PoseBand {
 public:
     struct Labels {
@@ -22,11 +23,19 @@ public:
         // Nothing drawn while tracking works (row 1090, "In the final version no texts ok?"). The band takes no touch since
         // round 8: the menu recenters (settled point 6 of continuation 8).
         virtual void setQuiet(bool quiet)=0;
+        // After the state's text, what brings head tracking back (above).
+        virtual void setRecovery(bool said)=0;
+        // Before the rest, "PC pose receiver unavailable": a recenter was cancelled (recenterCancelled below). ALONE: head
+        // tracking works again meanwhile, so nothing else is drawn.
+        virtual void setCancelled(bool said,bool alone)=0;
     };
     // A status from the pose channel: kept, and shown at once when the labels exist, or when they are attached (a status
     // that arrives before the desktop view has loaded is shown when it loads). Row 762i, continuation 12, settled point 1:
     // no state turns the menu off (Desktop.mm passes each status here and nothing else).
+    // Continuation 14, settled point 10: while head tracking works, the 0/10 after each Recenter is not said, as the Android
+    // arm's PoseStatusView: "A working session needs no prompt for the action just taken."
     void status(pose::State state,pose::Reason reason,std::uint16_t source,std::uint16_t rate) {
+        if(works() && state==pose::State::Pending && reason==pose::Reason::CalibrationRequired)return;
         state_=state;reason_=reason;source_=source;rate_=rate;apply();
     }
     void attach(Labels* labels){labels_=labels;apply();}
@@ -47,6 +56,11 @@ public:
         return {false,static_cast<unsigned>(text),"pose state "+std::to_string(static_cast<int>(state_))+"/"+std::to_string(static_cast<int>(reason_))+", "
             +pose::recenterAnswerName(answer)+ahead};
     }
+    // A recenter the person chose was cancelled before it was sent, at T (seconds, the menu's clock): for CancelledSeconds the
+    // band says why, whatever comes meanwhile, as the Android arm does (ViewerMenu's recenterCancelled, 5 s).
+    static constexpr double CancelledSeconds=5;
+    void recenterCancelled(double t){cancelled_=true;until_=t+CancelledSeconds;apply();}
+    void tick(double t){if(cancelled_ && t>=until_-1e-9){cancelled_=false;apply();}}
     pose::State state() const {return state_;}
     pose::Reason reason() const {return reason_;}
 private:
@@ -54,10 +68,16 @@ private:
     pose::State state_=pose::State::Pending;
     pose::Reason reason_=pose::Reason::None;
     std::uint16_t source_=pose::GameRotationVector,rate_=60;
+    bool cancelled_=false;double until_=0;
+    bool works() const {return !pose::drawnOverPicture(state_,reason_);}
     void apply() {
         if(!labels_)return;
-        labels_->show(pose::statusText(state_,reason_),source_,rate_);
-        labels_->setQuiet(!pose::drawnOverPicture(state_,reason_));
+        const auto text=pose::statusText(state_,reason_);
+        const bool cancelled=cancelled_ && text!=pose::StatusText::PcMissing; // The state's own sentence is the same.
+        labels_->show(text,source_,rate_);
+        labels_->setRecovery(pose::endsHeadTracking(state_,reason_));
+        labels_->setCancelled(cancelled,works());
+        labels_->setQuiet(works() && !cancelled);
     }
 };
 }

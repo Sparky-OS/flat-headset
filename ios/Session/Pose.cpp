@@ -109,6 +109,7 @@ void Client::acceptMenuKeys(MenuKeys keys) {
     std::lock_guard<std::mutex> lock(mutex_);
     menuKeys_=std::move(keys);framer_.acceptMenuKeys(static_cast<bool>(menuKeys_));
 }
+void Client::onRecenterCancelled(Cancelled cancelled){std::lock_guard<std::mutex> lock(mutex_);recenterCancelled_=std::move(cancelled);}
 void Client::open() {
     std::lock_guard<std::mutex> lock(mutex_);
     const auto s=sensor_.sources();
@@ -164,7 +165,8 @@ void Client::control(const Control& c) {
     lastIncoming_=m.sequence;haveIncoming_=true;
     if(m.type==Type::Select){select(m);return;}
     if(m.type==Type::Status && !selected_ && m.epoch==0) {
-        listener_(static_cast<State>(get(m.payload.data(),2)),static_cast<Reason>(get(m.payload.data()+2,2)));closeLocked();return;
+        const auto state=static_cast<State>(get(m.payload.data(),2));const auto reason=static_cast<Reason>(get(m.payload.data()+2,2));
+        listener_(endsHeadTracking(state,reason)?state:State::Stopped,reason);closeLocked();return;
     }
     if(!selected_ || m.epoch!=epoch_)throw std::invalid_argument("Epoch mismatch");
     if(m.type==Type::ClockRequest) {
@@ -174,6 +176,12 @@ void Client::control(const Control& c) {
     } else if(m.type==Type::Status) {
         const auto state=static_cast<State>(get(m.payload.data(),2));const auto reason=static_cast<Reason>(get(m.payload.data()+2,2));
         receiverUnavailable_=state==State::Unavailable && reason==Reason::TrackerUnavailable;
+        // Even if the receiver is back in the same batch of messages (the Android arm's rule).
+        if(receiverUnavailable_ && recenterRequested_) {
+            recenterRequested_=false;
+            SessionLog::shared().write("menu: recenter cancelled before it was sent: PC pose receiver unavailable");
+            if(recenterCancelled_)recenterCancelled_();
+        }
         listener_(state,reason);
         if(state==State::Error || state==State::Stopped)closeLocked();
     } else if(m.type==Type::MenuKey) {

@@ -137,7 +137,19 @@ int main() {
         // Continuation 8: the notice's strip under the box, above the band, the same in both eyes; round 11 (settled point 7,
         // the 12-point floor): as wide as the band, no longer as the box.
         const auto band=inBothEyes(EyeElement::PoseBand,736,414);
-        check(band[0].height>=5*14.4,"the band holds five lines of 12 points ("+std::to_string(band[0].height)+"; continuation 13)");
+        // Continuation 14, settled point 9: the menu stands above a band that grew into it, box and notice together, in both
+        // eyes, and in its usual place otherwise.
+        {
+            View n;n.page=Page::Main;n.notice=Notice::DownNotSeen;
+            for(const double lines:{0.0,4.0,5.0,7.0,11.0})for(int e=0;e<2;++e) {
+                const double top=lines>0?bandInBothEyes(736,414,lines*14.4)[e].y:414;
+                const auto box=menuAbove(n,eyes[e],top);const auto placed=parts(n,box);
+                check(placed.notice.y+placed.notice.height<=top+1e-9 && box.y>=0 && box.height==eyes[e].height && near(box.x,eyes[e].x) && placed.rows[0].y>=box.y,
+                      "a band of "+std::to_string(static_cast<int>(lines))+" lines, the menu open with its notice: the menu stands above it (box from "+std::to_string(box.y)+")");
+                if(lines<=4)check(near(box.y,eyes[e].y),"and in its usual place, for the band does not reach it");
+            }
+            n.notice=Notice::None;check(near(menuAbove(n,eyes[0],300).y,eyes[0].y),"without a notice the box alone counts");
+        }
         check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,band[0].x) && near(left.notice.width,band[0].width)
             && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, as wide as the band, at the same place in both eyes");
         // Continuation 13, settled point 1: the refused recenter's reason under the word, both inside the Recenter row, with
@@ -252,7 +264,7 @@ int main() {
         Fake p;p.screen=0.47;Menu n;n.attach(&p);t=90;
         told(n,Key::Down,t);told(n,Key::Down,t+=1);toldHold(n,Key::Up,t+=1);told(n,Key::Up,t+=1);
         p.screen=0.3;told(n,Key::Up,t+=1);
-        check(near(p.screen,0.6) && n.ownBrightness() && near(*n.ownBrightness(),0.3),"the menu's next step after a change outside it: 60%, and 30% is now the one given back");
+        check(near(p.screen,0.4) && n.ownBrightness() && near(*n.ownBrightness(),0.3),"the menu's next step after a change outside it: 40%, from the screen as it is (continuation 14, settled point 5), and 30% is now the one given back");
         check(logged(p,"the brightness was moved to 30% outside the menu, by the person or the phone, since the menu's 50%; 30% is now the brightness given back at the end"),
               "the log says so, without calling it the person's when auto-brightness may have set it (round 10, finding 12)");
         n.giveBack("the app was left");

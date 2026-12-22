@@ -183,6 +183,9 @@ int main(int argc,char** argv) {
             pose::StatusText text=pose::StatusText::Pending;
             void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
             void setQuiet(bool) override {}
+            bool recovery=false;
+            void setRecovery(bool said) override {recovery=said;}
+            void setCancelled(bool,bool) override {}
         };
         struct MenuScreen : osd::Screen {
             PoseBand* band=nullptr;pose::Client* client=nullptr;double value=0.47;int recenters=0;
@@ -233,6 +236,7 @@ int main(int argc,char** argv) {
             <<", Brightness "<<(brightness?"47% to 50%":"not reached")<<"\n";
         if(!error11 || after<5.0 || !pc.closed()){std::cerr<<"FAIL: KRdp did not end the pose session with 4/11 after 5 s\n";++failures;}
         if(labels.text!=pose::StatusText::Stopped){std::cerr<<"FAIL: the computer's 4/11 is not said as \"Head tracking stopped\"\n";++failures;}
+        if(!labels.recovery){std::cerr<<"FAIL: after the computer's 4/11 the band does not say how to get head tracking back\n";++failures;}
         if(!opened || !refused || !brightness){std::cerr<<"FAIL: after the computer's 4/11 the menu does not open, refuse Recenter with the band's line and set the brightness\n";++failures;}
     }
     for(const auto& [name,fault,mount]:{std::tuple{"red, KRdp told mounting 3",test::Fault::None,std::uint16_t(3)},

@@ -71,7 +71,7 @@ struct Row { std::string walk; double from; std::vector<std::pair<double,double>
 int main() {
     std::printf("Press or hold on his phone's numbers: first repeat %.0f ms, then every %.0f ms; a step %.0f to %.0f ms after the first is the repeat;"
                 " clicks %.2f to %.2f s apart, or within %.2f s (steps delivered together), therefore read as a hold\n",MeasuredRepeatDelay*1000,MeasuredRepeatCadence*1000,
-                VolumeRepeat.firstEarliest*1000,VolumeRepeat.firstLatest*1000,VolumeRepeat.firstEarliest,VolumeRepeat.firstLatest,VolumeRepeat.nextLatest);
+                VolumeRepeat.firstEarliest*1000,VolumeRepeat.firstLatest*1000,VolumeRepeat.firstEarliest,VolumeRepeat.firstLatest,VolumeRepeat.together);
     std::vector<Row> rows{
         {"one click",0.5,steps(0.5,1,{0}),{1,0},"a click"},
         {"two clicks 0.10 s apart (quicker than a person presses twice)",0.5,steps(0.5,1,clickTimes(2,0.10)),{0,1},"the same as iOS delivering two steps together: cannot be told, a hold"},
@@ -86,6 +86,9 @@ int main() {
         {"a click, then a hold from 0.25 s",0.1,steps(0.1,1,join({0},holdTimes(0.25,0.8))),{1,1},"a click, then a hold"},
         {"a click, then a hold from 0.50 s",0.1,steps(0.1,1,join({0},holdTimes(0.50,0.8))),{1,1},"a click, then a hold"},
         {"a click, then a hold from 1.0 s",0.1,steps(0.1,1,join({0},holdTimes(1.0,0.8))),{1,1},"a click, then a hold"},
+        // Continuation 14, settled point 3: a repeat delivered later than any of his (99 ms) is still the hold's.
+        {"a hold with one gap of 130 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.616,0.678}),{0,1},"a hold, one repeat late"},
+        {"a hold with one gap of 190 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.676,0.738}),{0,1},"a hold, one repeat late"},
         // His touches, as his log has them (iphone-build13-flat-headset.log; times from the first step). A change of two
         // steps is logged without its time; it is placed halfway between the steps around it.
         {"his hold of down, 21:38:33 (352 ms, two steps together four times)",1.0,{{0,0.95},{0.352,0.90},{0.3935,0.80},{0.435,0.75},{0.468,0.70},{0.518,0.65},{0.560,0.55},

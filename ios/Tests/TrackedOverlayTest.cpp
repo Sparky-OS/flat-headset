@@ -47,9 +47,11 @@ int main() {
     // labels' hidden state for each status, a status that comes before the view has loaded (finding 5), and a real row.
     {
         struct Labels : flatheadset::PoseBand::Labels {
-            StatusText text=StatusText::Pending;bool quiet=false;int shown=0;
+            StatusText text=StatusText::Pending;bool quiet=false,recovery=false,cancelled=false,alone=false;int shown=0;
             void show(StatusText t,std::uint16_t,std::uint16_t) override {text=t;++shown;}
             void setQuiet(bool q) override {quiet=q;}
+            void setRecovery(bool said) override {recovery=said;}
+            void setCancelled(bool said,bool a) override {cancelled=said;alone=a;}
         };
         {
             flatheadset::PoseBand band;Labels labels;band.attach(&labels);
@@ -57,7 +59,11 @@ int main() {
             band.status(State::Active,Reason::None,15,60);
             check(labels.quiet,"tracking works: the band's labels are hidden");
             band.status(State::Pending,Reason::CalibrationRequired,15,60);
-            check(!labels.quiet && labels.text==StatusText::Recenter,"the recenter request: drawn, \"Face forward and recenter\"");
+            check(labels.quiet,"the 0/10 after a Recenter while tracking works: nothing drawn, as on the Android arm (continuation 14, settled point 10)");
+            band.status(State::Pending,Reason::SensorRestarted,15,60);
+            check(!labels.quiet && labels.text==StatusText::Recenter,"the sensor started again (0/12): drawn, \"Face forward and recenter\"");
+            band.status(State::Paused,Reason::StaleInput,15,60);band.status(State::Pending,Reason::CalibrationRequired,15,60);
+            check(!labels.quiet && labels.text==StatusText::Recenter,"a 0/10 while tracking does not work: said, in place of the state before it");
             band.status(State::Active,Reason::None,15,60);band.status(State::Unavailable,Reason::PeerDisconnected,15,60);
             check(!labels.quiet && labels.text==StatusText::Disconnected,"a failure after tracking worked: drawn, \"PC disconnected\"");
         }
@@ -113,10 +119,38 @@ int main() {
                 screen.answer=Answer::Closed;press(menu,Key::Up,t);hold(menu,Key::Up,t);
                 check(menu.view().refused && menu.view().line==static_cast<unsigned>(StatusText::Stopped),"refused while the band still reads active: \"Head tracking stopped\", not active");
             }
-            // Continuation 13, settled point 5: "Head tracking stopped", and only that, is followed by "Connect again to get head
-            // tracking back." (Desktop.mm's band asks saysConnectAgain).
-            unsigned again=0;for(unsigned i=0;i<=static_cast<unsigned>(StatusText::Disconnected);++i)again+=flatheadset::saysConnectAgain(static_cast<StatusText>(i));
-            check(flatheadset::saysConnectAgain(StatusText::Stopped) && again==1,"\"Head tracking stopped\" says what brings it back, no other state does ("+std::to_string(again)+")");
+            // Continuation 13, settled point 5, and continuation 14, point 8: each state from which only a new session brings head
+            // tracking back is followed by what the person does; no other is. One row for each the pose client ends with
+            // (Pose.cpp) or the computer sends (KRdp's Session::fail, any reason).
+            const std::tuple<State,Reason,const char*> over[]={{State::Error,Reason::InvalidMessage,"a malformed message, or the channel failed (4/9)"},
+                {State::Error,Reason::UnsupportedVersion,"another version of the pose channel (4/2)"},{State::Error,Reason::NoSensor,"the computer: no sensor it can use (4/1)"},
+                {State::Error,Reason::PermissionDenied,"the computer: head tracking not permitted (4/3)"},{State::Error,Reason::TimingUnavailable,"the computer: no clock exchange (4/7)"},
+                {State::Error,Reason::PeerDisconnected,"no Active within 5 s (4/11)"},{State::Unavailable,Reason::NoSensor,"the sensor asked for is not there or does not start (3/1)"},
+                {State::Stopped,Reason::PeerDisconnected,"the channel closed or a write failed (5/11)"},{State::Stopped,Reason::None,"the computer stopped head tracking (5/0)"},
+                {State::Stopped,Reason::TrackerUnavailable,"a refusal before the stream was selected (told as 5/6)"}};
+            for(const auto& [state,reason,what]:over) {
+                flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(State::Active,Reason::None,15,60);band.status(state,reason,15,60);
+                check(!labels.quiet && labels.recovery,std::string(what)+": the band says how to get head tracking back");
+            }
+            const std::pair<State,Reason> on[]={{State::Pending,Reason::None},{State::Active,Reason::None},{State::Paused,Reason::None},{State::Unavailable,Reason::None},{State::Unavailable,Reason::TrackerUnavailable},
+                {State::Paused,Reason::StaleInput},{State::Unavailable,Reason::StaleInput},{State::Pending,Reason::SensorRestarted},{State::Unavailable,Reason::PeerDisconnected}};
+            bool none=true;for(const auto& [state,reason]:on){flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(state,reason,15,60);none=none && !labels.recovery;}
+            check(none,"no state from which head tracking comes back by itself, nor the session's own end, says it");
+            {
+                // Continuation 14, settled point 10: a recenter cancelled by the computer's 3/6: said for 5 s, also when the
+                // receiver is back at once; alone while head tracking works, before another state's lines otherwise.
+                flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(State::Active,Reason::None,15,60);
+                band.recenterCancelled(10);
+                check(!labels.quiet && labels.cancelled && labels.alone,"a recenter cancelled, head tracking working: \"PC pose receiver unavailable\", alone");
+                band.status(State::Unavailable,Reason::TrackerUnavailable,15,60);
+                check(!labels.quiet && !labels.cancelled && labels.text==StatusText::PcMissing,"the 3/6 itself: its own sentence, once");
+                band.status(State::Active,Reason::None,15,60);band.tick(14.9);
+                check(!labels.quiet && labels.cancelled && labels.alone,"the receiver back at once: still said 4.9 s later");
+                band.status(State::Stopped,Reason::PeerDisconnected,15,60);
+                check(labels.cancelled && !labels.alone && labels.text==StatusText::Stopped && labels.recovery,"another state meanwhile: both said");
+                band.status(State::Active,Reason::None,15,60);band.tick(15);
+                check(labels.quiet && !labels.cancelled,"5 s after: quiet again");
+            }
             check(statusText(State::Unavailable,Reason::PeerDisconnected)==StatusText::Disconnected && statusText(State::Error,Reason::PeerDisconnected)==StatusText::Stopped
                   && statusText(State::Stopped,Reason::PeerDisconnected)==StatusText::Stopped,"\"PC disconnected\" only for the RDP session's end (3/11); 4/11 and 5/11 say \"Head tracking stopped\"");
         }
@@ -133,7 +167,7 @@ int main() {
             const std::pair<State,Reason> row[]={{State::Active,Reason::None},{State::Active,Reason::None},{State::Pending,Reason::CalibrationRequired},
                 {State::Pending,Reason::CalibrationRequired},{State::Pending,Reason::CalibrationRequired},{State::Active,Reason::None}};
             for(const auto& [s,r]:row){band.status(s,r,15,60);drawn+=labels.quiet?"-":"D";}
-            check(drawn=="--DDD-","part 2's row through the band: quiet, quiet, the recenter drawn three times, quiet ("+drawn+")");
+            check(drawn=="------","part 2's row through the band: quiet, also at the recenter's 0/10 (continuation 14, as the Android arm; "+drawn+")");
         }
     }
     std::cout<<(failures?"tracked overlay: "+std::to_string(failures)+" checks failed":"tracked overlay: all checks passed")<<"\n";

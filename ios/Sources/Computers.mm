@@ -473,6 +473,11 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
                                 });
                             });
                             *link=poseLink;
+                            poseLink->setRecenterCancelled([recipient,epoch]{
+                                dispatch_async(dispatch_get_main_queue(),^{
+                                    FHComputersController* strong=recipient;if(strong && strong->_generation==epoch)[strong->_desktop recenterCancelled];
+                                });
+                            });
                             // Round 8: the menu takes the keys of the computer's controller (MENU_KEY on the pose channel,
                             // docs/pose-channel-menu-keys.md), so HELLO offers them; set before the channel can open. The
                             // pose worker hands each key to this queue; the desktop screen applies them on its menu timer.

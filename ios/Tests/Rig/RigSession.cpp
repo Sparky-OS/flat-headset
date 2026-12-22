@@ -224,6 +224,8 @@ int main(int argc,char** argv) {
         pose::StatusText text=pose::StatusText::Pending;bool quiet=false;
         void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
         void setQuiet(bool q) override {quiet=q;}
+        void setRecovery(bool) override {}
+        void setCancelled(bool,bool) override {}
     } bandLabels;
     PoseBand band;
     std::mutex toldMutex;std::vector<std::pair<long long,std::string>> told;
@@ -320,8 +322,8 @@ int main(int argc,char** argv) {
     // Daniel's phone (round 10: the first repeat MeasuredRepeatDelay after the first step, then every MeasuredRepeatCadence;
     // round 8 had assumed 0.5 s and 0.1 s, which his numbers read as presses). The row runs 40 s. Continuation 12, settled
     // point 6: on the brightness page each step is a click, so the held down that goes back sets 0.7 and 0.6 before its
-    // third step, the hold, puts the screen's 0.8 back and goes back. Continuation 13: a hold needs three steps of room there
-    // in both directions, so at 14/16 on the brightness page the notice of a hold of up shows too, once more.
+    // third step, the hold, puts the screen's 0.8 back and goes back. Continuation 14: at 14/16 on the brightness page nothing is
+    // said of a hold of up, which does nothing there.
     struct VolumeStep { double at; int steps; };
     const double d=osd::MeasuredRepeatDelay,c=osd::MeasuredRepeatCadence;
     const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.0+d,1},{1.0+d+c,1},{2.5,-1},{3.5,-1},{4.5,1},{4.5+d,1},{4.5+d+c,1},{6.0,1},{7.0,1},{8.0,1},

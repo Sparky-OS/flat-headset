@@ -75,6 +75,15 @@ inline bool drawnOverPicture(State state,Reason reason){return statusText(state,
 // Stopped), and the computer's Error when the phone's Active has not come within 5 s of its pose session's start (KRdp's
 // stereotracking Session::tick, State Error), after which the client closes. None of them turns the menu off: it opens
 // and Brightness works whatever the pose state (settled point 1).
+// The states after which the phone's client is closed and only a new session brings head tracking back (continuation 14,
+// settled point 8; read from Pose.cpp): Error and Stopped with any reason (the computer's status, a malformed message, a
+// channel closed, a write that failed) and "no sensor" (Client::select, Client::startSensor). A status that comes before the
+// computer selected the stream closes the client too, whatever it says, and is told as Stopped with its own reason. The
+// others go on: no channel yet (3/0), the computer's receiver (3/6), no fresh pose (2/8, 3/8); after 3/11 the whole session
+// ended, which the end screen says.
+inline bool endsHeadTracking(State state,Reason reason) {
+    return state==State::Error || state==State::Stopped || (state==State::Unavailable && reason==Reason::NoSensor);
+}
 // What the pose channel answers when the person chooses Recenter (continuation 12, settled point 1), as the Android arm's
 // StereoPoseController.requestRecenter refuses at 16fde51: REQUESTED, the request goes at the worker's next pump; NOCHANNEL,
 // no pose channel was opened yet, or none is live; CLOSED, the channel's client has closed (the channel closed, a write
@@ -95,6 +104,11 @@ public:
     // capability, and each key the computer sends goes to KEYS from the worker's pump, under the client's lock. Without it
     // HELLO and every rule are today's.
     void acceptMenuKeys(MenuKeys keys);
+    // Before open: told when a recenter the person chose was cancelled before it was sent, because the computer's pose
+    // receiver became unavailable (3/6; continuation 14, settled point 10, as the Android arm's StereoPoseController), from
+    // the worker's pump, under the client's lock.
+    using Cancelled=std::function<void()>;
+    void onRecenterCancelled(Cancelled cancelled);
     // The channel opened: HELLO goes out (its time is the phone's clock).
     void open();
     // Bytes from the computer, received at RECEIVEDNS on the phone's clock. False: malformed; the next pump tells and closes.
@@ -129,6 +143,7 @@ private:
     std::optional<Reading> latest_;
     Framer framer_;
     MenuKeys menuKeys_;
+    Cancelled recenterCancelled_;
     MenuKeyOrder keyOrder_;
     bool menuKeysSelected_=false;
     std::uint64_t menuKeysReceived_=0;

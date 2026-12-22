@@ -6,6 +6,8 @@
 #include <cmath>
 #include <cstdio>
 #include <string>
+#include <tuple>
+#include <utility>
 using namespace flatheadset;
 int main() {
     int failures=0;
@@ -31,6 +33,15 @@ int main() {
         check(end.height>=14.4,"end keys: a line of 12 points fits");
         check(question.y+question.height<=software.y+1e-9 && software.y+software.height<=back.y+1e-9,"the decoder's question above its buttons, one under the other");
         check(back.x>=0 && back.x+back.width<=width && back.y+back.height<=height,"Go back: inside the panel");
+    }
+    // Continuation 14, settled point 9: the band is as high as its text, on the panel's bottom edge, the same in both eyes: from
+    // one line of 12 points (14.4 high) to eleven, more than any state's text stretched to 1.4 times its length takes.
+    for(const auto [width,height,line]:{std::tuple{736.0,414.0,14.4},std::tuple{1920.0,1080.0,14.4*1920/736}})for(int n=1;n<=11;++n) {
+        const auto [left,right]=bandInBothEyes(width,height,n*line);
+        const std::string name="the band with "+std::to_string(n)+" lines at "+std::to_string(static_cast<int>(width));
+        check(left.height>=n*line-1e-9,name+": no line is cut");
+        check(std::fabs(left.y+left.height-height)<1e-9 && left.y>=0,name+": on the bottom edge, inside the panel");
+        check(std::fabs(right.x-left.x-width/2)<1e-9 && right.y==left.y && right.width==left.width && right.height==left.height && left.x>=0 && left.x+left.width<=width/2,name+": the same place in both eyes");
     }
     if(failures){std::fprintf(stderr,"%d checks failed\n",failures);return 1;}
     std::puts("eye layout: every element in both eyes at the same place");

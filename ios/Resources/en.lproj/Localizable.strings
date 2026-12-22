@@ -64,7 +64,7 @@
 "stereopose_paused" = "Head tracking paused";
 "stereopose_unavailable" = "Head tracking unavailable";
 "stereopose_stopped" = "Head tracking stopped";
-"stereopose_reconnect" = "Connect again to get head tracking back.";
+"stereopose_reconnect" = "To get head tracking back, leave the app, open it again and press Catch.";
 "stereopose_no_sensor" = "Selected fused sensor unavailable";
 "stereopose_version" = "Pose version unsupported";
 "stereopose_denied" = "Head tracking permission denied";
@@ -148,3 +148,4 @@
 "osd_up_hold_not_seen" = "Near the top, a hold of volume up is only a press: press volume down until this goes; it also works the menu.";
 "osd_down_not_seen" = "At the bottom, volume down is not seen: press volume up until this goes; it also works the menu.";
 "osd_down_hold_not_seen" = "Near the bottom, a hold of volume down is only a press: press volume up until this goes; it also works the menu.";
+"osd_bar_hold_not_seen" = "The volume is too low for holding to go back here. A controller can; the menu closes itself after 5 seconds.";

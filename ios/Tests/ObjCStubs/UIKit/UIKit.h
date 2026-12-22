@@ -12,6 +12,7 @@ using CGFloat = double;
 using BOOL = bool;
 #define YES true
 #define NO false
+#define CGFLOAT_MAX 1.7976931348623157e308
 #define nil nullptr
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define MIN(a,b) ((a)<(b)?(a):(b))
@@ -344,6 +345,7 @@ int UIApplicationMain(int, char**, NSString*, NSString*);
 @property(strong) UIFont* font;
 @property BOOL adjustsFontSizeToFitWidth;
 @property CGFloat minimumScaleFactor;
+- (CGSize)sizeThatFits:(CGSize)size;
 @end
 @interface UIGestureRecognizer : NSObject @end
 @interface UITapGestureRecognizer : UIGestureRecognizer
