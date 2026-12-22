@@ -20,11 +20,17 @@ int main() {
             check(left.y>=0 && left.y+left.height<=height && left.width>0 && left.height>0,name+": inside the panel");
         }
     }
-    // Continuation 12, settled point 2: the end screen's line lies under the end text and above the hand-worked Go back
-    // button (Desktop.mm lays it out from 0.82 of the height down), in each eye.
-    {
-        const auto end=eyePlace(EyeElement::EndKeys),status=eyePlace(EyeElement::Status);
-        check(end.y>=status.y+status.height && end.y+end.height<=0.82,"end keys: under the end text, above Go back");
+    // The end screen's line lies under the end text and above the hand-worked Go back button, in each eye, judged against the
+    // rectangles Desktop.mm lays both out by (continuation 13, settled point 7), and 12 points fit in it; the decoder's
+    // question lies above its two buttons, which do not cross.
+    for(const auto [width,height]:{std::pair{736.0,414.0},std::pair{1920.0,1080.0}})for(int eye=0;eye<2;++eye) {
+        const auto end=inBothEyes(EyeElement::EndKeys,width,height)[eye],status=inBothEyes(EyeElement::Status,width,height)[eye],question=inBothEyes(EyeElement::DecoderQuestion,width,height)[eye];
+        const auto back=handPlace(HandControl::GoBack,width,height),software=handPlace(HandControl::Software,width,height);
+        check(end.y>=status.y+status.height-1e-9,"end keys: under the end text");
+        check(end.y+end.height<=back.y+1e-9,"end keys: above Go back");
+        check(end.height>=14.4,"end keys: a line of 12 points fits");
+        check(question.y+question.height<=software.y+1e-9 && software.y+software.height<=back.y+1e-9,"the decoder's question above its buttons, one under the other");
+        check(back.x>=0 && back.x+back.width<=width && back.y+back.height<=height,"Go back: inside the panel");
     }
     if(failures){std::fprintf(stderr,"%d checks failed\n",failures);return 1;}
     std::puts("eye layout: every element in both eyes at the same place");

@@ -29,14 +29,23 @@ inline EyeRect eyePlace(EyeElement element) {
         case EyeElement::DecoderQuestion:return {0.06,0.08,0.88,0.44};
         case EyeElement::CodecNotice:return {0.06,0.08,0.88,0.28};
         // As the Android arm's PoseStatusView: a band along the bottom, 12 points in from each eye's sides.
-        case EyeElement::PoseBand:return {0.03,0.83,0.94,0.17};
+        // Continuation 13: from 0.825 (0.83 before), so five lines of 12 points fit on the iPhone 8 Plus ("Head tracking
+        // stopped", what brings it back, the source and the volume line's two).
+        case EyeElement::PoseBand:return {0.03,0.825,0.94,0.175};
         // In the middle of each eye's picture, above the band (round 7; our placement).
         case EyeElement::Menu:return {0.20,0.27,0.60,0.42};
-        // Under the end text (Status ends at 0.72 of the height), above the hand-worked Go back button (from 0.82); one
-        // line at 15 points (our placement).
+        // Under the end text (Status), above the hand-worked Go back button (handPlace below); one line at 15 points (our
+        // placement; eye-layout-test judges it against both rectangles).
         case EyeElement::EndKeys:return {0.06,0.73,0.88,0.08};
     }
     return {};
+}
+// The two buttons worked by hand once the phone is out of the viewer, across the whole panel, on a view of WIDTH x HEIGHT
+// points: the decoder choice's software button and Go back (the decoder choice, the end screen).
+enum class HandControl { Software, GoBack };
+inline EyeRect handPlace(HandControl control,double width,double height) {
+    if(control==HandControl::Software)return {20,height*0.60,width-40,height*0.20};
+    return {20,height*0.82,width-40,height*0.14};
 }
 // The element in both halves of a view of WIDTH x HEIGHT points: the left eye's rectangle, then the right eye's, the
 // right one exactly half the width further, so both eyes see it at the same place.

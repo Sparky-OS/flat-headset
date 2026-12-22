@@ -55,9 +55,10 @@ inline constexpr double BrightnessFloor=0.01;
 // end, once from one step short; the line's words change after the first).
 enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
-// and the notice under it. REFUSED (row 762i, continuation 12, settled point 1): Recenter was chosen while head tracking
-// was not active; the menu closed, and the band's own first line for that state (LINE, the screen's code for it: a
-// pose::StatusText) is shown in the menu's place for CloseSeconds.
+// and the notice under it. REFUSED (row 762i, continuation 13, settled point 1, as the Android arm's ViewerMenu keeps its
+// failure): Recenter was chosen while head tracking was not active; the main page stays with Recenter marked, and the
+// band's own first line for that state (LINE, the screen's code for it: a pose::StatusText) stands under Recenter until
+// the next key acts or the menu closes. Only on the main page.
 struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; bool refused=false; unsigned line=0; };
 inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice && a.refused==b.refused && a.line==b.line;}
 // What the pose channel answers when Recenter is chosen (continuation 12, settled point 1). REQUESTED: the request goes.
@@ -92,13 +93,13 @@ inline std::string describe(const View& v) {
     if(v.page==Page::Main)s+=std::string(", ")+entryName(v.marked)+" marked";
     if(v.page==Page::Brightness)s+=", "+std::to_string(static_cast<int>(std::lround(v.brightness*100)))+"%";
     if(v.page!=Page::Closed && v.notice!=Notice::None)s+=std::string(", notice: ")+noticeName(v.notice);
-    if(v.refused)s+=", the refused recenter's line "+std::to_string(v.line)+" shown";
+    if(v.refused)s+=", refused: line "+std::to_string(v.line)+" under recenter";
     return s;
 }
 // The menu. Times are seconds on one steady clock. Either key opens the closed menu, by a press or a hold, and does nothing
 // else with that touch. On the main page: up moves the mark up, down moves it down (both go round); a hold of up chooses
-// the marked entry (recenter: the request goes and the menu closes, or, head tracking not being active, the menu closes and
-// says so; brightness: its page); a hold of down closes. On the brightness page: up raises it a step, down lowers it a
+// the marked entry (recenter: the request goes and the menu closes, or, head tracking not being active, the menu stays and
+// says so under Recenter; brightness: its page); a hold of down closes. On the brightness page: up raises it a step, down lowers it a
 // step, a hold of down goes back to the main page, a hold of up does nothing. Five seconds with no key, open, closes it.
 // Keys come as down and up (a controller, the computer's MENU_KEY), and the menu tells a press from a hold; or, from a
 // source that can tell them apart only itself (the volume buttons: VolumeKeys.hpp), as a touch that begins and is then
@@ -184,14 +185,13 @@ public:
     // The person's own brightness while the menu's is in force.
     std::optional<double> ownBrightness() const {return own_;}
     // Round 8, R7-2: the menu cannot be shown now (the picture stopped, a question holds the screen, the screen ended:
-    // CAUSE, and WHY for the log). An open menu closes, a refused recenter's line goes, a key down is dropped, and keys do
-    // nothing until every cause is lifted, so the menu never stays frozen over the screen.
+    // CAUSE, and WHY for the log). An open menu closes, a key down is dropped, and keys do nothing until every cause is
+    // lifted, so the menu never stays frozen over the screen.
     void suspend(Cause cause,const std::string& why) {
         const unsigned bit=static_cast<unsigned>(cause);
         if(causes_&bit)return;
         const bool was=suspended();causes_|=bit;
         keys_={};owner_.reset();
-        if(view_.refused){view_.refused=false;if(!open() && screen_)screen_->show(view_);}
         if(open()){set(Page::Closed);say("closed: "+why);}
         else if(screen_)screen_->log(std::string("menu: cannot be shown: ")+why+(was?" (also)":""));
     }
@@ -204,6 +204,9 @@ public:
         if(screen_)screen_->log("menu: can be shown again");
     }
     bool suspended() const {return causes_!=0;}
+    // The session ended and its end screen stays: the first volume touch that begins now goes back (VolumeKeys.hpp decides
+    // which touches begin now: continuation 13, settled point 4). False once it went back.
+    bool waitsToGoBack() const {return (causes_&static_cast<unsigned>(Cause::Ended)) && !wentBack_;}
     // Keys that come as down and up (a controller, the computer's MENU_KEY): the menu times the hold.
     void keyDown(Way way,Key key,double t) {
         if(suspended())return;
@@ -229,24 +232,29 @@ public:
             if(k.down && !k.told && !k.held && t-k.since>=HoldSeconds-1e-9){k.held=true;last_=t;hold(key,t);}
         }
         if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
-        if(view_.refused && t-refusedAt_>=CloseSeconds-1e-9) {
-            view_.refused=false;
-            if(screen_){screen_->show(view_);screen_->log("menu: the refused recenter's line went after 5 s");}
-        }
     }
-    // Continuation 12, settled point 6: on the brightness page the volume buttons' steps are clicks (VolumeKeys.hpp), and
-    // the third step of one touch iOS is repeating is the hold of down: before it goes back one level, the bar returns
-    // to BAR, the value it had before that touch (and the screen's brightness with it). Only on that page.
-    void restoreBar(double bar) {
-        if(view_.page!=Page::Brightness)return;
-        bar=std::clamp(bar,0.0,1.0);
-        if(screen_) {
-            const double now=std::clamp(screen_->brightness(),0.0,1.0);
-            if(std::fabs(now-bar)>1e-9){set_=bar;screen_->setBrightness(bar);}
+    // On the brightness page the volume buttons' first two steps are clicks and the third step of one repeating touch is the
+    // hold (VolumeKeys.hpp), which takes the clicks back (continuation 13, settled points 2 and 3): the screen and the bar
+    // return to BEFORE, the screen's own brightness read just before that touch's first click (never the bar's remembered
+    // value: the person or the phone may have moved the brightness since). MOVED, or the screen no longer shows what the
+    // menu set: the brightness was moved outside the menu during the touch, so nothing is put back, the bar shows the
+    // screen's, and the log says so. Only on that page.
+    void restoreBar(double before,bool moved) {
+        if(view_.page!=Page::Brightness || !screen_)return;
+        const double now=screenBrightness();
+        if(moved || movedOutside()) {
+            view_.brightness=now;screen_->show(view_);
+            say("the brightness was moved outside the menu during that touch, by the person or the phone: nothing is put back, "+percent(now)+" stays");
+            return;
         }
-        view_.brightness=bar;if(screen_)screen_->show(view_);
-        say("the bar back to its value before that touch");
+        before=std::clamp(before,0.0,1.0);
+        if(std::fabs(now-before)>1e-9)screen_->setBrightness(before);
+        set_=before;view_.brightness=before;screen_->show(view_);
+        say("the bar back to "+percent(before)+", the screen's brightness before that touch");
     }
+    // The screen's own brightness now, and whether it is no longer what the menu last set.
+    double screenBrightness() const {return screen_?std::clamp(screen_->brightness(),0.0,1.0):view_.brightness;}
+    bool movedOutside() const {return screen_ && std::fabs(screenBrightness()-set_)>BrightnessSame;}
     // The way that works the menu now, if any.
     std::optional<Way> owner() const {return owner_;}
 private:
@@ -255,7 +263,7 @@ private:
     View view_;
     std::array<std::array<State,2>,3> keys_{};
     std::optional<Way> owner_;
-    double last_=0,set_=0,refusedAt_=0;
+    double last_=0,set_=0;
     std::optional<double> own_;
     unsigned causes_=0;
     bool wentBack_=false;
@@ -298,7 +306,7 @@ private:
         owner_.reset();
     }
     void say(const std::string& what){if(screen_)screen_->log("menu: "+what+" ("+describe(view_)+")");}
-    void set(Page page){view_.page=page;if(screen_)screen_->show(view_);}
+    void set(Page page){view_.page=page;if(page!=Page::Main)view_.refused=false;if(screen_)screen_->show(view_);}
     void mark(int step) {
         const int n=static_cast<int>(Entries.size());
         const int at=static_cast<int>(std::find(Entries.begin(),Entries.end(),view_.marked)-Entries.begin());
@@ -325,18 +333,21 @@ private:
         say(step>0?"brightness up":"brightness down");
     }
     void openMain(Key key) {
-        // A refused recenter's line still shown goes: the box takes its place.
-        view_.refused=false;view_.marked=Entry::Recenter;set(Page::Main);
+        view_.marked=Entry::Recenter;set(Page::Main);
         say(std::string("opened with ")+(key==Key::Up?"up":"down"));
     }
+    // The next key that acts clears a refused recenter's reason and does what it does on that page (continuation 13, settled
+    // point 1; the Android arm's action() clears its failure first). A hold leaves the main page (set() clears it) or asks
+    // again.
     void press(Key key,double) {
+        view_.refused=false;
         switch(view_.page) {
             case Page::Closed:openMain(key);return;
             case Page::Main:mark(key==Key::Up?-1:1);say(key==Key::Up?"up":"down");return;
             case Page::Brightness:stepBrightness(key==Key::Up?1:-1);return;
         }
     }
-    void hold(Key key,double t) {
+    void hold(Key key,double) {
         switch(view_.page) {
             case Page::Closed:openMain(key);return;
             case Page::Main:
@@ -344,11 +355,12 @@ private:
                 if(view_.marked==Entry::Recenter) {
                     const Recenter answer=screen_?screen_->recenter():Recenter{};
                     if(answer.requested){set(Page::Closed);say("recenter chosen");return;}
-                    // Continuation 12, settled point 1, as the Android arm (StereoPoseController.requestRecenter and the
-                    // reason ViewerMenuView draws at 16fde51): no recenter; the band's own first line for the state is
-                    // shown in both eyes for CloseSeconds, and the menu closes. The log keeps this one line with the state.
-                    view_.refused=true;view_.line=answer.line;refusedAt_=t;set(Page::Closed);
-                    if(screen_)screen_->log("menu: recenter chosen, not requested: head tracking is not active ("+answer.state+"); the band's line for it shown for 5 s, the menu closed");
+                    // Continuation 13, settled point 1, as the Android arm (ViewerMenu.java 102-126 at e28c10d: the page is
+                    // kept with its failure; ViewerMenuView draws the reason under Recenter): no recenter; the main page
+                    // stays, Recenter marked, the band's own first line for the state under it in both eyes, and the menu's
+                    // own five seconds close it. The log keeps this one line with the state.
+                    view_.refused=true;view_.line=answer.line;set(Page::Main);
+                    if(screen_)screen_->log("menu: recenter chosen, not requested: head tracking is not active ("+answer.state+"); the reason under Recenter, the menu stays");
                     return;
                 }
                 view_.brightness=screen_?std::clamp(screen_->brightness(),0.0,1.0):0.5;set(Page::Brightness);say("brightness chosen");return;
@@ -362,11 +374,12 @@ private:
 // page's two rows one under the other; the brightness page's line over its bar, the bar filled from the left to the
 // brightness. Drawn the same in both eyes (inBothEyes moves the box by half the panel).
 // The notice, when there is one, is a strip of its own just under the box, as wide, above the band (EyeLayout's band
-// starts at 0.83 of the height; the box ends at 0.69 and the strip at 0.82).
+// starts at 0.825 of the height; the box ends at 0.69 and the strip at 0.82).
 // Round 11 (settled point 7, text has a floor of 12 points): the strip is as wide as the pose band (EyeLayout's PoseBand,
-// 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. Continuation 12: the refused
-// recenter's line fills the box inside its margins.
-struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},refused{}; };
+// 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. Continuation 13: a refused
+// recenter's reason lies inside the Recenter row, under its word: the row's top 0.34 holds the word (REFUSEDTITLE), the
+// rest three lines of 12 points (REFUSED; our split, from the 12-point floor on the iPhone 8 Plus). The rows do not move.
+struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},refusedTitle{},refused{}; };
 inline Parts parts(const View& view,const EyeRect& box) {
     Parts p;
     const double padX=0.06*box.width,padY=0.07*box.height,x=box.x+padX,w=box.width-2*padX,rowH=(box.height-3*padY)/2;
@@ -378,7 +391,8 @@ inline Parts parts(const View& view,const EyeRect& box) {
     const EyeRect menu=eyePlace(EyeElement::Menu),band=eyePlace(EyeElement::PoseBand);
     const double eye=box.width/menu.width,left=box.x-menu.x*eye;
     p.notice={left+band.x*eye,box.y+1.03*box.height,band.width*eye,0.28*box.height};
-    p.refused={x,box.y+padY,w,box.height-2*padY};
+    p.refusedTitle={x,p.rows[0].y,w,0.34*rowH};
+    p.refused={x,p.rows[0].y+0.34*rowH,w,0.66*rowH};
     return p;
 }
 // A game controller as the two keys (the iPhone's way, see above): its Menu button held, with the directional pad's up or

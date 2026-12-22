@@ -7,6 +7,11 @@
 // iStereoVR's band, apart from UIKit so the host's tests drive the code the app runs (round 4, findings 4 and 5).
 // The view behind it is two labels, one in each eye (Desktop.mm's FHEyePair), reached through Labels.
 namespace flatheadset {
+// Continuation 13, settled point 5: after "Head tracking stopped" the band adds "Connect again to get head tracking back."
+// The computer opens the pose channel once per desktop session: KRdp makes its Channel object only when there is none
+// (RdpConnection.cpp 585-587), Channel::close() closes the handle and keeps the object (Channel.cpp 48-56), and the object
+// goes only with the session (672; order762b at 156a422b), so only a new session brings head tracking back.
+inline bool saysConnectAgain(pose::StatusText text){return text==pose::StatusText::Stopped;}
 class PoseBand {
 public:
     struct Labels {
@@ -26,8 +31,8 @@ public:
     }
     void attach(Labels* labels){labels_=labels;apply();}
     // The menu's Recenter (continuation 12, settled point 1): ANSWER is the pose channel's (PoseLink::requestRecenter).
-    // Refused, head tracking is not active: the band's own first line for its state is the line the menu shows for 5 s,
-    // and the log has the state and why. On the same thread as status(). A refusal that comes before the band was told
+    // Refused, head tracking is not active: the band's own first line for its state is the line the menu shows under
+    // Recenter (continuation 13), and the log has the state and why. On the same thread as status(). A refusal that comes before the band was told
     // the state behind it (the band still reads "Head tracking active": statuses reach the screen a moment later) shows
     // the line of that refusal's own state instead (ours): the channel closed, "Head tracking stopped"; not selected yet,
     // "Head tracking pending"; no channel, "Head tracking unavailable"; the computer's receiver, its own sentence.

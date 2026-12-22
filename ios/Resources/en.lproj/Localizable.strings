@@ -64,6 +64,7 @@
 "stereopose_paused" = "Head tracking paused";
 "stereopose_unavailable" = "Head tracking unavailable";
 "stereopose_stopped" = "Head tracking stopped";
+"stereopose_reconnect" = "Connect again to get head tracking back.";
 "stereopose_no_sensor" = "Selected fused sensor unavailable";
 "stereopose_version" = "Pose version unsupported";
 "stereopose_denied" = "Head tracking permission denied";

@@ -66,7 +66,7 @@ int main() {
             // the band's model and nothing else; the menu's Recenter asks the pose channel and the band's model answers
             // (PoseBand::recenter). The menu is never turned off by the link: after the pose channel closed, the
             // computer's Error with PeerDisconnected, or no channel, it opens and Brightness works; Recenter is refused
-            // with the band's own first line. "PC disconnected" only when the RDP session ended. Built on 65b5863b with
+            // with the band's own first line, the menu kept (continuation 13, settled point 1; red on cbb9711b). "PC disconnected" only when the RDP session ended. Built on 65b5863b with
             // that tree's join (its Desktop.mm line 270 gave the band the menu), the rows are red by behaviour.
             struct Screen : flatheadset::osd::Screen {
                 std::vector<flatheadset::osd::View> shown;std::vector<std::string> lines;flatheadset::PoseBand* band=nullptr;
@@ -96,10 +96,10 @@ int main() {
                 band.status(state,reason,15,60);screen.answer=answer;
                 check(opened && menu.open() && !menu.suspended() && labels.text==text && !labels.quiet,std::string(what)+": the band says its sentence, the open menu stays open");
                 hold(menu,Key::Up,t);
-                check(screen.recenters==1 && !menu.open() && menu.view().refused && menu.view().line==static_cast<unsigned>(text),
-                      std::string(what)+": Recenter refused, the band's own first line shown (code "+std::to_string(menu.view().line)+")");
-                press(menu,Key::Up,t);press(menu,Key::Down,t);hold(menu,Key::Up,t);press(menu,Key::Up,t);
-                check(menu.view().page==flatheadset::osd::Page::Brightness && screen.value>0.49 && screen.value<0.51,std::string(what)+": the menu opens and Brightness works (47% to 50%)");
+                check(screen.recenters==1 && menu.view().page==flatheadset::osd::Page::Main && menu.view().marked==flatheadset::osd::Entry::Recenter && menu.view().refused
+                      && menu.view().line==static_cast<unsigned>(text),std::string(what)+": Recenter refused, the menu stays, the band's own first line under Recenter (code "+std::to_string(menu.view().line)+")");
+                press(menu,Key::Down,t);hold(menu,Key::Up,t);press(menu,Key::Up,t);
+                check(menu.view().page==flatheadset::osd::Page::Brightness && screen.value>0.49 && screen.value<0.51 && !menu.view().refused,std::string(what)+": the next key moves the mark, the reason gone, and Brightness works (47% to 50%)");
             }
             {
                 // A later Active (a new channel in the same session): Recenter goes again.
@@ -113,6 +113,10 @@ int main() {
                 screen.answer=Answer::Closed;press(menu,Key::Up,t);hold(menu,Key::Up,t);
                 check(menu.view().refused && menu.view().line==static_cast<unsigned>(StatusText::Stopped),"refused while the band still reads active: \"Head tracking stopped\", not active");
             }
+            // Continuation 13, settled point 5: "Head tracking stopped", and only that, is followed by "Connect again to get head
+            // tracking back." (Desktop.mm's band asks saysConnectAgain).
+            unsigned again=0;for(unsigned i=0;i<=static_cast<unsigned>(StatusText::Disconnected);++i)again+=flatheadset::saysConnectAgain(static_cast<StatusText>(i));
+            check(flatheadset::saysConnectAgain(StatusText::Stopped) && again==1,"\"Head tracking stopped\" says what brings it back, no other state does ("+std::to_string(again)+")");
             check(statusText(State::Unavailable,Reason::PeerDisconnected)==StatusText::Disconnected && statusText(State::Error,Reason::PeerDisconnected)==StatusText::Stopped
                   && statusText(State::Stopped,Reason::PeerDisconnected)==StatusText::Stopped,"\"PC disconnected\" only for the RDP session's end (3/11); 4/11 and 5/11 say \"Head tracking stopped\"");
         }
