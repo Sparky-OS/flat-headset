@@ -65,6 +65,10 @@ jobs:
             developer_dir: /Applications/Xcode_26.3.app/Contents/Developer
             artifact_suffix: '-intel'
     runs-on: ${{ matrix.runner }}
+    # The Apple-silicon host is extra coverage: the signed build is made on an Intel Mac, which the Intel job
+    # mirrors. On 2026-12-22 GitHub's hosted pool cancelled every Apple-silicon job for want of a runner, so a job
+    # that fails or never starts on that host is shown red but does not fail the run.
+    continue-on-error: ${{ matrix.host_arch == 'arm64' }}
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
@@ -224,6 +228,10 @@ jobs:
             developer_dir: /Applications/Xcode_26.3.app/Contents/Developer
             artifact_suffix: '-intel'
     runs-on: ${{ matrix.runner }}
+    # The Apple-silicon host is extra coverage: the signed build is made on an Intel Mac, which the Intel job
+    # mirrors. On 2026-12-22 GitHub's hosted pool cancelled every Apple-silicon job for want of a runner, so a job
+    # that fails or never starts on that host is shown red but does not fail the run.
+    continue-on-error: ${{ matrix.host_arch == 'arm64' }}
     timeout-minutes: 40
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
@@ -287,6 +295,10 @@ jobs:
             developer_dir: /Applications/Xcode_26.3.app/Contents/Developer
             artifact_suffix: '-intel'
     runs-on: ${{ matrix.runner }}
+    # The Apple-silicon host is extra coverage: the signed build is made on an Intel Mac, which the Intel job
+    # mirrors. On 2026-12-22 GitHub's hosted pool cancelled every Apple-silicon job for want of a runner, so a job
+    # that fails or never starts on that host is shown red but does not fail the run.
+    continue-on-error: ${{ matrix.host_arch == 'arm64' }}
     timeout-minutes: 25
     env:
       DEVELOPER_DIR: ${{ matrix.developer_dir }}
