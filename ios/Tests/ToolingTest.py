@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as scratch:
     print('PASS: an English-only sentence must be read through FHText and leaves the list when it is translated')
     # Row 762i, continuation 12, settled point 10: --android FILE reads the Android arm's own strings and fails on a drift
     # of a shared sentence; without it the check says that it compared nothing with Android. The fixture is the Android
-    # arm's file shape (res/values, \' escaped), written here with the six shared sentences.
+    # arm's file shape (res/values, \' escaped), written here with the shared sentences.
     android = root / 'stereopose_strings.xml'
     def write_android(values):
         lines = ''.join(f'    <string name="{key}">{value}</string>\n' for key, value in values.items())
@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as scratch:
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         catalogs.check(root, android=android)
-    assert 'the 6 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
+    assert 'the 7 sentences shared with the Android arm are the same' in said.getvalue(), said.getvalue()
     said = io.StringIO()
     with contextlib.redirect_stdout(said):
         catalogs.check(root)

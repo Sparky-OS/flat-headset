@@ -110,6 +110,7 @@ NSString* noticeText(osd::Notice notice) {
     UIView* _track[2];
     UIView* _fill[2];
     UILabel* _notice[2];
+    UIView* _lit[2];
     UILabel* _refused[2];
     osd::View _view;
 }
@@ -119,6 +120,7 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
     self.userInteractionEnabled=NO;self.hidden=YES;self.backgroundColor=UIColor.clearColor;
     for(int eye=0;eye<2;++eye) {
         _box[eye]=[[UIView alloc] init];_box[eye].backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];[self addSubview:_box[eye]];
+        _lit[eye]=[[UIView alloc] init];_lit[eye].backgroundColor=[UIColor colorWithWhite:1 alpha:0.9];[self addSubview:_lit[eye]];
         for(int i=0;i<2;++i) {
             UILabel* row=[[UILabel alloc] init];row.textAlignment=NSTextAlignmentCenter;row.font=[UIFont systemFontOfSize:20];
             row.adjustsFontSizeToFitWidth=YES;row.minimumScaleFactor=0.6;_rows[eye][i]=row;[self addSubview:row];
@@ -129,36 +131,37 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
         UILabel* notice=[[UILabel alloc] init];notice.textAlignment=NSTextAlignmentCenter;notice.numberOfLines=3;notice.font=[UIFont systemFontOfSize:15];
         notice.adjustsFontSizeToFitWidth=YES;notice.minimumScaleFactor=0.8;notice.textColor=UIColor.whiteColor;
         notice.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];_notice[eye]=notice;[self addSubview:notice];
-        // Continuation 12, settled point 1: Recenter refused, the band's own first line for the state in the box's place for
-        // 5 s, 17 points, never under 12.
-        UILabel* refused=[[UILabel alloc] init];refused.textAlignment=NSTextAlignmentCenter;refused.numberOfLines=0;refused.font=[UIFont systemFontOfSize:17];
-        refused.adjustsFontSizeToFitWidth=YES;refused.minimumScaleFactor=12.0/17.0;refused.textColor=UIColor.whiteColor;_refused[eye]=refused;[self addSubview:refused];
+        // Continuation 13, settled point 1: Recenter refused, the band's own first line for the state under Recenter, in its
+        // marked row (_lit, which holds both), 15 points, never under 12.
+        UILabel* refused=[[UILabel alloc] init];refused.textAlignment=NSTextAlignmentCenter;refused.numberOfLines=3;refused.font=[UIFont systemFontOfSize:15];
+        refused.adjustsFontSizeToFitWidth=YES;refused.minimumScaleFactor=0.8;refused.textColor=UIColor.blackColor;_refused[eye]=refused;[self addSubview:refused];
     }
     return self;
 }
-- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed && !view.refused;[self setNeedsLayout];}
+- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed;[self setNeedsLayout];}
 - (void)layoutSubviews {
     [super layoutSubviews];
     const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
     const bool bar=_view.page==osd::Page::Brightness;
-    // Continuation 12: Recenter was refused: only the band's line for the state, in the box (the menu itself is closed).
-    const bool refused=_view.refused && _view.page==osd::Page::Closed;
+    const bool refused=_view.refused;
     NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
     for(int eye=0;eye<2;++eye) {
         const auto parts=osd::parts(_view,eyes[eye]);
         _box[eye].frame=frameOf(eyes[eye]);
         for(int i=0;i<2;++i) {
-            UILabel* row=_rows[eye][i];row.frame=frameOf(parts.rows[i]);
+            const bool reason=refused && osd::Entries[i]==osd::Entry::Recenter;
+            UILabel* row=_rows[eye][i];row.frame=frameOf(reason?parts.refusedTitle:parts.rows[i]);
             const bool marked=!bar && osd::Entries[i]==_view.marked;
             row.text=bar?level:(osd::Entries[i]==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
-            row.backgroundColor=marked?[UIColor colorWithWhite:1 alpha:0.9]:UIColor.clearColor;
+            row.backgroundColor=marked && !reason?[UIColor colorWithWhite:1 alpha:0.9]:UIColor.clearColor;
             row.textColor=marked?UIColor.blackColor:UIColor.whiteColor;
-            row.hidden=refused || (bar && i==1);
+            row.hidden=bar && i==1;
         }
         _track[eye].frame=frameOf(parts.track);_fill[eye].frame=frameOf(parts.fill);
-        _track[eye].hidden=refused || !bar;_fill[eye].hidden=refused || !bar;
-        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=refused || _view.notice==osd::Notice::None;
+        _track[eye].hidden=!bar;_fill[eye].hidden=!bar;
+        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=_view.notice==osd::Notice::None;
         _notice[eye].text=noticeText(_view.notice);
+        _lit[eye].frame=frameOf(parts.rows[0]);_lit[eye].hidden=!refused;
         _refused[eye].frame=frameOf(parts.refused);_refused[eye].hidden=!refused;_refused[eye].text=poseText(static_cast<pose::StatusText>(_view.line));
     }
 }
@@ -209,7 +212,12 @@ private:
         if(NSString* notice=noticeText(notice_))return notice;
         return FHText(@"osd_volume_band");
     }
-    void draw(){pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(text_),poseSource(source_,rate_),volumeLine()];}
+    // Continuation 13, settled point 5: "Head tracking stopped" is followed by what brings it back (PoseBand.hpp).
+    void draw() {
+        NSString* state=poseText(text_);
+        if(saysConnectAgain(text_))state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
+        pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",state,poseSource(source_,rate_),volumeLine()];
+    }
     __weak FHEyePair* pair_;
     pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true;
     osd::Notice notice_=osd::Notice::None;
@@ -507,7 +515,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;
-    _software.frame=CGRectMake(20,h*0.60,w-40,h*0.20);_back.frame=CGRectMake(20,h*0.82,w-40,h*0.14);
+    _software.frame=frameOf(handPlace(HandControl::Software,w,h));_back.frame=frameOf(handPlace(HandControl::GoBack,w,h));
     if(_choice->state()==DecoderChoice::State::Waiting){[self showDecoderChoice];return;}
     if(_failed || !self.view.window || self.view.bounds.size.width<self.view.bounds.size.height)return;
     UIScreen* screen=self.view.window.screen;CGRect native=screen.nativeBounds;

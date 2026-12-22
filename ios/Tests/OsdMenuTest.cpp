@@ -9,6 +9,7 @@
 // 23, and the changed rows of 5, 7, 10 and 17) are red on fb02db08 by behaviour, built there the same way (the lane's evidence of round 10).
 // Continuation 12's rows (17 as changed, 26 and 27) are red on 65b5863b by behaviour, built there with the round's shim
 // (65b5863b's Screen given this round's recenter() answer and goBack(), which its menu never reads or calls).
+// Continuation 13's row (26 as rewritten: a refused Recenter keeps the menu) is red on cbb9711b by behaviour.
 #include "../Sources/OsdMenu.hpp"
 #include "../Session/Pose.hpp"
 #include <algorithm>
@@ -136,10 +137,16 @@ int main() {
         // Continuation 8: the notice's strip under the box, above the band, the same in both eyes; round 11 (settled point 7,
         // the 12-point floor): as wide as the band, no longer as the box.
         const auto band=inBothEyes(EyeElement::PoseBand,736,414);
+        check(band[0].height>=5*14.4,"the band holds five lines of 12 points ("+std::to_string(band[0].height)+"; continuation 13)");
         check(left.notice.y>=eyes[0].y+eyes[0].height && left.notice.y+left.notice.height<=band[0].y && near(left.notice.x,band[0].x) && near(left.notice.width,band[0].width)
             && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, as wide as the band, at the same place in both eyes");
-        check(near(left.refused.x,left.rows[0].x) && near(left.refused.width,left.rows[0].width) && left.refused.y>=eyes[0].y
-              && left.refused.y+left.refused.height<=eyes[0].y+eyes[0].height+1e-9,"the refused recenter's line: inside the box, within its margins (continuation 12)");
+        // Continuation 13, settled point 1: the refused recenter's reason under the word, both inside the Recenter row, with
+        // room for three lines of 12 points (14.4 each) under it.
+        const auto& row=left.rows[0];
+        check(near(left.refusedTitle.y,row.y) && near(left.refusedTitle.x,row.x) && near(left.refusedTitle.width,row.width)
+              && left.refused.y>=left.refusedTitle.y+left.refusedTitle.height-1e-9 && near(left.refused.x,row.x) && near(left.refused.width,row.width)
+              && left.refused.y+left.refused.height<=row.y+row.height+1e-9 && left.refused.height>=3*14.4 && near(right.refused.x-left.refused.x,368),
+              "a refused recenter's reason: under the word, inside the Recenter row, three lines of 12 points high ("+std::to_string(left.refused.height)+")");
     }
     // 10. Continuation 8: a press and a hold told apart by the key's source (the volume buttons), the notice, and a key
     // cancelled when its channel ended.
@@ -326,33 +333,56 @@ int main() {
         m.keyUp(Way::Controller,Key::Up,t+0.3);
         check(m.view().marked==Entry::Brightness,"the up released before its hold: its press (the mark moves)");
     }
-    // 26. Continuation 12, settled point 1: Recenter chosen while head tracking is not active does not recenter: the menu
-    // closes, the band's own first line for that state (the screen's code for it) shows in the menu's place in both eyes
-    // for 5 s, and the log keeps one line with the state. The menu opens again at the next key, the line going, and
-    // Brightness works.
+    // 26. Continuation 13, settled point 1 (round 12 closed the menu; the Android arm's ViewerMenu keeps its page and its
+    // failure): Recenter chosen while head tracking is not active does not recenter: the main page stays, Recenter marked,
+    // the band's own first line for the state (the screen's code for it) under it; the menu closes 5 s after the hold and
+    // the line with it; the next key clears the line and acts as it would on that page.
     {
         Fake s;s.answer={false,4,"pose state 5/11, the pose channel's client closed"};Menu m;m.attach(&s);double t=300;
         const auto now=[&]{return s.shown.empty()?std::string():describe(s.shown.back());};
         press(m,Key::Up,t);
         const double down=t;m.keyDown(Way::Controller,Key::Up,down);m.tick(down+HoldSeconds);
         const auto refusals=std::count_if(s.lines.begin(),s.lines.end(),[](const std::string& l){return l.find("recenter chosen, not requested: head tracking is not active (pose state 5/11")!=std::string::npos;});
-        check(s.recenters==1 && !m.open() && m.view().refused && m.view().line==4,"Recenter chosen, refused: the menu closed and the refused line (code 4) shown ("+now()+")");
-        check(refusals==1 && !logged(s,"menu: recenter chosen ("),"the log keeps one line with the state, and no \"recenter chosen\" as if it went");
-        m.keyUp(Way::Controller,Key::Up,down+0.6);
+        check(s.recenters==1 && m.view().page==Page::Main && m.view().marked==Entry::Recenter && m.view().refused && m.view().line==4 && s.shown.back()==m.view(),
+              "Recenter chosen, refused: the main page stays, Recenter marked, the reason (code 4) under it ("+now()+")");
+        check(refusals==1 && !logged(s,"menu: recenter chosen (") && logged(s,"; the reason under Recenter, the menu stays"),"the log keeps one line with the state, and no \"recenter chosen\" as if it went");
         m.tick(down+HoldSeconds+CloseSeconds-0.05);
-        check(m.view().refused && now().find("the refused recenter's line 4 shown")!=std::string::npos,"still shown 4.95 s after it");
+        check(m.open() && m.view().refused,"still shown 4.95 s after the hold");
         m.tick(down+HoldSeconds+CloseSeconds);
-        check(!m.view().refused && !m.open() && logged(s,"the refused recenter's line went after 5 s"),"5 s after it the line goes ("+now()+")");
-        t=down+20;press(m,Key::Up,t);press(m,Key::Down,t);hold(m,Key::Up,t);press(m,Key::Up,t);
-        check(m.view().page==Page::Brightness && near(s.screen,0.5),"after it, the menu opens and Brightness works (47% to 50%)");
-        Fake r;r.answer={false,2,"pose state 2/0, the computer has not selected the stream yet"};Menu n;n.attach(&r);double u=400;
-        press(n,Key::Up,u);hold(n,Key::Up,u);
-        check(n.view().refused && !n.open(),"refused again");
-        press(n,Key::Down,u);
-        check(n.open() && !n.view().refused && !r.shown.back().refused,"a key within the 5 s opens the menu, and the line goes (the box takes its place)");
-        Fake q;Menu o;o.attach(&q);double v=500;
-        press(o,Key::Up,v);hold(o,Key::Up,v);
-        check(q.recenters==1 && !o.view().refused && logged(q,"menu: recenter chosen ("),"answered requested: the request goes, no line (as before)");
+        check(!m.view().refused && !m.open() && s.shown.back().page==Page::Closed && logged(s,"menu: closed by itself after 5 s"),"5 s after the hold the menu closes, the reason with it ("+now()+")");
+        m.keyUp(Way::Controller,Key::Up,down+6);
+        // The next key acts as it would on that page, whichever it is, and the reason goes.
+        const auto refusedAgain=[](Fake& f,Menu& n,double& u){f.answer={false,2,"pose state 2/0, the computer has not selected the stream yet"};n.attach(&f);
+            press(n,Key::Up,u);hold(n,Key::Up,u);return n.view().page==Page::Main && n.view().refused && n.view().line==2;};
+        {
+            Fake f;Menu n;double u=400;check(refusedAgain(f,n,u),"refused, the menu open (2)");
+            press(n,Key::Down,u);
+            check(n.view().page==Page::Main && n.view().marked==Entry::Brightness && !n.view().refused && !f.shown.back().refused,"then a press of down: the mark moves to Brightness, the reason gone");
+            hold(n,Key::Up,u);press(n,Key::Up,u);
+            check(n.view().page==Page::Brightness && near(f.screen,0.5),"and Brightness works (47% to 50%)");
+        }
+        {
+            Fake f;Menu n;double u=500;refusedAgain(f,n,u);
+            press(n,Key::Up,u);
+            check(n.view().page==Page::Main && n.view().marked==Entry::Brightness && !n.view().refused,"then a press of up: the mark goes round to Brightness, the reason gone");
+        }
+        {
+            Fake f;Menu n;double u=600;refusedAgain(f,n,u);
+            hold(n,Key::Down,u);
+            check(!n.open() && !n.view().refused && logged(f,"closed with a hold of down"),"then a hold of down: the menu closes, the reason gone");
+            press(n,Key::Up,u);
+            check(n.view().page==Page::Main && !n.view().refused,"opened again: no reason left from before");
+        }
+        {
+            Fake f;Menu n;double u=700;refusedAgain(f,n,u);
+            f.answer={};hold(n,Key::Up,u);
+            check(f.recenters==2 && !n.open() && !n.view().refused && logged(f,"menu: recenter chosen ("),"then a hold of up with head tracking back: Recenter requested, the menu closes");
+        }
+        {
+            Fake f;Menu n;double u=800;refusedAgain(f,n,u);
+            n.suspend(Cause::Picture,"the picture stopped");
+            check(!n.open() && !n.view().refused && !f.shown.back().refused,"the picture stopped while the reason shows: nothing of it stays drawn");
+        }
     }
     // 27. Continuation 12, settled point 2: the session ended (Cause::Ended), the first volume touch goes back, once, as Go
     // back does; a controller's or the computer's key does not, nor does any key while the menu is suspended for another
