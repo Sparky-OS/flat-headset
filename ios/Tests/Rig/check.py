@@ -6,7 +6,8 @@ h264-picture: the desktop arrived over the graphics pipeline's H.264, both eyes 
 hevc-picture: KRdp streamed HEVC on org.sparky.Headset.Video1 and the receiver decoded it, both eyes the same.
 tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the receiver's pose channel reached KRdp, and
   the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
-  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin; no
+  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin (from
+  then on the path turned back by the head's yaw at the recenter, so its first pose looks forward); no
   text drawn over the picture while tracking was active, and every other state drawn (row 1090).
 tracked-menu: tracked-pose, and iStereoVR's on-screen menu (round 7) worked on rig-session's script with a game controller
   on the phone: three opens, a recenter chosen in it, the brightness 0.5 to 0.8 in tenths, back and closed by holds,
@@ -231,7 +232,7 @@ elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volu
     result['stateNotSaid'] = hidden_otherwise
     # The tracked mode is the desktop with head tracking: the picture must arrive as in a flat row, and the poses too.
     passed = (enough and summary.get('tracked') is True and pose.get('registered', 0) >= 1 and len(poses) >= 200
-              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
+              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('recenterYawDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
               and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True
               and result['textWhileTracking'] == 0 and result['stateNotSaid'] == 0)
     if expect != 'tracked-pose':
