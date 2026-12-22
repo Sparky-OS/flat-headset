@@ -4,7 +4,6 @@
 "computers" = "Computer";
 "finding_computers" = "Computer mit KDE Connect werden gesucht…";
 "disconnected" = "Getrennt";
-"pairing_failed" = "Kopplung fehlgeschlagen. Prüfen Sie den lokalen Netzwerkzugriff, den Computer und die gespeicherte Kopplung.";
 "choose_computer" = "Wählen Sie einen Computer zum Koppeln.";
 "connecting" = "Verbindung wird hergestellt…";
 "disconnect" = "Trennen";

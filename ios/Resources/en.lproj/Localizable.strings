@@ -4,9 +4,13 @@
 "computers" = "Computers";
 "finding_computers" = "Finding computers with KDE Connect…";
 "disconnected" = "Disconnected";
-"pairing_failed" = "Pairing failed. Check local network access, the computer and its saved pairing.";
 "last_computer_looking" = "Looking for %@…";
 "last_computer_not_found" = "%@ was not found.";
+"link_no_answer" = "The computer did not answer. Check that it is on, runs KDE Connect and is on this phone’s network.";
+"link_other_identity" = "A computer answered as %@ with another identity than the one KDE Connect holds. No link was made.";
+"link_pairing_changed" = "The pairing in KDE Connect changed during the link. Press Catch to link again.";
+"link_unreadable" = "This phone’s keychain did not give KDE Connect’s pairing. Press Catch to try again.";
+"search_failed" = "The search for computers could not start. Check Flat Headset’s local network access in Settings.";
 "choose_computer" = "Choose a computer to pair with.";
 "connecting" = "Connecting…";
 "disconnect" = "Disconnect";
@@ -153,5 +157,5 @@
 "osd_down_hold_not_seen" = "Near zero volume, a hold of volume down is a press. Presses of volume up clear this notice and work the menu.";
 "osd_bar_hold_not_seen" = "The volume is too low for holding to go back here. A controller can; the menu closes itself after 5 seconds.";
 "osd_bar_up_not_seen" = "At full volume, volume up is not seen. Hold volume down for a second, then open Brightness. Controllers work.";
-"osd_make_room" = "Too little room for volume up on the bar. Press volume down until this text is gone, then open Brightness.";
+"osd_make_room" = "Too little room for volume up on the bar. Presses of volume down clear this notice; then open Brightness.";
 "osd_bar_down_not_seen" = "At zero volume, volume down is not seen. Volume up raises the bar and makes room. Controllers work.";

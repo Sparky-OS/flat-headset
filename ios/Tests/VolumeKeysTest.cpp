@@ -1143,13 +1143,13 @@ int main() {
     }
     // Continuation 17, settled point 6: a person who does what a sentence says, for every length of hold, both phones' steps, iOS's
     // first repeat as early and as late as it came or may come, and presses at any pace.
-    // held(): the button down for LENGTH, or (none) until PAGE shows and 0.3 s more.
-    const auto held=[&](VolumeKeys& v,Menu& m,double& now,double& volume,int direction,double size,double first,double length,Page page=Page::Closed){
+    // held(): the button down for LENGTH, or (none) until PAGE shows and AFTER more.
+    const auto held=[&](VolumeKeys& v,Menu& m,double& now,double& volume,int direction,double size,double first,double length,Page page=Page::Closed,double after=0.3){
         const double down=now;double release=length>0?length:99;
         for(double at=0;at<release;at+=at>0?MeasuredRepeatCadence:first) {
             while(now<down+std::min(at,release)-1e-9) {
                 run(v,now,std::min(now+1.0/30,down+std::min(at,release)));
-                if(length<=0 && release==99 && m.view().page==page)release=now-down+0.3;
+                if(length<=0 && release==99 && m.view().page==page)release=now-down+after;
             }
             if(at<release)step(v,now,volume,direction,size);
         }
@@ -1160,7 +1160,7 @@ int main() {
     {
         const std::string top=sentence("osd_bar_up_not_seen"),more=sentence("osd_make_room");
         check(tells(top,"Hold volume down") && tells(top,"open Brightness"),"what the bar says at full volume: \""+top+"\"");
-        const int presses=pressesIn(top);const bool until=tells(more,"Press volume down until this text is gone");
+        const int presses=pressesIn(top);const bool until=tells(more,"until this text is gone") || tells(more,"Presses of volume down clear this notice");
         for(const double size:{0.05,Step})for(const double first:{0.312,0.362,0.412})for(const double pace:{0.25,0.36,0.6,1.0}) {
             int runs=0,wrong=0;std::string which;
             for(double length=first+MeasuredRepeatCadence+0.001;length<3.001;length+=0.05) {
@@ -1248,11 +1248,71 @@ int main() {
         held(a,e,now,volume,-1,0.1,MeasuredRepeatDelay,0.5);run(a,now,now+0.5);
         const bool said=room(e);int coarse=0;for(;room(e) && coarse<12 && volume>0.05;++coarse){step(a,now,volume,-1,0.1);run(a,now,now+0.6);}
         check(said && !room(e),"steps of 0.1: too little room is said, and it goes after "+std::to_string(coarse)+" presses (got "+describe(e.view())+", the volume at "+std::to_string(volume)+")");
+        // And not before, whichever way the mark falls: one step above the bottom, two are too few there as well.
+        for(const double length:{0.5,0.6,0.7}) {
+            Fake b;Menu l;l.attach(&b);VolumeKeys y2(l,nullptr);now=0;volume=0.3;y2.start(volume,now);for(const int way:{1,1,-1}){step(y2,now,volume,way,0.1);run(y2,now,now+1);}
+            held(y2,l,now,volume,1,0.1,MeasuredRepeatDelay,1);run(y2,now,now+0.5);held(y2,l,now,volume,-1,0.1,MeasuredRepeatDelay,length);run(y2,now,now+0.5);const double from=volume;
+            for(int i=0;room(l) && i<12;++i){step(y2,now,volume,-1,0.1);run(y2,now,now+0.6);}
+            check(volume<=0.1+1e-6 && !room(l),"steps of 0.1, a hold of down that left the volume at "+std::to_string(from).substr(0,4)+": the text stays to one step above the bottom (went at "+std::to_string(volume).substr(0,4)+")");
+        }
+        // Presses of up while it stands take the volume back to the top: what stands is still the way to the bar, not the top's own notices.
+        Fake u2;Menu t2;t2.attach(&u2);VolumeKeys w2(t2,nullptr);now=0;volume=0.5;w2.start(volume,now);onTheBar(w2,now,volume,0.05,1);held(w2,t2,now,volume,-1,0.05,MeasuredRepeatDelay,0.5);run(w2,now,now+0.5);
+        bool stood=room(t2);while(volume<1-1e-6){clicked(w2,now,volume,1,0.05);stood=stood && room(t2);}
+        check(stood,"presses of up to the top of the volume on that page: the text about the room stands (got "+describe(t2.view())+")");
         // Left open, the menu closes and the text goes with it.
         Fake h;Menu q;q.attach(&h);VolumeKeys z(q,nullptr);now=0;volume=0.5;z.start(volume,now);onTheBar(z,now,volume,0.05,1);held(z,q,now,volume,-1,0.05,MeasuredRepeatDelay,0.5);run(z,now,now+6);
         clicked(z,now,volume,-1,0.05);check(q.view().page==Page::Main && !room(q),"closed by itself and opened again: not said (got "+describe(q.view())+")");
     }
-    // 56. BrightnessSettle from both sides: a screen that gives a set value back at exactly 0.6 s, and one 0.05 s later than it.
+    // 56. Continuation 18, settled point 2: "Press volume down until this text is gone" could be read as one hold. The sentence is
+    // followed as a person can: presses, one after another; and, where it does not say that they are several, one long hold.
+    {
+        const std::string more=sentence("osd_make_room");const auto room=[](const Menu& m){return std::string(noticeName(m.view().notice))=="too little room to raise the brightness";};
+        const bool several=tells(more,"Presses of volume down");
+        for(const bool hold:{false,true})for(const double size:{0.05,Step})for(const double length:{0.45,0.5,0.7}) {
+            Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);onTheBar(v,now,volume,size,1);
+            held(v,m,now,volume,-1,size,MeasuredRepeatDelay,length);run(v,now,now+0.5);const bool shown=room(m);
+            if(hold) { // Down until the text is gone, and let go.
+                const double down=now;double next=now;bool first=true;
+                while(room(m) && now-down<8){if(now>=next-1e-9){step(v,now,volume,-1,size);next=now+(first?MeasuredRepeatDelay:MeasuredRepeatCadence);first=false;}run(v,now,std::min(now+1.0/60,next));}
+            } else for(int i=0;room(m) && i<20;++i){step(v,now,volume,-1,size);run(v,now,now+0.4);}
+            run(v,now,now+0.6);const View after=m.view();const double before=volume;
+            if(after.page==Page::Main && after.marked==Entry::Brightness)held(v,m,now,volume,1,size,MeasuredRepeatDelay,0,Page::Brightness);
+            run(v,now,now+0.6);const double bar=s.screen;clicked(v,now,volume,1,size);clicked(v,now,volume,1,size);
+            const bool good=m.view().page==Page::Brightness && std::fabs(s.screen-bar-0.2)<1e-9;
+            char what[260];std::snprintf(what,sizeof(what),"\"too little room\" followed as %s (steps of %.4f, after a hold of %.2f s): %s, the volume at %.2f; then two presses of up raise the bar by %.0f points",hold?"one hold until the text is gone":"presses until the text is gone",size,length,describe(after).c_str(),before,(s.screen-bar)*100);
+            if(!shown)continue; // That hold made the room.
+            if(hold && several){std::printf("NOTE: the reading the sentence rules out, %s\n",what);check(after.page==Page::Closed && s.recenters==0,"   it only closes the menu: nothing is recentered, no brightness changes");}
+            else check(good,what);
+        }
+        check(several,"the sentence says that they are presses, several of them: \""+more+"\"");
+    }
+    // 57. Settled point 3: LetGo from both sides, at the least room the text leaves (its last press), judged by two presses of up. LetGo
+    // is not measured on a person. A release the room covers raises the bar two tenths; the first it does not leaves the volume at the
+    // top or one step under it, and the bar's own sentence says so, there or at the press that fills it.
+    {
+        const double release=0.3; // LetGo's figure written out, so the row does not follow a change of it.
+        double least=9,most=0;bool told=true;int covered=0,runs=0;
+        for(const double size:{0.05,Step})for(const double first:{0.312,0.362,0.412})for(const double phase:{0.0,0.011,0.022}) {
+            double fails=0;
+            for(double after=0.2;after<0.9 && fails==0;after+=0.01) {
+                Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);onTheBar(v,now,volume,size,1);
+                held(v,m,now,volume,-1,size,MeasuredRepeatDelay,0.5);run(v,now,now+0.5);
+                for(int i=0;i<20 && std::string(noticeName(m.view().notice))=="too little room to raise the brightness";++i){step(v,now,volume,-1,size);run(v,now,now+0.4);}
+                run(v,now,now+0.6+phase);held(v,m,now,volume,1,size,first,0,Page::Brightness,after);run(v,now,now+0.6);
+                const double bar=s.screen;const bool top=v.notice()==Notice::BarUpNotSeen;bool later=false;
+                for(int i=0;i<2;++i){clicked(v,now,volume,1,size);later=later || v.notice()==Notice::BarUpNotSeen;}
+                const bool two=std::fabs(s.screen-bar-0.2)<1e-9;
+                if(after<release+1e-9){++runs;covered+=two;}
+                if(!two){fails=after;told=told && (top || later);}
+            }
+            least=std::min(least,fails);most=std::max(most,fails);
+        }
+        char what[240];std::snprintf(what,sizeof(what),"let go up to %.1f s after the bar shows: two presses of up raise it two tenths (%d of %d)",release,covered,runs);check(covered==runs && runs>0,what);
+        std::snprintf(what,sizeof(what),"the first release the room does not cover comes %.2f to %.2f s after the bar shows: later than those 0.3 s, and within three steps of them",least,most);
+        check(least>release+1e-9 && most<=release+3*MeasuredRepeatCadence+1e-9,what);
+        check(told,"   and the bar says \"At full volume\" then");
+    }
+    // 58. BrightnessSettle from both sides: a screen that gives a set value back at exactly 0.6 s, and one 0.05 s later than it.
     for(const double pace:{0.25,0.7}) {
         const auto lagged=[&](double lag,double& own,std::vector<std::string>& lines){
             Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,3);

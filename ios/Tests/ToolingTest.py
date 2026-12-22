@@ -19,29 +19,30 @@ spec = importlib.util.spec_from_file_location('catalogs', ROOT / 'Tools/check_lo
 catalogs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalogs)
 # Row 762i, continuation 17, settled point 5: every decision about the computer last linked is ComputersScreen's, which
-# last-computer-test runs. No phone runs here, so this holds the rest: Computers.mm reports each event once, from the method
-# where it happens. Every report that is not so is said, not only the first.
+# last-computer-test runs; Tools/run_glue_test.sh runs Computers.mm itself, where Clang is. This holds the shape: Computers.mm
+# reports each event once, from the method where it happens (a refused link from its two refusals: the keychain's and the
+# viewer's). Every report that is not so is said, not only the first.
 computers=(ROOT/'Sources/Computers.mm').read_text()
 methods={}
 for part in re.split(r'\n(?=- \()',computers[computers.index('\n@implementation FHComputersController'):]):
     signature=part.split('{',1)[0]
     methods[''.join(re.findall(r'(\w+:)\(',signature)) or re.sub(r'^- \([^)]*\)','',signature).strip()]=part
 events={'opened':'viewDidLoad','cameIntoView':'viewDidAppear:','covered':'viewWillDisappear:','left':'leftApp','active':'becameActive','closed':'disconnect',
-        'stopped':'leftLinkClosed','disconnected':'disconnectPressed','noIdentity':'identityMissing:because:','searchFailed':'netServiceBrowser:didNotSearch:',
+        'stopped':'leftLinkClosed','disconnected':'disconnectPressed','identityHeld':'readIdentity','noIdentity':'readIdentity','searchFailed':'netServiceBrowser:didNotSearch:',
         'found':'netServiceDidResolveAddress:','lost':'netServiceBrowser:didRemoveService:moreComing:','tapped':'tableView:didSelectRowAtIndexPath:',
-        'linkBegan':'link:','linkMade':'link:','linkRefused':'refused:kind:because:','linkFailed':'link:','catchPressed':'catchDesktop','tick':'tickIn:'}
+        'linkBegan':'link:at:','linkMade':'link:at:','linkRefused':'link:at:','linkFailed':'link:at:','catchPressed':'catchDesktop','viewerPressed':'viewerPressed','tick':'tickIn:'}
 wrong=[]
 for event,name in events.items():
-    call='_screen->'+event+'(';times=computers.count(call)
-    if times!=1 or call not in methods.get(name,''):
-        wrong.append(event);print(f'FAIL: the Computers screen reports "{event}" once, from "{name}": {times} times, '+(', '.join(n for n,m in methods.items() if call in m) or 'nowhere'))
+    call='_screen->'+event+'(';times=computers.count(call);due=2 if event=='linkRefused' else 1
+    if times!=due or call not in methods.get(name,''):
+        wrong.append(event);print(f'FAIL: the Computers screen reports "{event}" {due} time(s), from "{name}": {times} times, '+(', '.join(n for n,m in methods.items() if call in m) or 'nowhere'))
 public=re.search(r'class ComputersScreen \{\npublic:\n(.*?)\nprivate:',(ROOT/'Sources/LastComputer.hpp').read_text(),re.S)
 unlisted=set(re.findall(r'^    (?:void|bool) (\w+)\(',public.group(1),re.M))^set(events) if public else {'ComputersScreen'}
 if unlisted:wrong.append('events');print('FAIL: the events of ComputersScreen are the ones held here: '+', '.join(sorted(unlisted)))
 kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
 assert set(re.findall(r'@"([a-z.]+)"',kept))=={'computer.last.id','computer.last.name'},kept
 assert not wrong,'reported otherwise: '+', '.join(wrong)
-print('PASS: the Computers screen reports each event once, from the method where it happens, and keeps the last computer\'s identity and name alone')
+print('PASS: the Computers screen reports each event from the method where it happens, and keeps the last computer\'s identity and name alone')
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     shutil.copytree(ROOT / 'Resources', root / 'Resources')

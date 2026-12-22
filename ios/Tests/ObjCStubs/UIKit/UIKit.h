@@ -522,3 +522,12 @@ SEL NSSelectorFromString(NSString* name);
 @interface NSNumber (FHRound7Syntax)
 + (NSNumber*)numberWithInt:(int)value;
 @end
+// Continuation 18: a service by its name, and why a search did not start (SDK names: NSNetService's name,
+// NSNetServicesErrorCode, NSNumber's intValue).
+@interface NSNetService (FHRound18Syntax)
+@property(readonly) NSString* name;
+@end
+extern NSString* const NSNetServicesErrorCode;
+@interface NSNumber (FHRound18Syntax)
+@property(readonly) int intValue;
+@end

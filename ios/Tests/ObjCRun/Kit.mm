@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Bodies for the declarations of Tests/ObjCStubs that Sources/Computers.mm calls: a stand-in for Foundation, UIKit, the
+// keychain and Bonjour in one Linux test. Ours, written from the call sites; not Apple's code and no claim about it.
+#include "Kit.h"
+#include <chrono>
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <mutex>
+#include <sstream>
+#include <sys/stat.h>
+#include <time.h>
+extern "C" { id fh_alloc(Class) __attribute__((ns_returns_retained));void fh_dispose(void*);bool fh_responds(void*,SEL);bool fh_kind(void*,Class); }
+@implementation NSObject
++ (instancetype)alloc {return fh_alloc(self);}
++ (instancetype)new {return [[self alloc] init];}
++ (Class)class {return self;}
+- (instancetype)init {return self;}
+- (id)copy {return self;}
+- (id)mutableCopy {return self;}
+- (BOOL)isEqual:(id)other {return self==other;}
+- (BOOL)respondsToSelector:(SEL)s {return fh_responds((__bridge void*)self,s);}
+- (BOOL)isKindOfClass:(Class)c {return fh_kind((__bridge void*)self,c);}
+- (void)dealloc {fh_dispose((__bridge void*)self);}
+@end
+// Strings.
+@interface FHString : NSString
+@end
+@implementation FHString {@public std::string _s;}
+- (const char*)UTF8String {return _s.c_str();}
+@end
+@interface NSConstantString : NSString
+@end
+@implementation NSConstantString {const char* _p;unsigned _n;}
+- (const char*)UTF8String {return _p;}
+@end
+namespace kit {
+std::string str(NSString* s){const char* p=s?s.UTF8String:nullptr;return p?p:"";}
+NSString* ns(const std::string& s){FHString* n=[FHString new];n->_s=s;return n;}
+static NSString* printed(NSString* format,va_list a) {
+    std::string out;const std::string f=str(format);
+    for(std::size_t i=0;i<f.size();++i) {
+        if(f[i]!='%' || ++i>=f.size()){out+=f[i];continue;}
+        if(f[i]=='@'){id o=va_arg(a,id);out+=o?str(o):"(null)";}
+        else if(f[i]=='d')out+=std::to_string(va_arg(a,int));
+        else if(f[i]=='%')out+='%';
+        else {std::fprintf(stderr,"a format this test does not know: %s\n",f.c_str());std::abort();}
+    }
+    return ns(out);
+}
+}
+using namespace kit;
+@implementation NSString
+- (NSUInteger)length {return std::strlen(self.UTF8String);} // Bytes: the texts of this test are ASCII where it matters.
+- (const char*)UTF8String {return "";}
+- (instancetype)initWithBytes:(const void*)b length:(NSUInteger)n encoding:(NSUInteger)e {return ns(std::string(static_cast<const char*>(b),n));}
+- (instancetype)initWithData:(NSData*)d encoding:(NSUInteger)e {return ns(std::string(static_cast<const char*>(d.bytes),d.length));}
+- (BOOL)isEqualToString:(NSString*)o {return o && str(self)==str(o);}
+- (BOOL)isEqual:(id)o {return [self isEqualToString:o];}
+- (NSRange)rangeOfCharacterFromSet:(NSCharacterSet*)s {
+    const std::string v=str(self);for(std::size_t i=0;i<v.size();++i)if(static_cast<unsigned char>(v[i])<32 || v[i]==127)return {i,1};
+    return {NSNotFound,0};
+}
++ (instancetype)stringWithFormat:(NSString*)f, ... {va_list a;va_start(a,f);NSString* s=printed(f,a);va_end(a);return s;}
++ (instancetype)stringWithUTF8String:(const char*)s {return ns(s);}
+- (NSString*)stringByAppendingPathComponent:(NSString*)c {return ns(str(self)+"/"+str(c));}
+@end
+@implementation NSCharacterSet
++ (NSCharacterSet*)controlCharacterSet {return [NSCharacterSet new];}
+@end
+// Data, numbers, lists.
+@interface NSData () {@public std::string _d;}
+@end
+@implementation NSData
++ (instancetype)data {return [NSData new];}
++ (instancetype)dataWithBytes:(const void*)b length:(NSUInteger)n {NSData* d=[NSData new];d->_d.assign(static_cast<const char*>(b),n);return d;}
++ (instancetype)dataWithContentsOfFile:(NSString*)path {
+    std::ifstream f(str(path),std::ios::binary);if(!f)return nil;std::stringstream s;s<<f.rdbuf();const std::string v=s.str();return [NSData dataWithBytes:v.data() length:v.size()];
+}
+- (NSUInteger)length {return _d.size();}
+- (const void*)bytes {return _d.data();}
+@end
+@interface NSNumber () {@public double _v;}
+@end
+@implementation NSNumber
++ (instancetype)numberWithBool:(BOOL)v {NSNumber* n=[NSNumber new];n->_v=v;return n;}
++ (NSNumber*)numberWithInt:(int)v {NSNumber* n=[NSNumber new];n->_v=v;return n;}
+- (double)doubleValue {return _v;}
+- (int)intValue {return static_cast<int>(_v);}
+@end
+@interface NSArray () {@public std::vector<id> _all;}
+@end
+@implementation NSArray
++ (instancetype)array {return [self new];}
++ (instancetype)arrayWithObjects:(const id[])o count:(NSUInteger)n {NSArray* a=[self new];for(NSUInteger i=0;i<n;++i)a->_all.push_back(o[i]);return a;}
+- (NSUInteger)count {return _all.size();}
+- (id)firstObject {return _all.empty()?nil:_all.front();}
+- (id)lastObject {return _all.empty()?nil:_all.back();}
+- (id)objectAtIndexedSubscript:(NSUInteger)i {if(i>=_all.size()){std::fprintf(stderr,"beyond the list's end\n");std::abort();}return _all[i];}
+- (BOOL)containsObject:(id)o {for(id x:_all)if([x isEqual:o])return YES;return NO;}
+- (id)copy {NSArray* a=[NSArray new];a->_all=_all;return a;}
+struct NSFastEnumerationState { unsigned long state;id __unsafe_unretained* itemsPtr;unsigned long* mutationsPtr;unsigned long extra[5]; };
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState*)s objects:(id __unsafe_unretained*)o count:(NSUInteger)n {
+    static unsigned long never=0;NSUInteger k=0;
+    for(;k<n && s->state<_all.size();++k,++s->state)o[k]=_all[s->state];
+    s->itemsPtr=o;s->mutationsPtr=&never;return k;
+}
+@end
+@interface NSIndexSet () {@public std::vector<NSUInteger> _at;}
+@end
+@implementation NSIndexSet
+@end
+@implementation NSMutableArray
+- (void)addObject:(id)o {_all.push_back(o);}
+- (void)removeObject:(id)o {std::vector<id> left;for(id x:_all)if(![x isEqual:o])left.push_back(x);_all=left;}
+- (void)removeAllObjects {_all.clear();}
+- (NSArray*)objectsAtIndexes:(NSIndexSet*)i {NSArray* a=[NSArray new];for(NSUInteger k:i->_at)a->_all.push_back(_all[k]);return a;}
+- (void)replaceObjectAtIndex:(NSUInteger)i withObject:(id)o {_all.at(i)=o;}
+- (void)removeObjectsAtIndexes:(NSIndexSet*)i {for(auto k=i->_at.rbegin();k!=i->_at.rend();++k)_all.erase(_all.begin()+static_cast<long>(*k));}
+- (NSIndexSet*)indexesOfObjectsPassingTest:(BOOL (^)(id,NSUInteger,BOOL*))t {
+    NSIndexSet* s=[NSIndexSet new];BOOL stop=NO;for(NSUInteger i=0;i<_all.size() && !stop;++i)if(t(_all[i],i,&stop))s->_at.push_back(i);return s;
+}
+@end
+@interface NSDictionary () {@public std::vector<std::pair<id,id>> _p;}
+@end
+@implementation NSDictionary
++ (instancetype)dictionaryWithObjects:(const id[])o forKeys:(const id[])k count:(NSUInteger)n {NSDictionary* d=[self new];for(NSUInteger i=0;i<n;++i)d->_p.push_back({k[i],o[i]});return d;}
+- (id)objectForKeyedSubscript:(id)k {for(auto i=_p.rbegin();i!=_p.rend();++i)if([i->first isEqual:k])return i->second;return nil;}
+- (id)mutableCopy {NSMutableDictionary* d=[NSMutableDictionary new];d->_p=_p;return d;}
+@end
+@implementation NSMutableDictionary
+- (void)addEntriesFromDictionary:(NSDictionary*)o {for(auto& p:o->_p)_p.push_back(p);}
+@end
+@implementation NSIndexPath {@public NSInteger _row;}
+- (NSInteger)row {return _row;}
+@end
+// The clock, the queues.
+static double ahead=0;
+static double real(){timespec t{};clock_gettime(CLOCK_MONOTONIC,&t);return static_cast<double>(t.tv_sec)+static_cast<double>(t.tv_nsec)/1e9;}
+static double clockNow(){static const double start=real();static std::mutex m;std::lock_guard<std::mutex> l(m);return 1000+(real()-start)+ahead;}
+// Every steady clock of the program is this one, so that ten seconds pass when the test says so.
+std::chrono::steady_clock::time_point std::chrono::steady_clock::now() noexcept {return time_point(duration(static_cast<long long>(clockNow()*1e9)));}
+@implementation FHTestQueue
+@end
+static std::mutex queues;static std::deque<void (^)(void)> mainBlocks,otherBlocks;static std::multimap<double,void (^)(void)> timers;
+static FHTestQueue *mainQueue,*otherQueue;
+dispatch_queue_t dispatch_get_main_queue(){static std::once_flag f;std::call_once(f,[]{mainQueue=[FHTestQueue new];});return mainQueue;}
+dispatch_queue_t dispatch_get_global_queue(long,unsigned long){static std::once_flag f;std::call_once(f,[]{otherQueue=[FHTestQueue new];});return otherQueue;}
+void dispatch_async(dispatch_queue_t q,void (^b)(void)){void (^kept)(void)=b;dispatch_queue_t main=dispatch_get_main_queue();std::lock_guard<std::mutex> l(queues);(q==main?mainBlocks:otherBlocks).push_back(kept);}
+uint64_t dispatch_time(uint64_t,int64_t d){return static_cast<uint64_t>(d);}
+void dispatch_after(uint64_t d,dispatch_queue_t,void (^b)(void)){void (^kept)(void)=b;const double at=clockNow()+static_cast<double>(d)/1e9;std::lock_guard<std::mutex> l(queues);timers.insert({at,kept});}
+namespace kit {
+double now(){return clockNow();}
+static bool one() {
+    void (^b)(void)=nil;
+    {
+        std::lock_guard<std::mutex> l(queues);
+        if(!otherBlocks.empty()){b=otherBlocks.front();otherBlocks.pop_front();}
+        else if(!mainBlocks.empty()){b=mainBlocks.front();mainBlocks.pop_front();}
+        else if(!timers.empty() && timers.begin()->first<=clockNow()){b=timers.begin()->second;timers.erase(timers.begin());}
+    }
+    if(!b)return false;
+    @autoreleasepool {b();}
+    return true;
+}
+void turn(){while(one()){}}
+void sleep(double seconds) {
+    const double end=clockNow()+seconds;
+    for(;;) {
+        turn();double next=end;
+        {std::lock_guard<std::mutex> l(queues);if(!timers.empty())next=std::min(next,timers.begin()->first);}
+        const double left=next-clockNow();if(left>0)ahead+=left;
+        turn();if(clockNow()>=end)return;
+    }
+}
+}
+// iOS: notifications, settings, the bundle, files.
+struct Observer { __weak id who;SEL what;std::string name; };
+static std::vector<Observer> observers;
+@implementation NSNotificationCenter
++ (instancetype)defaultCenter {static NSNotificationCenter* c=[NSNotificationCenter new];return c;}
+- (void)addObserver:(id)o selector:(SEL)s name:(NSString*)n object:(id)x {observers.push_back({o,s,str(n)});}
+- (void)removeObserver:(id)o {}
+@end
+extern "C" void objc_msgSend(void);
+static void send(id to,SEL s,id with){if(to)reinterpret_cast<void (*)(id,SEL,id)>(objc_msgSend)(to,s,with);}
+NSString* UIApplicationDidEnterBackgroundNotification=@"background";
+NSString* UIApplicationDidBecomeActiveNotification=@"active";
+NSString* const NSNetServicesErrorCode=@"NSNetServicesErrorCode";
+@implementation NSUserDefaults {std::map<std::string,std::string> _all;}
++ (NSUserDefaults*)standardUserDefaults {static NSUserDefaults* d=[NSUserDefaults new];return d;}
+- (NSString*)stringForKey:(NSString*)k {const auto i=_all.find(str(k));return i==_all.end()?nil:ns(i->second);}
+- (void)setObject:(id)v forKey:(NSString*)k {_all[str(k)]=str(v);}
+- (void)removeObjectForKey:(NSString*)k {_all.erase(str(k));}
+@end
+// The English table of the app, as the phone shows it to a person whose language is English.
+static std::map<std::string,std::string>& table() {
+    static std::map<std::string,std::string> t=[]{
+        std::map<std::string,std::string> all;std::ifstream f(FH_STRINGS);std::string line;
+        const auto read=[](const std::string& s,std::size_t& i){std::string v;i=s.find('"',i)+1;for(;s[i]!='"';++i)if(s[i]=='\\'){++i;v+=s[i]=='n'?'\n':s[i];}else v+=s[i];++i;return v;};
+        while(std::getline(f,line)){if(line.empty() || line[0]!='"')continue;std::size_t i=0;const std::string k=read(line,i);all[k]=read(line,i);}
+        if(all.empty()){std::fprintf(stderr,"no string table\n");std::abort();}
+        return all;}();
+    return t;
+}
+NSString* NSLocalizedString(NSString* k,NSString*){const auto i=table().find(str(k));return i==table().end()?k:ns(i->second);}
+@implementation NSBundle
++ (NSBundle*)mainBundle {static NSBundle* b=[NSBundle new];return b;}
+- (NSString*)localizedStringForKey:(NSString*)k value:(NSString*)v table:(NSString*)t {const auto i=table().find(str(k));return i==table().end()?v:ns(i->second);}
+- (NSString*)pathForResource:(NSString*)n ofType:(NSString*)t {return nil;}
++ (instancetype)bundleWithPath:(NSString*)p {return nil;}
+@end
+@implementation NSFileManager
++ (NSFileManager*)defaultManager {static NSFileManager* m=[NSFileManager new];return m;}
+- (BOOL)fileExistsAtPath:(NSString*)p {struct stat s{};return stat(str(p).c_str(),&s)==0;}
+@end
+NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger,NSUInteger,BOOL){const char* d=std::getenv("FH_DOCUMENTS");return d?@[ns(d)]:@[];}
+@implementation NSDate
++ (NSDate*)date {return [NSDate new];}
+@end
+@implementation NSLocale
++ (instancetype)localeWithLocaleIdentifier:(NSString*)i {return [NSLocale new];}
+@end
+@implementation NSDateFormatter
+- (NSString*)stringFromDate:(NSDate*)d {return @"now";}
+@end
+// Bonjour.
+@interface NSNetService () {@public std::string _name;NSArray* _addresses;std::string _id,_peer;}
+@end
+@implementation NSNetService
+- (NSData*)TXTRecordData {const std::string t=_id+"\n"+_peer;return [NSData dataWithBytes:t.data() length:t.size()];}
+- (NSArray<NSData*>*)addresses {return _addresses;}
+- (NSInteger)port {return 1716;}
+- (NSString*)name {return ns(_name);}
++ (NSDictionary*)dictionaryFromTXTRecordData:(NSData*)d {
+    const std::string t(static_cast<const char*>(d.bytes),d.length);const auto n=t.find('\n');if(n==std::string::npos)return @{};
+    const auto data=[](const std::string& s){return [NSData dataWithBytes:s.data() length:s.size()];};
+    return @{@"id":data(t.substr(0,n)),@"name":data(t.substr(n+1)),@"protocol":data("8")};
+}
+- (void)stop {}
+- (void)resolveWithTimeout:(double)t {}
+@end
+@implementation NSNetServiceBrowser
+- (void)stop {if(kit::network().browser==self)kit::network().searching=false;}
+- (void)searchForServicesOfType:(NSString*)t inDomain:(NSString*)d {auto& n=kit::network();n.browser=self;n.searching=true;++n.searches;}
+@end
+// UIKit.
+CGRect CGRectMake(CGFloat x,CGFloat y,CGFloat w,CGFloat h){return {{x,y},{w,h}};}
+@interface UIView ()
+@property(readwrite,strong) UIWindow* window;
+@end
+@implementation UIView
+- (instancetype)initWithFrame:(CGRect)f {self.frame=f;return self;}
+@end
+@implementation UILabel
+@end
+@implementation UIScreen
++ (UIScreen*)mainScreen {static UIScreen* s=[UIScreen new];return s;}
+- (CGRect)nativeBounds {return CGRectMake(0,0,1080,1920);}
+- (NSInteger)maximumFramesPerSecond {return 60;}
+@end
+@implementation UIWindowScene
+- (UIInterfaceOrientation)interfaceOrientation {return UIInterfaceOrientationLandscapeRight;}
+@end
+@implementation UIWindow
+- (UIScreen*)screen {return UIScreen.mainScreen;}
+- (UIWindowScene*)windowScene {static UIWindowScene* s=[UIWindowScene new];return s;}
+@end
+static bool applicationIsActive=true;
+@implementation UIApplication
++ (UIApplication*)sharedApplication {static UIApplication* a=[UIApplication new];return a;}
+- (NSInteger)applicationState {return applicationIsActive?UIApplicationStateActive:UIApplicationStateActive+100;}
+- (UIBackgroundTaskIdentifier)beginBackgroundTaskWithName:(NSString*)n expirationHandler:(void (^)(void))h {return 7;}
+- (void)endBackgroundTask:(UIBackgroundTaskIdentifier)i {}
+@end
+const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
+@implementation UINavigationItem
+@end
+@interface UIBarButtonItem () {@public __weak id _target;SEL _action;}
+@end
+@implementation UIBarButtonItem
+- (instancetype)initWithBarButtonSystemItem:(NSInteger)i target:(id)t action:(SEL)a {self.title=@"Done";_target=t;_action=a;return self;}
+- (instancetype)initWithTitle:(NSString*)s style:(NSInteger)y target:(id)t action:(SEL)a {self.title=s;_target=t;_action=a;return self;}
+@end
+@interface UIViewController ()
+@property(readwrite,strong) UINavigationController* navigationController; // Let go when the test closes the screen.
+@property(readwrite,strong) UIViewController* presentedViewController;
+@property(readwrite) BOOL isBeingDismissed;
+@end
+@implementation UIViewController {UIView* _v;UINavigationItem* _item;}
+- (void)setView:(UIView*)v {_v=v;}
+- (UIView*)view {if(!_v){_v=[UIView new];[self viewDidLoad];}return _v;}
+- (UINavigationItem*)navigationItem {if(!_item)_item=[UINavigationItem new];return _item;}
+- (void)viewDidLoad {}
+- (void)viewDidAppear:(BOOL)a {}
+- (void)viewWillDisappear:(BOOL)a {}
+- (BOOL)isMovingFromParentViewController {return NO;}
+- (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=nil;}
+- (void)presentViewController:(UIViewController*)v animated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=v;}
+@end
+@implementation UINavigationController {NSMutableArray* _stack;}
+- (NSArray<UIViewController*>*)viewControllers {return _stack;}
+- (UIViewController*)topViewController {return _stack.lastObject;}
+- (void)pushViewController:(UIViewController*)c animated:(BOOL)a {if(!_stack)_stack=[NSMutableArray new];c.navigationController=self;[_stack addObject:c];}
+- (NSArray*)popToViewController:(UIViewController*)c animated:(BOOL)a {while(_stack.count && _stack.lastObject!=c)[_stack removeObject:_stack.lastObject];return @[];}
+@end
+@implementation UITableView
+- (void)reloadData {}
+@end
+@implementation UITableViewController
+- (instancetype)initWithStyle:(UITableViewStyle)s {self.tableView=[UITableView new];return self;}
+@end
+@implementation UITableViewCell {UILabel *_one,*_two;}
+- (instancetype)initWithStyle:(NSInteger)s reuseIdentifier:(NSString*)i {_one=[UILabel new];_two=[UILabel new];return self;}
+- (UILabel*)textLabel {return _one;}
+- (UILabel*)detailTextLabel {return _two;}
+@end
+@implementation UIAlertAction
++ (instancetype)actionWithTitle:(NSString*)t style:(NSInteger)s handler:(void (^)(UIAlertAction*))h {return [UIAlertAction new];}
+@end
+@implementation UIAlertController
++ (instancetype)alertControllerWithTitle:(NSString*)t message:(NSString*)m preferredStyle:(NSInteger)s {return [UIAlertController new];}
+- (void)addAction:(UIAlertAction*)a {}
+@end
+// The keychain.
+#define KEY(name) CFTypeRef name=(__bridge CFTypeRef)@#name;
+KEY(kSecClass) KEY(kSecClassGenericPassword) KEY(kSecAttrService) KEY(kSecAttrAccount) KEY(kSecReturnData) KEY(kSecMatchLimit) KEY(kSecMatchLimitOne)
+KEY(kSecValueData) KEY(kSecReturnAttributes) KEY(kSecAttrAccessGroup) KEY(kSecClassIdentity) KEY(kSecClassCertificate) KEY(kSecReturnRef) KEY(kSecMatchLimitAll) KEY(kSecAttrLabel)
+static NSData* blob(const std::string& s){return [NSData dataWithBytes:s.data() length:s.size()];}
+static CFTypeRef given(id o){return (__bridge_retained CFTypeRef)o;}
+OSStatus SecItemAdd(CFDictionaryRef,CFTypeRef*){return errSecDuplicateItem;}
+OSStatus SecItemCopyMatching(CFDictionaryRef q,CFTypeRef* out) {
+    NSDictionary* query=(__bridge NSDictionary*)q;const std::string kind=str(query[(__bridge id)kSecClass]);auto& k=kit::keychain();
+    if(kind=="kSecClassGenericPassword"){*out=given(@{(__bridge id)kSecAttrAccessGroup:@"TEAM.org.sparkyos.flatheadset"});return errSecSuccess;}
+    if(str(query[(__bridge id)kSecAttrAccessGroup])!="TEAM.org.sparkyos.kdeconnect"){std::fprintf(stderr,"another access group was asked\n");std::abort();}
+    if(kind=="kSecClassIdentity"){++k.reads;if(k.identity==errSecSuccess)*out=given(@[@"identity"]);return k.identity;}
+    if(k.pin!=errSecSuccess)return k.pin;
+    if(str(query[(__bridge id)kSecAttrLabel])!=k.peerId)return errSecItemNotFound;
+    *out=given(blob(k.peerCertificate));return errSecSuccess;
+}
+OSStatus SecIdentityCopyCertificate(SecIdentityRef,SecCertificateRef* c){*c=reinterpret_cast<SecCertificateRef>(given([NSObject new]));return errSecSuccess;}
+OSStatus SecIdentityCopyPrivateKey(SecIdentityRef,SecKeyRef* c){*c=reinterpret_cast<SecKeyRef>(given([NSObject new]));return errSecSuccess;}
+CFDataRef SecCertificateCopyData(SecCertificateRef){return given(blob(kit::keychain().certificate));}
+CFDataRef SecKeyCopyExternalRepresentation(SecKeyRef,CFTypeRef*){return given(blob(kit::keychain().key));}
+void CFRelease(CFTypeRef r){id gone=(__bridge_transfer id)r;(void)gone;}
+namespace kit {
+Keychain& keychain(){static Keychain k;return k;}
+Network& network(){static Network n;return n;}
+void notify(NSString* name){const auto all=observers;for(const auto& o:all)if(o.name==str(name)){@autoreleasepool {send(o.who,o.what,nil);}}turn();}
+void act(UIBarButtonItem* b){@autoreleasepool {send(b->_target,b->_action,b);}turn();}
+NSNetService* service(const std::string& name,const std::string& id,const std::string& peerName,const std::vector<std::string>& addresses) {
+    NSNetService* s=[NSNetService new];s->_name=name;s->_id=id;s->_peer=peerName;NSMutableArray* a=[NSMutableArray new];
+    for(const auto& x:addresses)[a addObject:blob(x)];
+    s->_addresses=a;return s;
+}
+void show(UIViewController* c,UIWindow* w){c.view.window=w;}
+void onTop(UINavigationController* n,UIViewController* c){[n pushViewController:c animated:NO];}
+void going(UIViewController* c,bool d){c.isBeingDismissed=d;}
+void applicationActive(bool a){applicationIsActive=a;}
+}

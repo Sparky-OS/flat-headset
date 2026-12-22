@@ -4,7 +4,6 @@
 "computers" = "Ordinateurs";
 "finding_computers" = "Recherche des ordinateurs avec KDE Connect…";
 "disconnected" = "Déconnecté";
-"pairing_failed" = "Échec de l’association. Vérifiez le réseau local, l’ordinateur et l’association enregistrée.";
 "choose_computer" = "Choisissez un ordinateur à associer.";
 "connecting" = "Connexion…";
 "disconnect" = "Déconnecter";

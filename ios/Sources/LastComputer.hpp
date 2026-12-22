@@ -1,25 +1,32 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <algorithm>
 #include <exception>
+#include <functional>
 #include <optional>
-#include <set>
 #include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 // The computer the phone was last linked to, linked again by itself (row 762i, continuation 16, settled point 1), and what the
-// Computers screen does about it (continuation 17, settled points 1 to 5), apart from UIKit so the host's tests drive the code
-// the app runs. Until continuation 16 it was a variable of the running app, so after iOS had ended the app the list waited for a
+// Computers screen does about it (continuations 17 and 18), apart from UIKit so the host's tests drive the code the app runs. Until continuation 16 it was a variable of the running app, so after iOS had ended the app the list waited for a
 // tap and Catch answered that the computer is not paired.
 // Kept across starts, in the app's own settings (STORE; Computers.mm keeps it in NSUserDefaults): the identity the computer
 // announces (its KDE Connect id) and the name it announced with it, which the status says while it is looked for. Never a
 // password, a pin or a certificate: trust stays KDE Connect's and is read at every link.
-// ComputersScreen decides, from what Computers.mm reports, and Computers.mm (ComputersHands) does it. The rules:
+// ComputersScreen decides, from what Computers.mm reports, and Computers.mm (ComputersHands) does it, each without a condition of
+// its own. The rules:
 //   In view: the screen's view is in a window, no other page is on top of it, and the app was not left. A link by itself begins
 //   only then, because the link reads the screen it is shown on. A computer found at another moment stays in the list.
-//   Each time the screen comes into view (it opens; a page over it closes; the person comes back to the app) the last computer is
-//   looked for, and one already in the list is linked at once. Not while a link lives.
+//   Each time the screen comes into view (it opens; a page over it closes; the person comes back to the app) KDE Connect's
+//   identity is read, the last computer is looked for, and one already in the list is linked at once. Not while a link lives.
+//   Without an identity nothing is looked for. A Catch reads it again; once it is there, the search starts and that Catch waits.
 //   What says that it is looked for ends after LookSeconds, whatever is on top by then.
 //   Catch with no link looks again, and waits: for the computer to be found, or for its link. It says to pair only when there is no
 //   last computer.
+//   Each announcement of a computer is kept with its addresses while the search it was seen in lasts, and a link tries them all.
+//   After a link to the last computer failed, the next announcement of it links it again.
+//   The sentence of a failure stands until the person acts on this screen or a link begins.
 //   The last computer is forgotten when its pairing is gone and for nothing else.
 //   After Disconnect nothing is linked by itself until the screen comes into view again or Catch is pressed.
 namespace flatheadset {
@@ -33,8 +40,10 @@ public:
 };
 // Why a link was refused or ended. PairingGone: the phone holds no pin for the computer, or the computer says that it is not
 // paired or asks to pair. NoIdentity: KDE Connect has no identity on the phone yet. Unreadable: the keychain did not answer.
-// PairingChanged: another pin or identity than the link began with. Viewer: the viewer profile was refused.
-enum class LinkFailure { PairingGone, NoIdentity, Unreadable, PairingChanged, Viewer, Network, Session };
+// PairingChanged: KDE Connect's own identity or its pin of the computer is another than the link began with. OtherIdentity: what
+// answered at the computer's addresses holds another certificate than that pin. Viewer: the viewer profile was refused. Network:
+// nothing answered. Session: a link that was made ended by an error.
+enum class LinkFailure { PairingGone, NoIdentity, Unreadable, PairingChanged, OtherIdentity, Viewer, Network, Session };
 // An exception that knows its kind; any other is what its catcher says it was.
 struct LinkRefusal : std::runtime_error {
     LinkFailure kind;
@@ -43,6 +52,34 @@ struct LinkRefusal : std::runtime_error {
 inline LinkFailure failureOf(const std::exception& error,LinkFailure otherwise) {
     const auto* refusal=dynamic_cast<const LinkRefusal*>(&error);
     return refusal?refusal->kind:otherwise;
+}
+// What the keychain was asked for, and what its answer means (STATUS: Security's OSStatus). Only "no such item" is an identity or a
+// pairing that is not there; any other error is a keychain that did not answer.
+enum class KeychainItem { Identity, Pairing };
+inline constexpr long KeychainSuccess=0,KeychainItemNotFound=-25300; // errSecSuccess, errSecItemNotFound (Computers.mm asserts both).
+inline void requireKeychain(KeychainItem item,long status) {
+    if(status==KeychainSuccess)return;
+    const bool identity=item==KeychainItem::Identity;
+    if(status==KeychainItemNotFound)throw identity?LinkRefusal(LinkFailure::NoIdentity,"KDE Connect has no identity on this phone")
+        :LinkRefusal(LinkFailure::PairingGone,"KDE Connect holds no pairing with this computer");
+    throw LinkRefusal(LinkFailure::Unreadable,std::string(identity?"KDE Connect's identity":"KDE Connect's pairing")+" cannot be read: keychain "+std::to_string(status));
+}
+// The computer is reached at the first of ADDRESSES where CONNECT gives a connection and PROVE does not throw: the pin decides who
+// the computer is, never who announced last. FORGET closes a connection that was not it. Anything that answered with another
+// identity is told when none was the computer; otherwise the last reason, or that nothing answered. Returns early when CANCELED.
+inline void reachComputer(const std::vector<std::string>& addresses,const std::function<bool(const std::string&)>& connect,
+                          const std::function<void()>& prove,const std::function<void()>& forget,const std::function<bool()>& canceled) {
+    std::optional<LinkRefusal> other;std::string reason="No address of the computer answered";
+    for(const auto& address:addresses) {
+        if(canceled())return;
+        if(!connect(address))continue;
+        try {prove();return;}
+        catch(const LinkRefusal& refusal){if(refusal.kind!=LinkFailure::OtherIdentity)throw;other=refusal;}
+        catch(const std::exception& error){reason=error.what();}
+        forget();
+    }
+    if(other)throw *other;
+    throw LinkRefusal(LinkFailure::Network,reason);
 }
 // Looking for the last computer.
 class Relink {
@@ -79,6 +116,9 @@ public:
     void linked(const LastComputer& computer){if(!computer.id.empty())store_.save(computer);}
     // Its pairing was removed, on the phone or by the computer.
     void untrusted(const std::string& id){if(store_.load().id==id)store_.clear();}
+    // It is the one to link, looked for or not.
+    bool isLast(const std::string& id) const {return !id.empty() && store_.load().id==id;}
+    LastComputer last() const {return store_.load();}
     // The person pressed Disconnect, left the app or closed the screen, or the screen says something else that went wrong.
     void stop(){wanted_=catch_=false;}
     // Catch was pressed with no link: true when it waits for the computer looked for.
@@ -88,103 +128,209 @@ private:
     bool wanted_=false,said_=false,catch_=false;
     double until_=0;
 };
-// What the screen's status says. Reason: the sentence of the failure that was just reported, which the glue has.
-enum class Say { Looking, NotFound, Choose, PairFirst, PairInKdeConnect, Reason };
+// What the screen's status says. Viewer: the viewer's own sentence, which the glue has. The others have one sentence each.
+enum class Say { Looking, NotFound, Choose, Connecting, PairFirst, PairInKdeConnect, NoAnswer, NoSearch, OtherIdentity, PairingChanged, Unreadable, Session, Viewer, ViewerLocked };
+inline Say sayOf(LinkFailure kind) {
+    switch(kind) {
+        case LinkFailure::PairingGone: case LinkFailure::NoIdentity:return Say::PairInKdeConnect;
+        case LinkFailure::Unreadable:return Say::Unreadable;
+        case LinkFailure::PairingChanged:return Say::PairingChanged;
+        case LinkFailure::OtherIdentity:return Say::OtherIdentity;
+        case LinkFailure::Viewer:return Say::Viewer;
+        case LinkFailure::Network:return Say::NoAnswer;
+        case LinkFailure::Session:break;
+    }
+    return Say::Session;
+}
 // What the Computers screen does when it is told to (Computers.mm; the test's stand-in).
 struct ComputersHands {
     virtual ~ComputersHands()=default;
-    // COMPUTER: the one looked for or not found. LISTED: there are computers in the list to choose from.
+    // COMPUTER: the one the sentence is about, or empty. LISTED: there are computers in the list to choose from.
     virtual void say(Say what,const LastComputer& computer,bool listed)=0;
     virtual void tickIn(double seconds)=0; // Report tick() that much later, whatever is on top by then.
+    virtual void readIdentity()=0;         // Read KDE Connect's identity and report identityHeld() or noIdentity().
     virtual void search()=0;               // Look for services on the network (again).
-    virtual void link(const std::string& id)=0;
-    virtual void catchDesktop()=0;
+    virtual void listChanged()=0;          // Draw computers() again.
+    virtual void link(const LastComputer& computer,const std::vector<std::string>& addresses)=0; // Try them in this order.
+    virtual void catchDesktop()=0;         // Ask the link that lives for the desktop.
+    virtual void disconnect()=0;           // End the link and report closed().
+    virtual void openViewerMenu()=0;
 };
 class ComputersScreen {
 public:
     ComputersScreen(LastComputerStore& store,ComputersHands& hands):relink_(store),hands_(hands){}
+    // The list, in the order the computers were found.
+    std::vector<LastComputer> computers() const {std::vector<LastComputer> all;for(const auto& c:list_)all.push_back(c.computer);return all;}
     // The screen opened (its view is loaded and not shown yet).
-    void opened(double t){look(t);opening_=true;}
+    void opened(double t){look(t);opening_=true;readIdentity();}
     // Its view is in the window with no page on top: it opened, or the page over it closed.
     void cameIntoView(double t) {
         covered_=false;
         if(away_)return; // iOS lets a page go while the app is left; active() comes.
-        if(!opening_ || !relink_.looking())lookAgain(t);
-        else {hands_.search();linkListed();} // Opened a moment ago: that look goes on.
-        opening_=false;
+        const bool first=opening_;opening_=false;
+        if(!first)readIdentity(); // Read a moment ago as it opened.
+        if(first && relink_.looking()){search();linkListed();} // That look goes on.
+        else lookAgain(t);
     }
-    // Another page is on top of it, or it goes.
-    void covered(){covered_=true;}
+    // Another page is on top of it, or (GONE) the screen itself goes and with it its link.
+    void covered(bool gone){covered_=true;catchAsked_=false;if(gone)hands_.disconnect();}
     // The Home button, another app: the link closes, or, STOPPING, goes on until the computer was told that its session ends.
-    void left(bool stopping){away_=true;stopping_=stopping;relink_.stop();}
-    // The app is active: the person came back, or only an alert or Control Centre went.
+    void left(bool stopping){away_=true;stopping_=stopping;stop();}
+    // The app is active: the person came back, or only an alert (iOS's question about the local network) or Control Centre went.
     void active(double t) {
         const bool back=away_;away_=false;
         if(covered_)return; // cameIntoView() comes when the page on top closes.
-        if(back)lookAgain(t);else hands_.search();
+        if(back){readIdentity();lookAgain(t);}else search();
     }
     // The link is over and the list is empty (the services are looked for anew).
-    void closed(){linked_=stopping_=false;list_.clear();}
+    void closed(){linked_=stopping_=newer_=false;stands_.reset();list_.clear();hands_.listChanged();}
     // The session left behind ended and the computer was told: only now is there no link.
-    void stopped(double t){if(!away_ && !covered_)lookAgain(t);}
+    void stopped(double t){if(inView())lookAgain(t);}
     // The person's Disconnect, or Done.
-    void disconnected(){relink_.stop();}
-    // KDE Connect's identity on the phone could not be read (KIND, whose sentence the glue has): nothing can be linked.
-    void noIdentity(LinkFailure kind){identity_=kind;failed({},kind);}
-    void searchFailed(){failed({},LinkFailure::Network);}
-    // Computer ID is on the network, or no longer.
-    void found(const std::string& id) {
-        list_.insert(id);
-        if(!linked_ && inView() && relink_.found(id)){hands_.link(id);return;}
-        if(!linked_ && !relink_.looking())hands_.say(Say::Choose,{},true);
-    }
-    void lost(const std::string& id){list_.erase(id);}
-    void tapped(const std::string& id){hands_.link(id);}
-    // A link to computer ID began: its thread runs. True: a Catch waited for it.
-    bool linkBegan(const std::string& id){linked_=true;stopping_=false;return relink_.linking(id);}
-    // It proved who it is and is trusted.
-    void linkMade(const LastComputer& computer){relink_.linked(computer);}
-    // It could not begin (another link, if there is one, lives on), or it ended.
-    void linkRefused(const std::string& id,LinkFailure kind){failed(id,kind);}
-    void linkFailed(const std::string& id,LinkFailure kind){linked_=stopping_=false;failed(id,kind);}
-    void catchPressed(double t) {
-        if(linked_ && !stopping_){hands_.catchDesktop();return;}
-        if(identity_){failed({},*identity_);return;}
-        if(const auto last=relink_.looking()) { // The status may have said something else meanwhile.
-            relink_.catchWaits();hands_.say(Say::Looking,*last,!list_.empty());return;
+    void disconnected(){stop();}
+    // KDE Connect's identity on the phone was read. The first time only the search waited for it; after one that was missing the last
+    // computer is looked for, and a Catch that asked for it waits.
+    void identityHeld(double t) {
+        const bool missing=identity_==Held::No,known=identity_==Held::Yes,asked=std::exchange(catchAsked_,false);
+        reading_=false;identity_=Held::Yes;
+        if(known || !inView())return;
+        if(missing && !live()) {
+            stands_.reset();
+            if(!look(t))say(asked?Say::PairFirst:Say::Choose);
+            else if(asked)relink_.catchWaits();
         }
-        if(!look(t)){hands_.say(Say::PairFirst,{},!list_.empty());return;}
-        relink_.catchWaits();hands_.search();linkListed();
+        search();linkListed();
     }
-    void tick(double t){if(const auto gone=relink_.notFound(t))hands_.say(Say::NotFound,*gone,!list_.empty());}
+    // It could not be (KIND): nothing can be linked until it is read again. A link that lives reads it by itself. A keychain that
+    // does not answer once about an identity held before takes nothing away: each link asks it again and tells its answer.
+    void noIdentity(LinkFailure kind) {
+        reading_=false;
+        if(kind==LinkFailure::Unreadable && identity_==Held::Yes)return;
+        catchAsked_=false;identity_=Held::No;
+        if(!live())failed({},sayOf(kind),kind);
+    }
+    void searchFailed(){if(!live())failed({},Say::NoSearch,LinkFailure::Network);}
+    // SERVICE on the network announces COMPUTER at ADDRESSES: a new one, or one known already.
+    void found(const std::string& service,const LastComputer& computer,const std::vector<std::string>& addresses) {
+        const bool empty=list_.empty();
+        auto c=std::find_if(list_.begin(),list_.end(),[&](const Listed& l){return l.computer.id==computer.id;});
+        if(c==list_.end())c=list_.insert(list_.end(),{computer,{}});
+        // The newest first. What an earlier search saw goes once this one sees the computer; what this one saw stays, so nobody
+        // who announces the same identity takes the computer's own addresses away.
+        c->computer.name=computer.name;
+        auto& seen=c->seen;seen.erase(std::remove_if(seen.begin(),seen.end(),[&](const Announcement& a){return a.search!=search_ || (a.service==service && a.addresses==addresses);}),seen.end());
+        seen.insert(seen.begin(),{service,addresses,search_});
+        hands_.listChanged();
+        if(linked_) { // An address the link being made does not know.
+            if(!made_ && !stopping_ && computer.id==linking_)for(const auto& a:addresses)newer_=newer_ || std::find(tried_.begin(),tried_.end(),a)==tried_.end();
+            return;
+        }
+        if(inView() && (relink_.found(computer.id) || computer.id==retry_)){link(computer.id);return;}
+        if(relink_.looking())return;
+        if(!stands_)say(Say::Choose);
+        else if(*stands_==Say::NotFound && empty)say(Say::NotFound,relink_.last()); // With the list to choose from.
+    }
+    // SERVICE is no longer on the network.
+    void lost(const std::string& service) {
+        for(auto& c:list_)c.seen.erase(std::remove_if(c.seen.begin(),c.seen.end(),[&](const Announcement& a){return a.service==service;}),c.seen.end());
+        list_.erase(std::remove_if(list_.begin(),list_.end(),[](const Listed& c){return c.seen.empty();}),list_.end());
+        hands_.listChanged();
+    }
+    void tapped(const std::string& id){stands_.reset();link(id);}
+    // A link to computer ID began: its thread runs. A Catch that waited for it is done on it.
+    void linkBegan(const std::string& id) {
+        const bool waited=relink_.linking(id);
+        linked_=true;stopping_=made_=newer_=false;linking_=id;retry_.clear();stands_.reset();
+        catchOnLink_=waited || std::exchange(catchAgain_,false);
+        say(Say::Connecting);
+        if(catchOnLink_)hands_.catchDesktop();
+    }
+    // It proved who it is and is trusted.
+    void linkMade(const LastComputer& computer){made_=true;catchOnLink_=false;relink_.linked(computer);}
+    // It could not begin (another link, if there is one, lives on), or it ended.
+    void linkRefused(const std::string& id,LinkFailure kind){catchAgain_=false;failed(id,sayOf(kind),kind);}
+    void linkFailed(const std::string& id,LinkFailure kind) {
+        const bool newer=std::exchange(newer_,false);
+        linked_=stopping_=false;
+        // The computer announced another address meanwhile: that one is tried before anything is said.
+        if(newer && inView() && (kind==LinkFailure::Network || kind==LinkFailure::OtherIdentity)){catchAgain_=catchOnLink_;if(link(id))return;}
+        catchAgain_=false;
+        failed(id,sayOf(kind),kind);
+    }
+    void catchPressed(double t) {
+        if(live()){catchOnLink_=!made_;hands_.catchDesktop();return;}
+        stands_.reset();
+        if(identity_==Held::No){catchAsked_=true;readIdentity();return;} // Its answer is this Catch's.
+        if(const auto last=relink_.looking()) { // The status may have said something else meanwhile.
+            relink_.catchWaits();say(Say::Looking,*last);return;
+        }
+        if(!look(t)){say(Say::PairFirst);return;}
+        relink_.catchWaits();search();linkListed();
+    }
+    // The viewer is the link's, so its menu opens only without one.
+    void viewerPressed() {
+        if(linked_){say(Say::ViewerLocked);return;}
+        if(stands_)say(Say::Choose);
+        hands_.openViewerMenu();
+    }
+    void tick(double t){if(const auto gone=relink_.notFound(t))say(Say::NotFound,*gone);}
 private:
+    struct Announcement { std::string service;std::vector<std::string> addresses;long search; };
+    struct Listed { LastComputer computer;std::vector<Announcement> seen; };
+    enum class Held { Unknown, Yes, No };
     Relink relink_;
     ComputersHands& hands_;
-    std::set<std::string> list_;
-    std::optional<LinkFailure> identity_;
-    // LINKED: a link's thread runs. STOPPING: the one the app was left with, which only ends its session.
-    bool opening_=false,covered_=true,away_=false,linked_=false,stopping_=false;
+    std::vector<Listed> list_;
+    Held identity_=Held::Unknown;
+    std::optional<Say> stands_; // The sentence of a failure, until the person acts.
+    // LINKING, TRIED: the computer of the link that lives or lived last, and its addresses. RETRY: the last computer, whose link failed.
+    std::string linking_,retry_;
+    std::vector<std::string> tried_;
+    long search_=0;
+    // LINKED: a link's thread runs. MADE: it proved itself. STOPPING: the one the app was left with, which only ends its session.
+    // NEWER: its computer announced an address it does not know. CATCHASKED: a Catch waits for the identity. CATCHONLINK: one was
+    // given to a link not made yet; CATCHAGAIN: the link begun next takes it over.
+    bool opening_=false,covered_=true,away_=false,linked_=false,made_=false,stopping_=false,reading_=false,newer_=false;
+    bool catchAsked_=false,catchOnLink_=false,catchAgain_=false;
     bool inView() const {return !covered_ && !away_;}
+    bool live() const {return linked_ && !stopping_;}
+    void say(Say what,const LastComputer& computer={}) {
+        const bool failure=what!=Say::Looking && what!=Say::Choose && what!=Say::Connecting && what!=Say::ViewerLocked;
+        stands_=failure?std::optional<Say>(what):std::nullopt;
+        hands_.say(what,computer,!list_.empty());
+    }
+    void readIdentity(){if(reading_)return;reading_=true;hands_.readIdentity();}
+    void search(){if(identity_==Held::Yes && inView()){++search_;hands_.search();}}
+    void stop(){relink_.stop();retry_.clear();catchAsked_=catchAgain_=false;}
     bool look(double t) {
-        const auto last=identity_?std::nullopt:relink_.look(t);
+        const auto last=identity_==Held::No?std::nullopt:relink_.look(t);
         if(!last)return false;
-        hands_.say(Say::Looking,*last,!list_.empty());hands_.tickIn(Relink::LookSeconds+0.1);
+        say(Say::Looking,*last);hands_.tickIn(Relink::LookSeconds+0.1);
         return true;
     }
     void lookAgain(double t) {
-        const bool looks=(!linked_ || stopping_) && look(t);
-        hands_.search();
+        stands_.reset();
+        const bool looks=!live() && look(t);
+        search();
         if(looks)linkListed();
     }
     // The one looked for is in the list already.
-    void linkListed() {
-        const auto last=relink_.looking();
-        if(last && !linked_ && list_.count(last->id))hands_.link(last->id);
+    void linkListed(){if(const auto last=relink_.looking();last && !linked_)link(last->id);}
+    // False: it is no longer in the list.
+    bool link(const std::string& id) {
+        const auto c=std::find_if(list_.begin(),list_.end(),[&](const Listed& l){return l.computer.id==id;});
+        if(c==list_.end())return false;
+        std::vector<std::string> addresses;
+        for(const auto& a:c->seen)for(const auto& address:a.addresses)if(std::find(addresses.begin(),addresses.end(),address)==addresses.end())addresses.push_back(address);
+        const LastComputer computer=c->computer;tried_=addresses;
+        hands_.link(computer,addresses);return true;
     }
-    void failed(const std::string& id,LinkFailure kind) {
-        relink_.stop();
+    void failed(const std::string& id,Say what,LinkFailure kind) {
+        const auto c=std::find_if(list_.begin(),list_.end(),[&](const Listed& l){return l.computer.id==id;});
+        const bool computers=kind==LinkFailure::Network || kind==LinkFailure::OtherIdentity || kind==LinkFailure::PairingChanged || kind==LinkFailure::Session;
+        relink_.stop();retry_=computers && relink_.isLast(id)?id:std::string();
         if(kind==LinkFailure::PairingGone)relink_.untrusted(id);
-        hands_.say(kind==LinkFailure::PairingGone || kind==LinkFailure::NoIdentity?Say::PairInKdeConnect:Say::Reason,{},!list_.empty());
+        say(what,c==list_.end()?LastComputer{id,id}:c->computer);
     }
 };
 }
