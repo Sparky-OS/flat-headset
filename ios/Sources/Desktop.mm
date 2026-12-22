@@ -58,6 +58,7 @@ NSString* noticeText(osd::Notice notice) {
         case osd::Notice::BarHoldNotSeen:return FHText(@"osd_bar_hold_not_seen");
         case osd::Notice::BarUpNotSeen:return FHText(@"osd_bar_up_not_seen");
         case osd::Notice::BarDownNotSeen:return FHText(@"osd_bar_down_not_seen");
+        case osd::Notice::MakeRoom:return FHText(@"osd_make_room");
         case osd::Notice::None:break;
     }
     return nil;

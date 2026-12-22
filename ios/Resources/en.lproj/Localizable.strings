@@ -152,5 +152,6 @@
 "osd_down_not_seen" = "At zero volume, volume down is not seen. Two presses of volume up clear this notice and also work the menu.";
 "osd_down_hold_not_seen" = "Near zero volume, a hold of volume down is a press. Presses of volume up clear this notice and work the menu.";
 "osd_bar_hold_not_seen" = "The volume is too low for holding to go back here. A controller can; the menu closes itself after 5 seconds.";
-"osd_bar_up_not_seen" = "At full volume, volume up is not seen. Hold volume down, press it 4 times, open Brightness. Controllers work.";
+"osd_bar_up_not_seen" = "At full volume, volume up is not seen. Hold volume down for a second, then open Brightness. Controllers work.";
+"osd_make_room" = "Too little room for volume up on the bar. Press volume down until this text is gone, then open Brightness.";
 "osd_bar_down_not_seen" = "At zero volume, volume down is not seen. Volume up raises the bar and makes room. Controllers work.";

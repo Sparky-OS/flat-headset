@@ -58,7 +58,8 @@
 // two steps below it, a press of up is seen and a hold is not (a hold is seen only through its second step); the same at
 // the bottom. Said from the start with the step the code judges by (one sixteenth until the phone's is learned). The brightness
 // page has its own (continuation 15, settled point 1): the hold that opens it usually fills the volume, and a press of up is
-// then not seen there; at the bottom a press of down is not, nor its hold.
+// then not seen there; at the bottom a press of down is not, nor its hold. After a hold of down went back from the full bar the
+// main page says while there is too little room to open the bar again and raise it (continuation 17, settled point 6): RoomSteps.
 namespace flatheadset::osd {
 // The repeat of a held volume button, as windows after the step before: the first repeat, then each next one. A next
 // one has no earliest: his phone delivered repeats 3 ms and 17 ms apart (two changes in one turn of its run loop).
@@ -124,6 +125,12 @@ inline constexpr double SameStep=0.002;
 // so a repeat stamped inside the window is never taken for a new touch (round 9; ours, not measured: one and a half of the
 // menu timer's 30 Hz periods). A press is told that much later.
 inline constexpr double DeliveryMargin=0.05;
+// How many steps below the top the volume must be for the hold of up that opens the brightness page to leave two presses of up
+// (continuation 17, settled point 6): the steps of a hold that acts at HoldSeconds (and up to a turn of the menu's 30 Hz timer
+// later) and is let go LETGO after the page shows, its first repeat as early as it may come, and two more. LETGO is round 16's
+// figure, ours and not measured on a person; who holds on longer fills the volume again, and the page says so again. On a phone with fewer steps than that in all, one step above the bottom is all the room there is.
+inline constexpr double LetGo=0.3;
+inline constexpr long RoomSteps=2+2+static_cast<long>((HoldSeconds+1.0/30+LetGo-VolumeRepeat.firstEarliest)/MeasuredRepeatCadence);
 class VolumeKeys {
 public:
     using Log=std::function<void(const std::string&)>;
@@ -245,7 +252,7 @@ private:
     Log log_;
     RepeatTiming timing_;
     bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false,provisional_=false,clicks_=false,maybe_=false;
-    bool seen_=false,endSeen_=false,firstDropped_=false;
+    bool seen_=false,endSeen_=false,firstDropped_=false,room_=false; // ROOM: the bar was seen at full volume since the menu opened, and there was not room enough since.
     double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,repeatAfter_=-1,start_=0,last_=0,seenAt_=0;
     long steps_=0;
     Key key_=Key::Up,seenKey_=Key::Up;
@@ -355,8 +362,18 @@ private:
         say(std::string("volume: a touch of ")+name(key_)+" not yet told is dropped ("+why+")");
         menu_.cancel(Way::Volume,key_);
     }
+    // Where the mark will be once the touch now going on is told, if it is presses: as it is, or one further.
+    bool brightnessNext() const {
+        const bool one=active_ && taken_ && !clicks_ && !repeated_;
+        return (menu_.view().marked==Entry::Brightness)!=one;
+    }
     void update() {
         Notice n=Notice::None;
+        // Told by the volume, so it goes with the press that made the room, not half a second later when that press is told.
+        const Page page=menu_.view().page;
+        if(page==Page::Closed)room_=false;
+        if(page==Page::Brightness && known_ && volume_>1-1e-6)room_=true;
+        if(page==Page::Main && 1-volume_>=std::min(RoomSteps*step_,1-step_)-1e-6 && brightnessNext())room_=false;
         if(known_) {
             // Room for two steps, the least a hold is seen with, of the step the code judges by. On the brightness page a
             // hold is its third step, so a hold of down needs three (continuation 13, settled point 2) and has a notice of its
@@ -364,6 +381,7 @@ private:
             // press that is not seen is said there too, at both ends (continuation 15, settled point 1).
             const double up=1.0-volume_,down=volume_,hold=2*step_-1e-6;
             if(menu_.view().page==Page::Brightness)n=up<1e-6?Notice::BarUpNotSeen:down<1e-6?Notice::BarDownNotSeen:down<3*step_-1e-6?Notice::BarHoldNotSeen:Notice::None;
+            else if(page==Page::Main && room_)n=Notice::MakeRoom;
             else if(up<1e-6)n=Notice::UpNotSeen;
             else if(up<hold)n=Notice::UpHoldNotSeen;
             else if(down<1e-6)n=Notice::DownNotSeen;
@@ -379,6 +397,7 @@ private:
             case Notice::DownHoldNotSeen:say("volume: a hold of down is not seen near the bottom of the volume, only a press");break;
             case Notice::BarHoldNotSeen:say("volume: a hold of down is not seen this near the bottom of the volume on the brightness page, so it cannot go back");break;
             case Notice::BarUpNotSeen:say("volume: up is not seen at the top of the volume, on the brightness page");break;
+            case Notice::MakeRoom:say("volume: too little room below the top to open the brightness page and raise it; presses of down make it");break;
             case Notice::BarDownNotSeen:say("volume: down is not seen at the bottom of the volume, on the brightness page, so a hold cannot go back");break;
         }
         menu_.setNotice(n);

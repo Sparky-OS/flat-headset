@@ -18,20 +18,30 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('catalogs', ROOT / 'Tools/check_localizations.py')
 catalogs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalogs)
-# Row 762i, continuation 16, settled point 1: the Computers screen uses the remembered computer where last-computer-test's
-# stand-in for it does. No phone runs here, so this only holds the calls to their places in the source.
+# Row 762i, continuation 17, settled point 5: every decision about the computer last linked is ComputersScreen's, which
+# last-computer-test runs. No phone runs here, so this holds the rest: Computers.mm reports each event once, from the method
+# where it happens. Every report that is not so is said, not only the first.
 computers=(ROOT/'Sources/Computers.mm').read_text()
-def method(name):
-    start=computers.index('\n- (void)'+name);end=computers.find('\n- (',start+5)
-    return computers[start:end if end>0 else None]
-for name,call in (('viewDidLoad','[self lookForLast]'),('becameActive','[self lookForLast]'),('lookForLast','relink().look('),
-                  ('lookForLast','relink().notFound('),('link:','relink().linking(peerId)'),('link:','relink().linked({peerId,peerName})'),
-                  ('link:','relink().untrusted(peerId)'),('link:','if(catchWaited)[self catchDesktop]'),('catchDesktop','relink().catchWaits()'),
-                  ('leftApp','relink().stop()'),('disconnectPressed','relink().stop()'),('netServiceDidResolveAddress:','relink().found(')):
-    assert call in method(name),(name,call)
+methods={}
+for part in re.split(r'\n(?=- \()',computers[computers.index('\n@implementation FHComputersController'):]):
+    signature=part.split('{',1)[0]
+    methods[''.join(re.findall(r'(\w+:)\(',signature)) or re.sub(r'^- \([^)]*\)','',signature).strip()]=part
+events={'opened':'viewDidLoad','cameIntoView':'viewDidAppear:','covered':'viewWillDisappear:','left':'leftApp','active':'becameActive','closed':'disconnect',
+        'stopped':'leftLinkClosed','disconnected':'disconnectPressed','noIdentity':'identityMissing:because:','searchFailed':'netServiceBrowser:didNotSearch:',
+        'found':'netServiceDidResolveAddress:','lost':'netServiceBrowser:didRemoveService:moreComing:','tapped':'tableView:didSelectRowAtIndexPath:',
+        'linkBegan':'link:','linkMade':'link:','linkRefused':'refused:kind:because:','linkFailed':'link:','catchPressed':'catchDesktop','tick':'tickIn:'}
+wrong=[]
+for event,name in events.items():
+    call='_screen->'+event+'(';times=computers.count(call)
+    if times!=1 or call not in methods.get(name,''):
+        wrong.append(event);print(f'FAIL: the Computers screen reports "{event}" once, from "{name}": {times} times, '+(', '.join(n for n,m in methods.items() if call in m) or 'nowhere'))
+public=re.search(r'class ComputersScreen \{\npublic:\n(.*?)\nprivate:',(ROOT/'Sources/LastComputer.hpp').read_text(),re.S)
+unlisted=set(re.findall(r'^    (?:void|bool) (\w+)\(',public.group(1),re.M))^set(events) if public else {'ComputersScreen'}
+if unlisted:wrong.append('events');print('FAIL: the events of ComputersScreen are the ones held here: '+', '.join(sorted(unlisted)))
 kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
 assert set(re.findall(r'@"([a-z.]+)"',kept))=={'computer.last.id','computer.last.name'},kept
-print('PASS: the Computers screen looks for the computer last linked where the test\'s stand-in does, and keeps its identity and name alone')
+assert not wrong,'reported otherwise: '+', '.join(wrong)
+print('PASS: the Computers screen reports each event once, from the method where it happens, and keeps the last computer\'s identity and name alone')
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     shutil.copytree(ROOT / 'Resources', root / 'Resources')

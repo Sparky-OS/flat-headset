@@ -95,6 +95,8 @@ struct NSFastEnumerationState;
 - (void)addObject:(ObjectType)object;
 - (void)removeObject:(ObjectType)object;
 - (void)removeAllObjects;
+- (NSArray<ObjectType>*)objectsAtIndexes:(NSIndexSet*)indexes;
+- (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
 - (void)removeObjectsAtIndexes:(NSIndexSet*)indexes;
 - (NSIndexSet*)indexesOfObjectsPassingTest:(BOOL (^)(ObjectType, NSUInteger, BOOL*))predicate;
 @end
