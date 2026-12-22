@@ -8,9 +8,14 @@ permissions:
   contents: read
 jobs:
   iphone:
-    runs-on: macos-15
+    # The host tests gate the app's compile on both architectures, so they run
+    # where hosted runners are plentiful. On 2026-12-22 the Apple-silicon pool
+    # cancelled this job five times in a row ("not acquired by Runner of type
+    # hosted"), and every compile of the app was skipped with it.
+    runs-on: macos-15-intel
     timeout-minutes: 20
     env:
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       FLAT_HEADSET_IOS_MIN: '16.0'
       PYTHONDONTWRITEBYTECODE: '1'
     steps:
