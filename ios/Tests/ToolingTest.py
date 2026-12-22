@@ -91,8 +91,17 @@ with tempfile.TemporaryDirectory() as scratch:
         assert 'stereopose_reconnect' in str(error) and 'Catch' in str(error), error
     else:
         raise AssertionError('A reconnect sentence that names no button of this phone was accepted')
+    # Continuation 15, settled point 2: and this mode's own entry; a plain start is the Flat Headset mode.
     shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
-    print('PASS: the reconnect sentence may differ from the Android arm\'s and must name this phone\'s button')
+    english.write_text(english.read_text().replace('press and hold its icon, choose iStereoVR and press Catch.";', 'open it again and press Catch.";'))
+    try:
+        catalogs.check(root)
+    except ValueError as error:
+        assert 'stereopose_reconnect' in str(error) and 'iStereoVR' in str(error), error
+    else:
+        raise AssertionError('A reconnect sentence that does not name the tracked mode\'s entry was accepted')
+    shutil.rmtree(root / 'Resources'); shutil.copytree(ROOT / 'Resources', root / 'Resources')
+    print('PASS: the reconnect sentence may differ from the Android arm\'s and must name this phone\'s button and the tracked mode\'s entry')
     missing_key = {key: value for key, value in catalogs.SHARED_WITH_ANDROID.items() if key != 'stereopose_pc_missing'}
     write_android(missing_key)
     try:

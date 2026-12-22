@@ -47,10 +47,10 @@ int main() {
     // labels' hidden state for each status, a status that comes before the view has loaded (finding 5), and a real row.
     {
         struct Labels : flatheadset::PoseBand::Labels {
-            StatusText text=StatusText::Pending;bool quiet=false,recovery=false,cancelled=false,alone=false;int shown=0;
+            StatusText text=StatusText::Pending;bool quiet=false,cancelled=false,alone=false;Recovery recovery=Recovery::None;int shown=0;
             void show(StatusText t,std::uint16_t,std::uint16_t) override {text=t;++shown;}
             void setQuiet(bool q) override {quiet=q;}
-            void setRecovery(bool said) override {recovery=said;}
+            void setRecovery(Recovery what) override {recovery=what;}
             void setCancelled(bool said,bool a) override {cancelled=said;alone=a;}
         };
         {
@@ -119,22 +119,27 @@ int main() {
                 screen.answer=Answer::Closed;press(menu,Key::Up,t);hold(menu,Key::Up,t);
                 check(menu.view().refused && menu.view().line==static_cast<unsigned>(StatusText::Stopped),"refused while the band still reads active: \"Head tracking stopped\", not active");
             }
-            // Continuation 13, settled point 5, and continuation 14, point 8: each state from which only a new session brings head
-            // tracking back is followed by what the person does; no other is. One row for each the pose client ends with
-            // (Pose.cpp) or the computer sends (KRdp's Session::fail, any reason).
-            const std::tuple<State,Reason,const char*> over[]={{State::Error,Reason::InvalidMessage,"a malformed message, or the channel failed (4/9)"},
-                {State::Error,Reason::UnsupportedVersion,"another version of the pose channel (4/2)"},{State::Error,Reason::NoSensor,"the computer: no sensor it can use (4/1)"},
-                {State::Error,Reason::PermissionDenied,"the computer: head tracking not permitted (4/3)"},{State::Error,Reason::TimingUnavailable,"the computer: no clock exchange (4/7)"},
-                {State::Error,Reason::PeerDisconnected,"no Active within 5 s (4/11)"},{State::Unavailable,Reason::NoSensor,"the sensor asked for is not there or does not start (3/1)"},
-                {State::Stopped,Reason::PeerDisconnected,"the channel closed or a write failed (5/11)"},{State::Stopped,Reason::None,"the computer stopped head tracking (5/0)"},
-                {State::Stopped,Reason::TrackerUnavailable,"a refusal before the stream was selected (told as 5/6)"}};
-            for(const auto& [state,reason,what]:over) {
+            // Continuation 13, settled point 5, continuation 14, point 8, and continuation 15, point 2: what follows each state from
+            // which only a new session could bring head tracking back is what is true for that end. A new session, by the acts that
+            // end in this mode, for an end that a new session can undo; an update for another version; nothing for a sensor that is
+            // missing or a permission the computer refuses, which no act of the person's on this phone or there changes. One row for
+            // each the pose client ends with (Pose.cpp) or the computer sends (KRdp's Session::fail, any reason).
+            const auto word=[](Recovery r){return r==Recovery::NewSession?"leave, open again, Catch":r==Recovery::Update?"an update is needed":"nothing more";};
+            const std::tuple<State,Reason,Recovery,const char*> over[]={{State::Error,Reason::InvalidMessage,Recovery::NewSession,"a malformed message, or the channel failed (4/9)"},
+                {State::Error,Reason::UnsupportedVersion,Recovery::Update,"another version of the pose channel (4/2)"},{State::Error,Reason::NoSensor,Recovery::None,"the computer: no sensor it can use (4/1)"},
+                {State::Error,Reason::PermissionDenied,Recovery::None,"the computer: head tracking not permitted (4/3)"},{State::Error,Reason::TimingUnavailable,Recovery::NewSession,"the computer: no clock exchange (4/7)"},
+                {State::Error,Reason::PeerDisconnected,Recovery::NewSession,"no Active within 5 s (4/11)"},{State::Error,Reason::None,Recovery::NewSession,"an error with no reason (4/0)"},
+                {State::Unavailable,Reason::NoSensor,Recovery::None,"the sensor asked for is not there or does not start (3/1)"},
+                {State::Stopped,Reason::PeerDisconnected,Recovery::NewSession,"the channel closed or a write failed (5/11)"},{State::Stopped,Reason::None,Recovery::NewSession,"the computer stopped head tracking (5/0)"},
+                {State::Stopped,Reason::TrackerUnavailable,Recovery::NewSession,"a refusal before the stream was selected (told as 5/6)"},
+                {State::Stopped,Reason::UnsupportedVersion,Recovery::Update,"the same, for another version (told as 5/2)"},{State::Stopped,Reason::PermissionDenied,Recovery::None,"the same, not permitted (told as 5/3)"}};
+            for(const auto& [state,reason,what,why]:over) {
                 flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(State::Active,Reason::None,15,60);band.status(state,reason,15,60);
-                check(!labels.quiet && labels.recovery,std::string(what)+": the band says how to get head tracking back");
+                check(!labels.quiet && labels.recovery==what,std::string(why)+": the band says "+word(what)+" (got: "+word(labels.recovery)+")");
             }
             const std::pair<State,Reason> on[]={{State::Pending,Reason::None},{State::Active,Reason::None},{State::Paused,Reason::None},{State::Unavailable,Reason::None},{State::Unavailable,Reason::TrackerUnavailable},
                 {State::Paused,Reason::StaleInput},{State::Unavailable,Reason::StaleInput},{State::Pending,Reason::SensorRestarted},{State::Unavailable,Reason::PeerDisconnected}};
-            bool none=true;for(const auto& [state,reason]:on){flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(state,reason,15,60);none=none && !labels.recovery;}
+            bool none=true;for(const auto& [state,reason]:on){flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(state,reason,15,60);none=none && labels.recovery==Recovery::None;}
             check(none,"no state from which head tracking comes back by itself, nor the session's own end, says it");
             {
                 // Continuation 14, settled point 10: a recenter cancelled by the computer's 3/6: said for 5 s, also when the
@@ -147,9 +152,17 @@ int main() {
                 band.status(State::Active,Reason::None,15,60);band.tick(14.9);
                 check(!labels.quiet && labels.cancelled && labels.alone,"the receiver back at once: still said 4.9 s later");
                 band.status(State::Stopped,Reason::PeerDisconnected,15,60);
-                check(labels.cancelled && !labels.alone && labels.text==StatusText::Stopped && labels.recovery,"another state meanwhile: both said");
+                check(labels.cancelled && !labels.alone && labels.text==StatusText::Stopped && labels.recovery==Recovery::NewSession,"another state meanwhile: both said");
                 band.status(State::Active,Reason::None,15,60);band.tick(15);
                 check(labels.quiet && !labels.cancelled,"5 s after: quiet again");
+            }
+            {
+                // Continuation 15, settled point 7: one sentence once. The band says the volume's line unless the open menu shows it.
+                using namespace flatheadset::osd;bool ok=true;
+                for(const Page page:{Page::Closed,Page::Main,Page::Brightness})for(const Notice n:{Notice::None,Notice::UpNotSeen,Notice::UpHoldNotSeen,Notice::DownNotSeen,Notice::DownHoldNotSeen,Notice::BarHoldNotSeen,Notice::BarUpNotSeen,Notice::BarDownNotSeen}) {
+                    View v;v.page=page;v.notice=n;ok=ok && bandSaysVolume(v)==(page==Page::Closed || n==Notice::None);
+                }
+                check(ok,"the open menu shows a notice: the band leaves its volume line out; closed, or without a notice: the band says it");
             }
             check(statusText(State::Unavailable,Reason::PeerDisconnected)==StatusText::Disconnected && statusText(State::Error,Reason::PeerDisconnected)==StatusText::Stopped
                   && statusText(State::Stopped,Reason::PeerDisconnected)==StatusText::Stopped,"\"PC disconnected\" only for the RDP session's end (3/11); 4/11 and 5/11 say \"Head tracking stopped\"");

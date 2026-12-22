@@ -47,7 +47,8 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     return [NSString stringWithFormat:format,static_cast<int>(rate)];
 }
 // What the volume buttons cannot press now (VolumeKeys.hpp; round 9, settled point 3: at an end the button is not seen,
-// near it a hold is not), with what to press; nil when both are seen. The menu's strip and the band say the same.
+// near it a hold is not), with what to press; nil when both are seen. Said once: in the menu's strip while it is open, by the
+// band otherwise (osd::bandSaysVolume).
 NSString* noticeText(osd::Notice notice) {
     switch(notice) {
         case osd::Notice::UpNotSeen:return FHText(@"osd_up_not_seen");
@@ -55,6 +56,8 @@ NSString* noticeText(osd::Notice notice) {
         case osd::Notice::DownNotSeen:return FHText(@"osd_down_not_seen");
         case osd::Notice::DownHoldNotSeen:return FHText(@"osd_down_hold_not_seen");
         case osd::Notice::BarHoldNotSeen:return FHText(@"osd_bar_hold_not_seen");
+        case osd::Notice::BarUpNotSeen:return FHText(@"osd_bar_up_not_seen");
+        case osd::Notice::BarDownNotSeen:return FHText(@"osd_bar_down_not_seen");
         case osd::Notice::None:break;
     }
     return nil;
@@ -214,7 +217,7 @@ private:
 // line (round 8) is where the person first meets the menu, whenever the band speaks: the volume buttons open it and the
 // phone's volume changes with each press (iOS's rule), or, when the app cannot read the volume, that the buttons cannot
 // open it. Round 9 (settled point 3): when the volume stands where a button or its hold is not seen, the line says that
-// instead, with what to press, from the start of the session on.
+// instead, with what to press, from the start of the session on; not while the open menu says it (osd::bandSaysVolume).
 class EyePairLabels final : public PoseBand::Labels {
 public:
     explicit EyePairLabels(FHEyePair* pair):pair_(pair){}
@@ -222,27 +225,35 @@ public:
         text_=text;source_=source;rate_=rate;shown_=true;draw();
     }
     void setQuiet(bool quiet) override {pair_.quiet=quiet;}
-    void setRecovery(bool said) override {if(said==recovery_)return;recovery_=said;draw();}
+    void setRecovery(pose::Recovery what) override {if(what==recovery_)return;recovery_=what;draw();}
     void setCancelled(bool said,bool alone) override {if(said==cancelled_ && alone==alone_)return;cancelled_=said;alone_=alone;draw();}
     void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
-    void setNotice(osd::Notice notice){if(notice==notice_)return;notice_=notice;if(shown_)draw();}
+    void setMenu(const osd::View& view) {
+        const bool says=osd::bandSaysVolume(view);
+        if(view.notice==notice_ && says==says_)return;
+        notice_=view.notice;says_=says;if(shown_)draw();
+    }
 private:
     NSString* volumeLine() const {
         if(!readable_)return FHText(@"osd_volume_unreadable");
         if(NSString* notice=noticeText(notice_))return notice;
         return FHText(@"osd_volume_band");
     }
-    // The state (continuation 14, settled points 7 and 8: followed by what brings head tracking back, when only a new session
-    // does), the source, the volume line; first a cancelled recenter's reason (point 10), alone while head tracking works.
+    // The state (continuation 14, settled points 7 and 8, and continuation 15, points 2 and 7: followed by what brings head
+    // tracking back, for the ends where something does), the source, the volume line unless the open menu says it; first a
+    // cancelled recenter's reason (point 10), alone while head tracking works.
     void draw() {
         if(cancelled_ && alone_){pair_.text=poseText(pose::StatusText::PcMissing);return;}
         NSString* state=poseText(text_);
-        if(recovery_)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
+        if(recovery_==pose::Recovery::NewSession)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
+        if(recovery_==pose::Recovery::Update)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_update")];
         if(cancelled_)state=[NSString stringWithFormat:@"%@\n%@",poseText(pose::StatusText::PcMissing),state];
-        pair_.text=[NSString stringWithFormat:@"%@\n%@\n%@",state,poseSource(source_,rate_),volumeLine()];
+        NSString* band=[NSString stringWithFormat:@"%@\n%@",state,poseSource(source_,rate_)];
+        if(says_)band=[NSString stringWithFormat:@"%@\n%@",band,volumeLine()];
+        pair_.text=band;
     }
     __weak FHEyePair* pair_;
-    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,recovery_=false,cancelled_=false,alone_=false;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;
     osd::Notice notice_=osd::Notice::None;
 };
 // Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
@@ -413,7 +424,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     [self.view addSubview:_menuPair];
     EyePairLabels* labels=_bandLabels.get();
     __weak FHDesktopController* back=self;
-    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,&_bandModel,[labels](const osd::View& view){labels->setNotice(view.notice);},[back]{[back stopDesktop];});
+    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,&_bandModel,[labels](const osd::View& view){labels->setMenu(view);},[back]{[back stopDesktop];});
     _menu.attach(_menuScreen.get());
     _menuKeys=std::make_unique<osd::Controller>(_menu);
     _volumeKeys=std::make_unique<osd::VolumeKeys>(_menu,[](const std::string& line){SessionLog::shared().write(line);});

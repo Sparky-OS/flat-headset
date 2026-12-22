@@ -7,10 +7,12 @@
 // iStereoVR's band, apart from UIKit so the host's tests drive the code the app runs (round 4, findings 4 and 5).
 // The view behind it is two labels, one in each eye (Desktop.mm's FHEyePair), reached through Labels.
 namespace flatheadset {
-// Every state from which only a new session brings head tracking back (pose::endsHeadTracking) is followed by what the person
-// does on this phone: leave the app, open it again, press Catch (continuation 13, settled point 5, for "Head tracking stopped";
-// continuation 14, points 7 and 8, for each of them, with this phone's own acts: no control ends a session from inside it
-// but leaving the app, which returns to the page whose button is Catch). The computer opens the pose channel once per desktop
+// A state from which only a new session brings head tracking back is followed by what the person does on this phone, where a new
+// session does bring it back (pose::recovery; continuation 13, settled point 5, for "Head tracking stopped"; continuation 14,
+// points 7 and 8, for each ended state; continuation 15, point 2, by the kind of end). The acts are the ones that end in this
+// mode also when iOS ended the app meanwhile: leave the app (no other control ends a session from inside it), press and hold its
+// icon and choose iStereoVR (a plain start opens the first screen, whose Computers is the Flat Headset mode), press Catch.
+// Another version says that an update is needed; a missing sensor and a refused permission say nothing more. The computer opens the pose channel once per desktop
 // session: KRdp makes its Channel object only when there is none (RdpConnection.cpp 585-587), Channel::close() closes the
 // handle and keeps the object (Channel.cpp 48-56), and the object goes only with the session (672; order762b at 156a422b).
 class PoseBand {
@@ -23,8 +25,8 @@ public:
         // Nothing drawn while tracking works (row 1090, "In the final version no texts ok?"). The band takes no touch since
         // round 8: the menu recenters (settled point 6 of continuation 8).
         virtual void setQuiet(bool quiet)=0;
-        // After the state's text, what brings head tracking back (above).
-        virtual void setRecovery(bool said)=0;
+        // After the state's text, what brings head tracking back, by the kind of end (above).
+        virtual void setRecovery(pose::Recovery what)=0;
         // Before the rest, "PC pose receiver unavailable": a recenter was cancelled (recenterCancelled below). ALONE: head
         // tracking works again meanwhile, so nothing else is drawn.
         virtual void setCancelled(bool said,bool alone)=0;
@@ -75,7 +77,7 @@ private:
         const auto text=pose::statusText(state_,reason_);
         const bool cancelled=cancelled_ && text!=pose::StatusText::PcMissing; // The state's own sentence is the same.
         labels_->show(text,source_,rate_);
-        labels_->setRecovery(pose::endsHeadTracking(state_,reason_));
+        labels_->setRecovery(pose::recovery(state_,reason_));
         labels_->setCancelled(cancelled,works());
         labels_->setQuiet(works() && !cancelled);
     }

@@ -152,7 +152,7 @@ int main() {
         press(v,now,volume,-1);
         check(v.notice()==Notice::None,"two steps below the top: both are seen");
         hold(v,now,volume,1,2);
-        check(m.view().page==Page::Brightness && v.notice()==Notice::None,"a hold of up seen with its two steps (brightness was marked: its page); at the top again, nothing is said of up on that page (continuation 14)");
+        check(m.view().page==Page::Brightness && v.notice()==Notice::BarUpNotSeen,"a hold of up seen with its two steps (brightness was marked: its page); at the top again, that page says that a press of up is not seen (continuation 15, settled point 1)");
         check(has(log,"volume: up is not seen at the top of the volume") && has(log,"volume: a hold of up is not seen near the top of the volume, only a press")
               && has(log,"volume: both buttons are seen"),"the log says each change of the notice");
         Fake d;Menu md;md.attach(&d);VolumeKeys vd(md,nullptr);double t=0,vol=0.0;vd.start(vol,t);
@@ -450,15 +450,19 @@ int main() {
     }
     // 30. On the brightness page a hold needs three steps of room (continuation 13), so the notice there says it from less than
     // three steps from the bottom, and from less than two elsewhere. Continuation 14, settled point 6: on that page it is a
-    // notice of its own, for a hold of down only; nothing is said of up, whose hold does nothing on the bar.
+    // notice of its own, for a hold of down; nothing is said of a hold of up, which does nothing on the bar. Continuation 15,
+    // settled point 1: a press that is not seen is said at both ends (the hold that opens the page usually fills the volume).
     {
         Fake s;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});double now=0,volume=0.5;v.start(volume,now);
         press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);
         check(m.view().page==Page::Brightness,"the brightness page");
         const auto at=[&](double to){volume=to;v.start(volume,now,"the test reads the volume again");run(v,now,now+0.1);return v.notice();};
-        check(at(1-2.5*Step)==Notice::None && at(1-Step)==Notice::None && at(1)==Notice::None,"on the brightness page near the top of the volume and at it: nothing said of volume up");
-        check(at(2.5*Step)==Notice::BarHoldNotSeen && at(Step)==Notice::BarHoldNotSeen && at(0)==Notice::BarHoldNotSeen && m.view().notice==Notice::BarHoldNotSeen,
+        check(at(1-2.5*Step)==Notice::None && at(1-Step)==Notice::None,"on the brightness page near the top of the volume, where a press of up is seen: nothing said");
+        check(at(1)==Notice::BarUpNotSeen && m.view().notice==Notice::BarUpNotSeen,"at the top of it: volume up is not seen, said on the page");
+        check(at(2.5*Step)==Notice::BarHoldNotSeen && at(Step)==Notice::BarHoldNotSeen && m.view().notice==Notice::BarHoldNotSeen,
               "from less than three steps above the bottom: the page's own notice, a hold cannot go back");
+        check(at(0)==Notice::BarDownNotSeen && m.view().notice==Notice::BarDownNotSeen,"at the bottom: volume down is not seen, pressed or held, said on the page");
+        check(has(log,"volume: up is not seen at the top of the volume, on the brightness page") && has(log,"volume: down is not seen at the bottom of the volume, on the brightness page, so a hold cannot go back"),"the log says both");
         check(has(log,"volume: a hold of down is not seen this near the bottom of the volume on the brightness page, so it cannot go back"),"the log says it");
         check(at(3*Step)==Notice::None,"three steps above it: none");
         at(2.5*Step);
@@ -570,8 +574,8 @@ int main() {
             check(e.s.backs==1,"the second goes back (continuation 14, settled point 4)");
         }
         {
-            End e;e.step(1,0.2);e.step(1,0.1);e.end();e.still(0.1);e.after(1,0.2);e.after(1,0.2);
-            check(e.s.backs==0,"clicks of up at five a second across the end: the end screen stays (ours)");
+            End e;e.step(1,0.2);e.step(1,0.1);e.end();e.still(0.1);e.after(1,0.2);const int first=e.s.backs;e.after(1,0.2);
+            check(first==0 && e.s.backs==1,"clicks of up at five a second across the end: the first after it is dropped, the second goes back (continuation 15: with the bound of 0.15 s, 0.2 s is no longer a repeat)");
         }
         for(const int direction:{-1,+1}) {
             // The reader's nine presses 0.33 s apart after the end, as a person waiting for the screen to go makes them.
@@ -659,15 +663,17 @@ int main() {
         check(std::fabs(three-0.3)<1e-9 && page==Page::Main,"three clicks of down at three a second, then a hold: 60% to 30%, one level back (got "+std::to_string(three)+")");
         const auto [five,stays]=walk(-1,5,1.0/3,false,0);
         check(std::fabs(five-0.1)<1e-9 && stays==Page::Brightness,"five clicks of down at three a second: 60% to 10%, the page stays (got "+std::to_string(five)+")");
-        // Settled points 2 and 3 together: the hold after a click with its repeats 130 ms and 190 ms apart.
-        for(const double rate:{0.13,0.19}) {
+        // Settled points 2 and 3 together: the hold after a click with its repeats 130 ms apart (190 ms, round 14's other row, is
+        // past the bound since continuation 15: case 42 says what a person sees then).
+        for(const double rate:{0.13}) {
             const auto [level,back]=walk(-1,1,0.36,true,rate);
             check(std::fabs(level-0.5)<1e-9 && back==Page::Main,"a click, then a hold 360 ms later whose repeats come "+std::to_string(static_cast<int>(std::lround(rate*1000)))+" ms apart: 50%, one level back (got "+std::to_string(level)+", "+pageName(back)+")");
         }
     }
-    // 36. Continuation 14, settled point 3 (F9): a repeat delivered 130 ms or 190 ms after the one before is the same hold, both
-    // directions, on the brightness page and on the main page.
-    for(const double late:{0.13,0.19})for(const int direction:{-1,+1}) {
+    // 36. Continuation 14, settled point 3 (F9): a repeat delivered 130 ms after the one before is the same hold, both
+    // directions, on the brightness page and on the main page; continuation 15, settled point 3: the bound is 0.15 s, 145 ms is
+    // still inside it (outside: case 42).
+    for(const double late:{0.13,0.145})for(const int direction:{-1,+1}) {
         const std::string name=std::string(direction<0?"down":"up")+" with a gap of "+std::to_string(static_cast<int>(std::lround(late*1000)))+" ms";
         const auto held=[&](VolumeKeys& v,double& now,double& volume){
             for(const double wait:{0.0,MeasuredRepeatDelay,MeasuredRepeatCadence,MeasuredRepeatCadence,late,MeasuredRepeatCadence,late,MeasuredRepeatCadence}){run(v,now,now+wait);volume+=direction*Step/2;v.changed(volume,now);}
@@ -699,7 +705,7 @@ int main() {
         for(int i=0;i<3;++i){volume-=Step/2;v.changed(volume,now);run(v,now,now+MeasuredRepeatCadence);}
         check(m.view().page==Page::Brightness && std::fabs(s.screen-0.6)<1e-9,"a hold of down while the controller's up is down: not taken, its one click taken back (got "+std::to_string(s.screen)+")");
     }
-    // 39. With the bound of 0.2 s a hold's touch lasts past HoldSeconds by itself; the other button pressed before that still ends
+    // 39. With the bound of 0.15 s (0.2 s in continuation 14) a hold's touch lasts past HoldSeconds by itself; the other button pressed before that still ends
     // it, and its hold acts then (the row the earlier, tighter bound gave for a hold that ran into the top).
     {
         Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
@@ -708,6 +714,188 @@ int main() {
         check(s.recenters==0,"a hold of up 0.43 s after its first step: not told yet");
         volume-=Step;v.changed(volume,now);
         check(s.recenters==1,"volume down then: the hold of up acts at once (recenter)");
+    }
+    // A person's touches on the phone's numbers: a button held for LENGTH seconds gives its first step, the first repeat
+    // MeasuredRepeatDelay later and then one every MeasuredRepeatCadence; at the top or the bottom iOS sends no change.
+    const auto step=[](VolumeKeys& v,double now,double& volume,int direction,double size){
+        const double next=std::clamp(volume+direction*size,0.0,1.0);if(std::fabs(next-volume)<1e-9)return;volume=next;v.changed(volume,now);};
+    const auto heldFor=[&](VolumeKeys& v,double& now,double& volume,int direction,double length,double size=Step){
+        const double down=now;step(v,now,volume,direction,size);
+        for(double at=MeasuredRepeatDelay;at<=length+1e-9;at+=MeasuredRepeatCadence){run(v,now,down+at);step(v,now,volume,direction,size);}
+        run(v,now,std::max(now,down+length));run(v,now,now+0.7);};
+    const auto clicked=[&](VolumeKeys& v,double& now,double& volume,int direction,double size=Step){step(v,now,volume,direction,size);run(v,now,now+0.7);};
+    // 40. Continuation 15, settled point 1 (R1; the main session's B1 and B2): opening the brightness page with a hold of up
+    // fills the volume, and a press of up is then not seen there: the page says so when it shows, wherever that hold began and
+    // however long it was. What the sentence tells (hold down, press down twice, open Brightness again) makes the room.
+    for(const double from:{0.3,0.5,0.7})for(const double length:{0.6,0.8,1.0}) {
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=from;v.start(volume,now);
+        clicked(v,now,volume,1);clicked(v,now,volume,-1);
+        bool opened=false,told=true;
+        s.shown.clear();heldFor(v,now,volume,1,length);
+        for(const auto& w:s.shown)opened=opened || w.page==Page::Brightness;
+        const bool top=volume>=1-1e-6;
+        if(top)told=m.view().notice==Notice::BarUpNotSeen && v.notice()==Notice::BarUpNotSeen;
+        else told=m.view().notice==Notice::None;
+        char what[200];std::snprintf(what,sizeof(what),"from %.1f, Brightness opened by a hold of up of %.1f s: the volume at %.4f, the page's notice \"%s\"",from,length,volume,noticeName(m.view().notice));
+        check(opened && m.view().page==Page::Brightness && told,what);
+        if(!top)continue;
+        const double before=s.screen;clicked(v,now,volume,1);
+        check(std::fabs(s.screen-before)<1e-9,"   a press of up there is not seen: the bar stays");
+        heldFor(v,now,volume,-1,length);const bool back=m.view().page==Page::Main && m.view().marked==Entry::Brightness;
+        clicked(v,now,volume,-1);clicked(v,now,volume,-1);heldFor(v,now,volume,1,length);
+        const bool again=m.view().page==Page::Brightness && v.notice()==Notice::None;clicked(v,now,volume,1);
+        check(back && again && std::fabs(s.screen-before-0.1)<1e-9,"   as the notice says: a hold of down back, down twice, Brightness opened again: no notice, and a press of up raises the bar (got "+std::to_string(s.screen)+")");
+    }
+    {
+        // B1: 14/16, up, down, a hold of up of two steps. B2: from 2/16, then clicks of down to the bottom.
+        Fake s;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});double now=0,volume=14*Step;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);
+        check(volume>1-1e-9 && m.view().page==Page::Brightness && m.view().notice==Notice::BarUpNotSeen,std::string("B1, the brightness page reached at the top of the volume: volume up is not seen, said there (got \"")+noticeName(m.view().notice)+"\")");
+        Fake f;Menu n;n.attach(&f);VolumeKeys w(n,nullptr);now=0;volume=2*Step;w.start(volume,now);
+        press(w,now,volume,1);press(w,now,volume,-1);hold(w,now,volume,1,2);std::string said;
+        for(int i=0;i<4;++i){press(w,now,volume,-1);said+=std::string(i?", ":"")+noticeName(n.view().notice);}
+        check(volume<1e-9 && n.view().page==Page::Brightness && n.view().notice==Notice::BarDownNotSeen,"B2, clicks of down to the bottom of the volume: volume down is not seen, said there (after each click: "+said+")");
+        n.keyDown(Way::Controller,Key::Down,now);run(w,now,now+0.6);n.keyUp(Way::Controller,Key::Down,now);
+        check(n.view().page==Page::Main,"and a controller goes back from there, as the notice says");
+    }
+    // 41. Continuation 15, settled point 4 (the main session's M1 and M3, the menu closed too): a press, then a hold of the same
+    // button at the distance of iOS's first repeat: the press is a press and the hold is a hold, on every page. The time each is
+    // told is printed: the press's own, and the hold's from its first step.
+    for(const double apart:{0.31,0.32,0.36,0.41}) {
+        const std::string gap=std::to_string(static_cast<int>(std::lround(apart*1000)))+" ms apart";
+        const auto walk=[&](bool open,int before,int direction,Fake& s,Menu& m,std::vector<std::string>& lines){
+            m.attach(&s);double now=0,volume=0.5;double began=0;VolumeKeys v(m,[&](const std::string& l){
+                if(l=="volume: a press of up" || l=="volume: a press of down" || l=="volume: a hold of up" || l=="volume: a hold of down")
+                    lines.push_back(l.substr(8)+" "+std::to_string(static_cast<int>(std::lround((now-began)*1000)))+" ms after the first step");});
+            v.start(volume,now);if(open)press(v,now,volume,1);if(before)press(v,now,volume,before);
+            lines.clear();s.lines.clear();began=now;
+            volume+=direction*Step;v.changed(volume,now);run(v,now,now+apart);
+            hold(v,now,volume,direction,6);return lines.empty()?std::string():lines[0]+(lines.size()>1?", "+lines[1]:"");};
+        const auto acts=[](const Fake& s){std::string a;for(const auto& l:s.lines)a+=(a.empty()?"":"; ")+l;return a;};
+        {
+            Fake s;Menu m;std::vector<std::string> lines;const auto when=walk(true,-1,1,s,m,lines);
+            check(s.recenters==1 && !m.open() && s.lines.size()==2 && s.lines[0]=="menu: up (main, recenter marked)" && s.lines[1].rfind("menu: recenter chosen",0)==0,
+                  "M1, Brightness marked, a press of up, then a hold of up, "+gap+": up, then recenter once, the menu stays closed ("+when+"; "+acts(s)+")");
+        }
+        {
+            Fake s;Menu m;std::vector<std::string> lines;const auto when=walk(true,0,-1,s,m,lines);
+            check(!m.open() && s.recenters==0 && s.lines.size()==2 && s.lines[0]=="menu: down (main, brightness marked)" && s.lines[1].rfind("menu: closed with a hold of down",0)==0,
+                  "M3, the menu open, a press of down, then a hold of down, "+gap+": the mark moves, the menu closes and stays closed ("+when+"; "+acts(s)+")");
+        }
+        {
+            Fake s;Menu m;std::vector<std::string> lines;const auto when=walk(false,0,1,s,m,lines);
+            check(s.recenters==1 && !m.open() && s.lines.size()==2 && s.lines[0].rfind("menu: opened with up",0)==0 && s.lines[1].rfind("menu: recenter chosen",0)==0,
+                  "the menu closed, a press of up, then a hold of up, "+gap+": opened, then recenter once ("+when+"; "+acts(s)+")");
+        }
+    }
+    {
+        // What stays as it was, and what waiting costs. A held button's third step (62 ms after its second) comes before
+        // HoldSeconds, so its hold acts at 0.5 s as before. Two steps and nothing after (a button let go between its first repeat
+        // and the next, or two presses 0.36 s apart: the same two steps) are still a hold; it acts when a third step could no
+        // longer come at the first repeat's distance. At an end of the range no third step can come, so there it does not wait.
+        const auto acted=[&](double from,int steps,double apart){
+            Fake s;Menu m;m.attach(&s);double now=0,volume=from,at=-1,began=0;VolumeKeys v(m,[&](const std::string& l){if(at<0 && l=="volume: a hold of up")at=now-began;});
+            v.start(volume,now);press(v,now,volume,-1);began=now;
+            for(int i=0;i<steps;++i){if(i)run(v,now,now+(i==1?apart:MeasuredRepeatCadence));volume+=Step;v.changed(volume,now);}
+            run(v,now,now+1.5);return std::pair{at,s.recenters};};
+        const auto [three,once]=acted(0.5,3,0.362);
+        check(once==1 && three>=HoldSeconds-1e-6 && three<HoldSeconds+0.02,"a hold of three steps: acts "+std::to_string(static_cast<int>(std::lround(three*1000)))+" ms after its first step, as before");
+        const auto [two,chosen]=acted(0.5,2,0.362);
+        check(chosen==1 && two>0.362+VolumeRepeat.firstLatest && two<0.362+Told+0.03,"two steps 0.362 s apart and nothing after: a hold, once ("+std::to_string(static_cast<int>(std::lround(two*1000)))+" ms after its first step; round 14: 500 ms)");
+        const auto [top,atTop]=acted(1-Step,2,0.362);
+        check(atTop==1 && top>=HoldSeconds-1e-6 && top<HoldSeconds+0.02,"a hold that reaches the top with its second step: "+std::to_string(static_cast<int>(std::lround(top*1000)))+" ms, as before");
+        // Three clicks, the third sooner than iOS repeats after the second (0.2 s) and later than a next repeat: three presses.
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);press(v,now,volume,1);
+        for(const double wait:{0.0,0.36,0.2}){run(v,now,now+wait);volume-=Step;v.changed(volume,now);}
+        run(v,now,now+1.2);
+        check(m.open() && m.view().marked==Entry::Brightness && s.recenters==0,"the menu open, three presses of down 0.36 s and 0.20 s apart: three presses, the mark on Brightness");
+    }
+    // 42. Continuation 15, settled point 3 (R3): the bound of a late repeat is 0.15 s. The reader's four sequences on the bar, and
+    // what a hold with a repeat later than the bound does (the bound's cost, kept as a statement).
+    {
+        const auto bar=[&](int direction,const std::vector<double>& waits,double holdAfter){ // From the bar at 60 %.
+            Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
+            press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);press(v,now,volume,1);
+            step(v,now,volume,direction,Step/2);
+            for(const double wait:waits){run(v,now,now+wait);step(v,now,volume,direction,Step/2);}
+            if(holdAfter>0){run(v,now,now+holdAfter);for(int i=0;i<6;++i){if(i)run(v,now,now+(i==1?MeasuredRepeatDelay:MeasuredRepeatCadence));step(v,now,volume,direction,Step/2);}}
+            run(v,now,now+1.2);return std::pair{s.screen,m.view().page};};
+        const auto said=[](std::pair<double,Page> r){return std::to_string(static_cast<int>(std::lround(r.first*100)))+"%, "+pageName(r.second);};
+        const auto three=bar(-1,{0.36,0.19},0);
+        check(std::fabs(three.first-0.3)<1e-9 && three.second==Page::Brightness,"three clicks of down 0.36 and 0.19 s apart, from 60%: 30%, the page stays (got "+said(three)+")");
+        const auto four=bar(-1,{0.25,0.32,0.20},0);
+        check(std::fabs(four.first-0.2)<1e-9 && four.second==Page::Brightness,"four clicks of down 0.25, 0.32 and 0.20 s apart: 20%, the page stays (got "+said(four)+")");
+        const auto up=bar(+1,{0.33,0.18,0.30},0);
+        check(std::fabs(up.first-1.0)<1e-9 && up.second==Page::Brightness,"four clicks of up 0.33, 0.18 and 0.30 s apart: 100% (got "+said(up)+")");
+        const auto later=bar(-1,{0.33},0.16);
+        check(std::fabs(later.first-0.4)<1e-9 && later.second==Page::Main,"two clicks of down 0.33 s apart, then a hold 0.16 s later: 40%, one level back (got "+said(later)+")");
+        // Not separable: a third step 0.15 s after the second is where a held button's late repeat may come (the bound), so the two
+        // clicks and the hold's first step are read as one held button. It is said here as it is, not as a person means it.
+        const auto at=bar(-1,{0.33},0.15);
+        std::printf("STATEMENT: two clicks of down 0.33 s apart, then a hold 0.15 s later (a person means 40%%, one level back): %s\n",said(at).c_str());
+        for(const double late:{0.155,0.19})for(const int direction:{-1,+1})for(const bool onBar:{true,false}) {
+            Fake s;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});double now=0,volume=0.5;v.start(volume,now);
+            press(v,now,volume,1);if(onBar){press(v,now,volume,-1);hold(v,now,volume,1,2);press(v,now,volume,1);}
+            log.clear();s.lines.clear();
+            for(const double wait:{0.0,MeasuredRepeatDelay,MeasuredRepeatCadence,MeasuredRepeatCadence,late,MeasuredRepeatCadence,MeasuredRepeatCadence}){run(v,now,now+wait);step(v,now,volume,direction,Step/2);}
+            run(v,now,now+1.2);
+            int touches=0;for(const auto& l:log)touches+=l.rfind("volume: a hold of",0)==0 || l.find("a hold, its clicks taken back")!=std::string::npos;
+            std::string acts;for(const auto& l:s.lines)acts+=(acts.empty()?"":"; ")+l;
+            check(touches==2,std::string("a hold of ")+(direction<0?"down":"up")+(onBar?" on the bar":" on the main page")+" with one repeat "+std::to_string(static_cast<int>(std::lround(late*1000)))
+                  +" ms late, past the bound: two touches; a person sees: "+acts);
+        }
+    }
+    // 43. Continuation 15, settled point 5 (R5): BrightnessReadLag has a row on each side. A value set from outside that equals the
+    // one the menu wrote over is the person's 0.5 s after the write; at 0.05 s it may be the phone's late read, and is not.
+    {
+        const auto bar=[&](Fake& s,Menu& m,VolumeKeys& v,double& now,double& volume){m.attach(&s);v.start(volume,now);press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);press(v,now,volume,1);};
+        Fake s;Menu m;VolumeKeys v(m,nullptr);double now=0,volume=0.5;bar(s,m,v,now,volume);
+        volume-=Step/2;v.changed(volume,now);run(v,now,now+0.5);s.screen=0.6;run(v,now,now+0.1); // 60% to 50%; then someone sets 60%.
+        check(std::fabs(m.view().brightness-0.6)<1e-9 && m.ownBrightness() && std::fabs(*m.ownBrightness()-0.6)<1e-9,"60% set from outside 0.5 s after the menu went from 60% to 50%: the person's (got the bar at "+std::to_string(m.view().brightness)+")");
+        m.giveBack("the tracked session ended");check(std::fabs(s.screen-0.6)<1e-9,"and left at the end");
+        // The same with no read of the menu's 50% between: 60% is set before the next poll. For 0.1 s that read may be a late
+        // one; then it is the screen's.
+        Fake q;Menu o;VolumeKeys u(o,nullptr);now=0;volume=0.5;bar(q,o,u,now,volume);
+        volume-=Step/2;u.changed(volume,now);const double set=now;q.screen=0.6;run(u,now,set+0.05);
+        check(std::fabs(o.view().brightness-0.5)<1e-9,"60% set from outside at once after the write, read 0.05 s after it: not told from a late read yet, the bar at 50%");
+        run(u,now,set+0.5);
+        check(std::fabs(o.view().brightness-0.6)<1e-9 && o.ownBrightness() && std::fabs(*o.ownBrightness()-0.6)<1e-9,"0.5 s after it: the person's, the bar at 60% (got "+std::to_string(o.view().brightness)+")");
+        Fake l;Menu n;VolumeKeys w(n,nullptr);now=0;volume=0.5;l.clock=&now;l.lag=0.06;bar(l,n,w,now,volume);l.lines.clear();
+        volume-=Step/2;w.changed(volume,now);const double wrote=now;run(w,now,wrote+0.05);
+        check(std::fabs(l.brightness()-0.6)<1e-9 && std::fabs(n.view().brightness-0.5)<1e-9 && n.ownBrightness() && std::fabs(*n.ownBrightness()-0.5)<1e-9,"a phone that still reads 60% 0.05 s after the menu set 50%: not the person's, the bar at 50%");
+        run(w,now,wrote+1.0);check(std::fabs(n.view().brightness-0.5)<1e-9 && !has(l.lines,"outside the menu"),"nor afterwards");
+    }
+    // 44. Continuation 15, settled point 6 (R6): while the brightness page is shown its number and its bar follow the screen's
+    // brightness as it is read; the log says a move once.
+    for(const int direction:{-1,+1}) {
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);press(v,now,volume,1);s.lines.clear();
+        s.screen=0.62;run(v,now,now+1.0/60);
+        check(std::fabs(m.view().brightness-0.62)<1e-9 && !s.shown.empty() && std::fabs(s.shown.back().brightness-0.62)<1e-9,"the bar at 60%, the screen moved to 62%: the page says 62% at the next poll (got "+std::to_string(m.view().brightness)+")");
+        run(v,now,now+1.0);
+        check(std::count_if(s.lines.begin(),s.lines.end(),[](const std::string& l){return l.find("was moved to 62% outside the menu")!=std::string::npos;})==1,"the log says the move once");
+        volume+=direction*Step;v.changed(volume,now);
+        check(std::fabs(s.screen-(direction<0?0.6:0.7))<1e-9 && std::fabs(m.view().brightness-s.screen)<1e-9,std::string("then a press of ")+(direction<0?"down: 60%":"up: 70%")+" (got "+std::to_string(s.screen)+")");
+    }
+    {
+        // A hold's clicks taken back are seen gone at that step, not at the next poll (which would show the bar too, since the page
+        // follows the screen).
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);press(v,now,volume,1);
+        for(const double wait:{0.0,MeasuredRepeatDelay,MeasuredRepeatCadence}){run(v,now,now+wait);volume+=Step/2;if(wait==MeasuredRepeatCadence)s.shown.clear();v.changed(volume,now);}
+        check(!s.shown.empty() && std::fabs(s.shown.back().brightness-0.6)<1e-9,"a hold of up on the bar: the bar is back at 60% with the hold's third step itself");
+    }
+    {
+        // A slider moved for a second, or automatic brightness: the page follows it, the log has one line for the move, a second
+        // move its own; before the menu changed anything the page follows and nothing is logged.
+        Fake s;Menu m;m.attach(&s);VolumeKeys v(m,nullptr);double now=0,volume=0.5;v.start(volume,now);
+        press(v,now,volume,1);press(v,now,volume,-1);hold(v,now,volume,1,2);s.lines.clear();
+        s.screen=0.33;run(v,now,now+0.1);check(std::fabs(m.view().brightness-0.33)<1e-9 && s.lines.empty() && !m.ownBrightness(),"moved before the menu changed anything: the page says 33%, nothing logged");
+        press(v,now,volume,1);s.lines.clear();const auto moved=[&]{return std::count_if(s.lines.begin(),s.lines.end(),[](const std::string& l){return l.find("outside the menu")!=std::string::npos;});};
+        for(int i=1;i<=60;++i){s.screen=0.4+i*0.005;run(v,now,now+1.0/60);}
+        check(std::fabs(m.view().brightness-0.7)<1e-9,"a slider moved from 40% to 70% in a second: the page follows it to 70% (got "+std::to_string(m.view().brightness)+")");
+        run(v,now,now+0.5);check(moved()==1 && has(s.lines,"was moved to 70% outside the menu") && m.ownBrightness() && std::fabs(*m.ownBrightness()-0.7)<1e-9,"one line for it, with where it ended (got "+std::to_string(moved())+")");
+        s.screen=0.2;run(v,now,now+0.5);check(moved()==2 && std::fabs(m.view().brightness-0.2)<1e-9,"a second move: a second line");
     }
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"volume keys: all checks passed");
     return failures?1:0;

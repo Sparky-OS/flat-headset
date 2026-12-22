@@ -224,7 +224,7 @@ int main(int argc,char** argv) {
         pose::StatusText text=pose::StatusText::Pending;bool quiet=false;
         void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
         void setQuiet(bool q) override {quiet=q;}
-        void setRecovery(bool) override {}
+        void setRecovery(pose::Recovery) override {}
         void setCancelled(bool,bool) override {}
     } bandLabels;
     PoseBand band;

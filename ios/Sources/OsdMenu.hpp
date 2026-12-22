@@ -56,8 +56,11 @@ inline constexpr double BrightnessFloor=0.01;
 // end, once from one step short; the line's words change after the first).
 // The brightness page (continuation 14, settled point 6) has one notice of its own, BARHOLDNOTSEEN: the volume is too low for
 // a hold of volume down to go back; a controller's hold still does (hold() below), and the menu closes by itself. Nothing is
-// said of volume up there: a hold of it does nothing on the bar.
-enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen, BarHoldNotSeen };
+// said of a hold of volume up there: it does nothing on the bar. Continuation 15, settled point 1: a press that is not seen is
+// said there as well. BARUPNOTSEEN, at the top, where the hold that opens the page usually leaves the volume, with what makes
+// room (a hold of down back to the main page, two presses there, which leave the mark on Brightness, and its page opened again);
+// BARDOWNNOTSEEN, at the bottom, where neither a press nor a hold of volume down is seen.
+enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen, BarHoldNotSeen, BarUpNotSeen, BarDownNotSeen };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
 // and the notice under it. REFUSED (row 762i, continuation 13, settled point 1, as the Android arm's ViewerMenu keeps its
 // failure): Recenter was chosen while head tracking was not active; the main page stays with Recenter marked, and the
@@ -65,6 +68,9 @@ enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen
 // the next key acts or the menu closes. Only on the main page.
 struct View { Page page=Page::Closed; Entry marked=Entry::Recenter; double brightness=0; Notice notice=Notice::None; bool refused=false; unsigned line=0; };
 inline bool operator==(const View& a,const View& b){return a.page==b.page && a.marked==b.marked && a.brightness==b.brightness && a.notice==b.notice && a.refused==b.refused && a.line==b.line;}
+// The volume's line in the band (continuation 15, settled point 7: one sentence once): left out while the open menu shows the
+// same notice in its own strip; said with the menu closed, and with it open when it shows none.
+inline bool bandSaysVolume(const View& v){return v.page==Page::Closed || v.notice==Notice::None;}
 // What the pose channel answers when Recenter is chosen (continuation 12, settled point 1). REQUESTED: the request goes.
 // Otherwise head tracking is not active: LINE is the band's own first line for its state (the screen's code for it) and
 // STATE says that state and why for the log (PoseBand::recenter).
@@ -89,6 +95,8 @@ inline const char* noticeName(Notice n) {
         case Notice::DownNotSeen:return "volume down not seen";
         case Notice::DownHoldNotSeen:return "a hold of volume down not seen";
         case Notice::BarHoldNotSeen:return "a hold of volume down not seen on the brightness page";
+        case Notice::BarUpNotSeen:return "volume up not seen on the brightness page";
+        case Notice::BarDownNotSeen:return "volume down not seen on the brightness page";
         case Notice::None:break;
     }
     return "none";
@@ -246,7 +254,18 @@ public:
             auto& k=state(way,key);
             if(k.down && !k.told && !k.held && t-k.since>=HoldSeconds-1e-9){k.held=true;last_=t;hold(key,t);}
         }
+        follow(t);
         if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
+    }
+    // Continuation 15, settled point 6: while the brightness page is shown, its number and its bar follow the screen's
+    // brightness as it is read at each poll, whoever moved it. A move is logged once, when a poll finds it standing still.
+    void follow(double t) {
+        if(!screen_ || view_.page!=Page::Brightness || t<=followed_+1e-9)return;
+        followed_=t;
+        const double before=shown_,now=look(t);
+        if(now==before)sayMoved();
+        if(now==view_.brightness)return;
+        view_.brightness=now;screen_->show(view_);
     }
     // The volume buttons on the brightness page (continuation 13, settled points 2 and 3; continuation 14, settled points 1
     // and 2). VolumeKeys tells each step there at once as a click, and learns only at a later step that the last two were
@@ -296,7 +315,7 @@ private:
     // The screen's brightness as the menu knows it (look()): SHOWN, what the screen shows; OURS, the menu wrote it; SET, the
     // menu's last written value, at WROTEAT; EARLIER, what it wrote over that a late read may still give; MOVED, someone else
     // moved it since and the log has not said so; OWN, the person's own, given back at the end.
-    double shown_=0,set_=0,wroteAt_=0;
+    double shown_=0,set_=0,wroteAt_=0,followed_=-1;
     bool known_=false,ours_=false,moved_=false,mine_=false;
     std::vector<double> earlier_;
     std::optional<double> own_;
@@ -355,17 +374,27 @@ private:
     static bool same(double a,double b){return std::fabs(a-b)<=BrightnessSame;}
     // What the screen shows, read at T before any write of this call (continuation 14, settled point 1). The menu's own
     // value while the read gives it back, or while it may still be late (BrightnessReadLag) and gives one the menu wrote over;
-    // anything else was set by someone else, the person or the phone: from then on that is the screen's, and the person's own.
+    // anything else was set by someone else, the person or the phone: from then on that is the screen's, and the person's own,
+    // followed to the exact value (a slider's last hundredth is not lost: continuation 15, settled point 6).
     double look(double t) {
         if(!screen_)return view_.brightness;
         const double read=std::clamp(screen_->brightness(),0.0,1.0);
         if(!known_){known_=true;ours_=false;shown_=read;earlier_.clear();return read;}
-        if(same(read,shown_)){earlier_.clear();return shown_;}
+        if(same(read,shown_)) {
+            earlier_.clear();
+            if(!ours_ && read!=shown_){shown_=read;if(own_)own_=read;if(base_)outside(read);}
+            return shown_;
+        }
         if(ours_ && t-wroteAt_<=BrightnessReadLag+1e-9 && std::any_of(earlier_.begin(),earlier_.end(),[&](double v){return same(v,read);}))return shown_;
         earlier_.clear();ours_=false;shown_=read;
         if(own_){own_=read;moved_=true;}
-        if(base_)ops_.push_back({false,0,read});
+        if(base_)outside(read);
         return read;
+    }
+    // Set from outside during a volume touch there; a move that goes on is one, with its latest value.
+    void outside(double value) {
+        if(!ops_.empty() && ops_.back().outside)ops_.back().outside=value;
+        else ops_.push_back({false,0,value});
     }
     void write(double value,double t) {
         if(!ours_ || t-wroteAt_>BrightnessReadLag)earlier_.clear();

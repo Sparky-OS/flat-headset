@@ -88,7 +88,14 @@ int main() {
         {"a click, then a hold from 1.0 s",0.1,steps(0.1,1,join({0},holdTimes(1.0,0.8))),{1,1},"a click, then a hold"},
         // Continuation 14, settled point 3: a repeat delivered later than any of his (99 ms) is still the hold's.
         {"a hold with one gap of 130 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.616,0.678}),{0,1},"a hold, one repeat late"},
-        {"a hold with one gap of 190 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.676,0.738}),{0,1},"a hold, one repeat late"},
+        // Continuation 15, settled point 3: the bound is 0.15 s (round 14's 0.2 s read three quick clicks as a hold); a row each side.
+        {"a hold with one gap of 145 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.631,0.693}),{0,1},"a hold, one repeat late"},
+        {"a hold with one gap of 155 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.641,0.703}),{0,2},"later than the bound: the hold is split in two (its cost)"},
+        {"a hold with one gap of 190 ms",0.2,steps(0.2,1,{0,0.362,0.424,0.486,0.676,0.738}),{0,2},"later than the bound: the hold is split in two (its cost)"},
+        // Continuation 15, settled point 4: a click, then a hold at the distance of the first repeat.
+        {"a click, then a hold from 0.36 s",0.1,steps(0.1,1,join({0},holdTimes(0.36,0.8))),{1,1},"a click, then a hold"},
+        {"three clicks 0.36 s apart",0.3,steps(0.3,1,clickTimes(3,0.36)),{1,1},"the last two are the same steps as the start of a hold: cannot be told"},
+        {"three clicks 0.36 and 0.20 s apart",0.3,steps(0.3,1,{0,0.36,0.56}),{3,0},"the third is sooner than a first repeat: three clicks"},
         // His touches, as his log has them (iphone-build13-flat-headset.log; times from the first step). A change of two
         // steps is logged without its time; it is placed halfway between the steps around it.
         {"his hold of down, 21:38:33 (352 ms, two steps together four times)",1.0,{{0,0.95},{0.352,0.90},{0.3935,0.80},{0.435,0.75},{0.468,0.70},{0.518,0.65},{0.560,0.55},

@@ -84,6 +84,19 @@ inline bool drawnOverPicture(State state,Reason reason){return statusText(state,
 inline bool endsHeadTracking(State state,Reason reason) {
     return state==State::Error || state==State::Stopped || (state==State::Unavailable && reason==Reason::NoSensor);
 }
+// What the person is told after such a state (continuation 15, settled point 2), true for that end. NEWSESSION: a new desktop
+// session opens the pose channel again (a malformed message, no clock exchange, no Active in time, the channel closed, an error
+// without a reason). UPDATE: another version of the channel ends every session the same way until the app or the computer is
+// updated. NONE: the state's own sentence alone: a sensor that is not there (the phone's 3/1, the computer's 4/1), and a
+// permission the computer refuses (4/3): KRdp gives it itself when it starts a phone's session (PanelSessionService.cpp, order762b:
+// remoteInputApproved=true) and has no setting a person could change. The reason decides, also for a refusal before the stream
+// was selected, which is told as Stopped.
+enum class Recovery { None, NewSession, Update };
+inline Recovery recovery(State state,Reason reason) {
+    if(!endsHeadTracking(state,reason))return Recovery::None;
+    if(reason==Reason::NoSensor || reason==Reason::PermissionDenied)return Recovery::None;
+    return reason==Reason::UnsupportedVersion?Recovery::Update:Recovery::NewSession;
+}
 // What the pose channel answers when the person chooses Recenter (continuation 12, settled point 1), as the Android arm's
 // StereoPoseController.requestRecenter refuses at 16fde51: REQUESTED, the request goes at the worker's next pump; NOCHANNEL,
 // no pose channel was opened yet, or none is live; CLOSED, the channel's client has closed (the channel closed, a write
