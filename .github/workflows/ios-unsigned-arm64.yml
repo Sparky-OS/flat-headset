@@ -1,0 +1,21 @@
+name: Flat Headset iOS unsigned (Apple-silicon host)
+# Extra coverage: the same three app compiles on GitHub's Apple-silicon host. It is a workflow of its own because
+# on 2026-12-22 GitHub's hosted pool cancelled Apple-silicon jobs for want of a runner, and a cancelled job makes
+# its whole run red whatever continue-on-error says. The signed build is made on an Intel Mac, which
+# ios-unsigned.yml mirrors; a red run here does not hold that one.
+on:
+  push:
+    branches: [order737]
+    paths: ['ios/**', '.github/workflows/ios-unsigned-arm64.yml', '.github/workflows/ios-apps.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apple-silicon:
+    uses: ./.github/workflows/ios-apps.yml
+    with:
+      runner: macos-26
+      host_arch: arm64
+      developer_dir: /Applications/Xcode_26.6.app/Contents/Developer
+      artifact_suffix: ''
+      parts: core apps

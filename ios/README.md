@@ -32,7 +32,7 @@ python3 ios/Tools/make_app_icon.py --check
 Xcode compiles `Pattern.metal` into the application’s default Metal library.
 The Objective-C++/Metal/UIKit portion requires Apple's SDK and is compiled only on the hosted Mac.
 A passing host test does not prove the Metal render or a native phone launch.
-The workflow's literal `xcodebuild` and packaging commands are in [ios-unsigned.yml](../.github/workflows/ios-unsigned.yml).
+The workflow's literal `xcodebuild` and packaging commands are in [ios-apps.yml](../.github/workflows/ios-apps.yml), which [ios-unsigned.yml](../.github/workflows/ios-unsigned.yml) calls for the Intel host and [ios-unsigned-arm64.yml](../.github/workflows/ios-unsigned-arm64.yml) for the Apple-silicon host.
 
 The artifact `FlatHeadset-unsigned-COMMIT` contains `FlatHeadset-unsigned.ipa`, `SHA256SUMS` and `flat-headset-artifact.json`.
 Verify the downloaded IPA with `sha256sum -c SHA256SUMS` before creating the private installation manifest.
