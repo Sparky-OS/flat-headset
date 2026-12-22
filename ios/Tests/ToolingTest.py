@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -17,6 +18,20 @@ ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('catalogs', ROOT / 'Tools/check_localizations.py')
 catalogs = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(catalogs)
+# Row 762i, continuation 16, settled point 1: the Computers screen uses the remembered computer where last-computer-test's
+# stand-in for it does. No phone runs here, so this only holds the calls to their places in the source.
+computers=(ROOT/'Sources/Computers.mm').read_text()
+def method(name):
+    start=computers.index('\n- (void)'+name);end=computers.find('\n- (',start+5)
+    return computers[start:end if end>0 else None]
+for name,call in (('viewDidLoad','[self lookForLast]'),('becameActive','[self lookForLast]'),('lookForLast','relink().look('),
+                  ('lookForLast','relink().notFound('),('link:','relink().linking(peerId)'),('link:','relink().linked({peerId,peerName})'),
+                  ('link:','relink().untrusted(peerId)'),('link:','if(catchWaited)[self catchDesktop]'),('catchDesktop','relink().catchWaits()'),
+                  ('leftApp','relink().stop()'),('disconnectPressed','relink().stop()'),('netServiceDidResolveAddress:','relink().found(')):
+    assert call in method(name),(name,call)
+kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
+assert set(re.findall(r'@"([a-z.]+)"',kept))=={'computer.last.id','computer.last.name'},kept
+print('PASS: the Computers screen looks for the computer last linked where the test\'s stand-in does, and keeps its identity and name alone')
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     shutil.copytree(ROOT / 'Resources', root / 'Resources')

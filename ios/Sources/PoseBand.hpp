@@ -11,8 +11,10 @@ namespace flatheadset {
 // session does bring it back (pose::recovery; continuation 13, settled point 5, for "Head tracking stopped"; continuation 14,
 // points 7 and 8, for each ended state; continuation 15, point 2, by the kind of end). The acts are the ones that end in this
 // mode also when iOS ended the app meanwhile: leave the app (no other control ends a session from inside it), press and hold its
-// icon and choose iStereoVR (a plain start opens the first screen, whose Computers is the Flat Headset mode), press Catch.
-// Another version says that an update is needed; a missing sensor and a refused permission say nothing more. The computer opens the pose channel once per desktop
+// icon and choose iStereoVR (a plain start opens the first screen, whose Computers is the Flat Headset mode), press Catch. The
+// computer is linked again without a tap, and a Catch pressed before it is linked waits for it (LastComputer.hpp, continuation
+// 16, settled point 1). Another version says that an update is needed; a missing sensor, and a computer whose receiver is not
+// there, say nothing more. The computer opens the pose channel once per desktop
 // session: KRdp makes its Channel object only when there is none (RdpConnection.cpp 585-587), Channel::close() closes the
 // handle and keeps the object (Channel.cpp 48-56), and the object goes only with the session (672; order762b at 156a422b).
 class PoseBand {

@@ -20,12 +20,13 @@
 //   the repeat came later, or when the touch ends if that comes first; the touch's further steps do nothing. Inside a
 //   touch iOS is repeating, a change of more steps than one in its direction is its steps delivered together (his phone
 //   delivered two steps in one change seven times in two holds).
-//   A press, then a hold of the same button (continuation 15, settled point 4, on every page): two steps at the distance of
-//   iOS's first repeat are the start of a hold, or a press and the first step of the next touch. The step after them tells: at
-//   iOS's cadence the button is held since the first step; again at the first repeat's distance, the first step was a press and
-//   the button may be held since the second; between the two (later than a next repeat, sooner than a first one), both were
-//   presses. So a hold with only those two steps acts when no such step can come any more, not at HoldSeconds; at the very top
-//   or bottom, where no further step can come, it does not wait.
+//   A hold is known by its third step (continuation 16, settled point 3, on every page and with the menu closed): two steps at
+//   the distance of iOS's first repeat are the start of a hold, or a press and the first step of the next touch. A third step at
+//   iOS's cadence tells the hold, since the first step. When none comes within the next repeat's bound (nextLatest, and
+//   DeliveryMargin), the first step was a press, told then, and the second is the first step of a touch of its own, from its own
+//   time: a press if nothing follows it, a hold if its own repeats come. So presses at any even pace are presses, and a press,
+//   then a hold is that. What this withdrew: a button held only until its first repeat (0.36 to 0.42 s, two steps) was one hold
+//   and is now two presses. At the very top or bottom, where no third step can come, two steps are a hold, and it does not wait.
 // Only the buttons are keys (round 9, settled point 2): a change counts only while the app is active (pause() and start()
 // from the screen: resigning active, becoming active, an audio route change, an interruption); outside a touch iOS is
 // repeating, a change larger than one step is never a key, the first change after a start included.
@@ -173,11 +174,9 @@ public:
         } else saw(key,t);
         const bool same=active_ && key==key_;
         Gap g=same?gap(t-last_,repeated_,timing_):Gap::Later;
-        // The step after two that may be a press and a new touch (continuation 15, settled point 4): it tells which they were.
-        if(same && maybe_ && g==Gap::Later) {
-            if(atFirstRepeat(t-last_,timing_)){firstWasAPress(t);g=Gap::Repeat;}
-            else bothWerePresses(t);
-        }
+        // A third step later than iOS's next repeat, before the timer told it: the first of the two was a press, and this step is
+        // judged as the one after the second alone (continuation 16, settled point 3).
+        if(same && maybe_ && g==Gap::Later){firstWasAPress(t);g=gap(t-last_,repeated_,timing_);}
         // On the brightness page, again at the first repeat's distance (continuation 14, settled point 2): the touch's first
         // click is a click for good, and the step before this one may be where the button went down.
         if(same && clicks_ && repeated_ && !held_ && g==Gap::Later && atFirstRepeat(t-last_,timing_)){g=Gap::Repeat;steps_=1;menu_.keepFirstClick();}
@@ -220,14 +219,14 @@ public:
         update();
     }
     // The menu's timer: a touch whose repeat window (and the delivery margin) passed ends, told a press if it was not
-    // repeated; a repeated touch acts HoldSeconds after its first step, or when it ends while its two steps may still be a press
-    // and a new touch (MAYBE_). The menu's own holds and five seconds run from it.
+    // repeated; a repeated touch acts HoldSeconds after its first step, once its third step came. Two steps that may be a press
+    // and a new touch (MAYBE_) are that when no next repeat came. The menu's own holds and five seconds run from it.
     // A step decides by its own time, never by when it arrived.
     void tick(double t) {
         if(active_ && !clicks_ && repeated_ && !held_ && !maybe_ && t-start_>=HoldSeconds-1e-9)hold(t);
-        // Clicks on the brightness page wait for the first repeat's window each time (continuation 14, settled point 2), and so do
-        // the two steps that may be a press and a new touch (continuation 15, settled point 4).
-        if(active_ && t-last_>(repeated_ && !maybe_ && !(clicks_ && !held_)?timing_.nextLatest:timing_.firstLatest)+DeliveryMargin+1e-9)end(t);
+        if(active_ && maybe_ && t-last_>timing_.nextLatest+DeliveryMargin+1e-9)firstWasAPress(t);
+        // Clicks on the brightness page wait for the first repeat's window each time (continuation 14, settled point 2).
+        if(active_ && t-last_>(repeated_ && !(clicks_ && !held_)?timing_.nextLatest:timing_.firstLatest)+DeliveryMargin+1e-9)end(t);
         menu_.tick(t);
         // The page the menu is on decides how much room a hold needs, so the notice follows it.
         if(known_)update();
@@ -308,7 +307,7 @@ private:
     }
     // A step of the touch that is iOS's repeat. SURE: the step after it will tell nothing (it came with others, or it reached
     // an end of the range). Without it the touch's second step, at the first repeat's distance, may be a new touch's first
-    // (continuation 15, settled point 4), where iOS's next repeat and its first can be told apart (not under the stand-in).
+    // (settled point 3 of continuation 16), where iOS's next repeat and its first can be told apart (not under the stand-in).
     void repeat(double t,bool sure) {
         const bool first=!repeated_;
         if(first){repeated_=true;repeatAfter_=t-start_;}
@@ -324,29 +323,24 @@ private:
         if(taken_)say(std::string("volume: ")+name(key_)+" repeated "+std::to_string(ms(repeatAfter_))+" ms after its first step: a hold");
         repeatAfter_=-1;
     }
-    // At T a third step came again at the first repeat's distance: the first step was a press, and the button may be held since
-    // the second, whose touch goes on from its own time.
+    // At T no third step came at iOS's cadence after two at the first repeat's distance: the first was a press, told now, and
+    // the second begins a touch of its own, from its own time.
     void firstWasAPress(double t) {
-        say(std::string("volume: ")+name(key_)+" again "+std::to_string(ms(t-last_))+" ms after the step before, where iOS's first repeat comes: the step before that was a press");
+        say(std::string("volume: ")+name(key_)+" twice "+std::to_string(ms(repeatAfter_))+" ms apart and no repeat "+std::to_string(ms(t-last_))+" ms after: the first was a press");
         tellPress(t);
-        start_=last_;repeated_=false;maybe_=false;taken_=menu_.begin(Way::Volume,key_,t);
-    }
-    // At T a third step came later than a next repeat and sooner than a first one: neither of the two was a hold's.
-    void bothWerePresses(double t) {
-        say(std::string("volume: ")+name(key_)+" again "+std::to_string(ms(t-last_))+" ms after the step before, later than iOS's next repeat and sooner than its first: the two before were presses");
-        tellPress(t);taken_=menu_.begin(Way::Volume,key_,t);tellPress(t);
-        active_=false;maybe_=false;
+        start_=last_;repeated_=false;maybe_=false;repeatAfter_=-1;
+        taken_=!menu_.suspended() && menu_.begin(Way::Volume,key_,t); // A step from before the session ended never goes back.
     }
     void tellPress(double t){if(!taken_)return;say(std::string("volume: a press of ")+name(key_));menu_.pressed(Way::Volume,key_,t);}
     void hold(double t){held_=true;if(!taken_)return;say(std::string("volume: a hold of ")+name(key_));menu_.held(Way::Volume,key_,t);}
-    // The touch ends: one step not repeated is a press; a repeated touch is a hold, which acts now if it has not yet (its
-    // repeats stopped before HoldSeconds: the end of the range).
+    // The touch ends: a step not repeated is a press; a repeated touch is a hold, which acts now if it has not yet (its repeats
+    // stopped before HoldSeconds: the end of the range, or the other button).
     void end(double t) {
         if(!active_)return;
         active_=false;
         if(clicks_){clicks_=false;menu_.forgetClicks();if(held_ && taken_)menu_.end(Way::Volume,key_,t);return;} // Each step was told as it came.
+        if(maybe_)firstWasAPress(t); // Ended by the other button before a third step could tell a hold.
         if(!repeated_){tellPress(t);return;}
-        maybe_=false;
         if(!taken_)return;
         sayRepeated();
         if(!held_)hold(t);

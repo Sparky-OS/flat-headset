@@ -179,11 +179,11 @@ int main(int argc,char** argv) {
     }
     // 5d. Continuation 14, settled point 8: a status before SELECT closes the client whatever it says, so it is told as a state
     // from which only a new session brings head tracking back.
-    for(const auto& [state,reason]:{std::pair{State::Unavailable,Reason::TrackerUnavailable},std::pair{State::Error,Reason::UnsupportedVersion}}) {
+    for(const auto& [state,reason]:{std::pair{State::Unavailable,Reason::TrackerUnavailable},std::pair{State::Error,Reason::UnsupportedVersion},std::pair{State::Unavailable,Reason::NoSensor}}) { // 3/1 ends it by itself, so it keeps its own state.
         Wire w;test::FixtureSensor sensor(samples);
         Client c(sensor,[&](const std::vector<std::uint8_t>& m){w.sent.push_back(m);return true;},[&](State s,Reason r){w.told.push_back({s,r});},[&]{return w.now;},bytes16(0x10),bytes16(0x40));
         c.open();auto refusal=statusMessage(0,0,state,reason);c.receive(refusal.data(),refusal.size(),w.now);c.pump();
-        check(c.closed() && !w.told.empty() && w.told.back().first==(state==State::Error?State::Error:State::Stopped) && w.told.back().second==reason,
+        check(c.closed() && !w.told.empty() && w.told.back().first==(state==State::Error || reason==Reason::NoSensor?state:State::Stopped) && w.told.back().second==reason,
               "a refusal before SELECT ("+std::to_string(static_cast<int>(state))+"/"+std::to_string(static_cast<int>(reason))+"): closed, told as ended");
     }
     // 6. The mapping, literal signed axes (mounting 1, looking at the horizon, in the arbitrary frame turned 0):

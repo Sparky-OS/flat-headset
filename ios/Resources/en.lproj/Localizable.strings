@@ -5,6 +5,8 @@
 "finding_computers" = "Finding computers with KDE Connect…";
 "disconnected" = "Disconnected";
 "pairing_failed" = "Pairing failed. Check local network access, the computer and its saved pairing.";
+"last_computer_looking" = "Looking for %@…";
+"last_computer_not_found" = "%@ was not found.";
 "choose_computer" = "Choose a computer to pair with.";
 "connecting" = "Connecting…";
 "disconnect" = "Disconnect";
@@ -145,10 +147,10 @@
 "osd_volume_band" = "Volume buttons open the menu. Each press also changes the phone’s volume.";
 "osd_volume_unreadable" = "The phone’s volume cannot be read now, so the volume buttons cannot open the menu.";
 "end_press_volume" = "Press a volume button to go back.";
-"osd_up_not_seen" = "At the top, volume up is not seen. Single presses of volume down clear this notice and also work the menu.";
-"osd_up_hold_not_seen" = "Near the top, a hold of volume up is a press. Single presses of volume down clear this notice and work the menu.";
-"osd_down_not_seen" = "At the bottom, volume down is not seen. Single presses of volume up clear this notice and also work the menu.";
-"osd_down_hold_not_seen" = "Near zero, a hold of volume down is a press. Single presses of volume up clear this notice and work the menu.";
+"osd_up_not_seen" = "At full volume, volume up is not seen. Two presses of volume down clear this notice and also work the menu.";
+"osd_up_hold_not_seen" = "Near full volume, a hold of volume up is a press. Presses of volume down clear this notice and work the menu.";
+"osd_down_not_seen" = "At zero volume, volume down is not seen. Two presses of volume up clear this notice and also work the menu.";
+"osd_down_hold_not_seen" = "Near zero volume, a hold of volume down is a press. Presses of volume up clear this notice and work the menu.";
 "osd_bar_hold_not_seen" = "The volume is too low for holding to go back here. A controller can; the menu closes itself after 5 seconds.";
-"osd_bar_up_not_seen" = "At full volume, volume up is not seen. Hold volume down, press it twice, open Brightness. A controller works.";
-"osd_bar_down_not_seen" = "At zero volume, volume down is not seen, even held. A controller works; the menu closes after 5 seconds.";
+"osd_bar_up_not_seen" = "At full volume, volume up is not seen. Hold volume down, press it 4 times, open Brightness. Controllers work.";
+"osd_bar_down_not_seen" = "At zero volume, volume down is not seen. Volume up raises the bar and makes room. Controllers work.";

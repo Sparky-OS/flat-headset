@@ -88,13 +88,17 @@ inline bool endsHeadTracking(State state,Reason reason) {
 // session opens the pose channel again (a malformed message, no clock exchange, no Active in time, the channel closed, an error
 // without a reason). UPDATE: another version of the channel ends every session the same way until the app or the computer is
 // updated. NONE: the state's own sentence alone: a sensor that is not there (the phone's 3/1, the computer's 4/1), and a
-// permission the computer refuses (4/3): KRdp gives it itself when it starts a phone's session (PanelSessionService.cpp, order762b:
-// remoteInputApproved=true) and has no setting a person could change. The reason decides, also for a refusal before the stream
-// was selected, which is told as Stopped.
+// computer whose pose receiver is not there (4/6, 5/6). Read again in continuation 16 (settled point 5) at the KRdp that is
+// installed, 6.7.4-1+stereo3d35: it never ends a session for its receiver. It says Unavailable, TrackerUnavailable (3/6), also
+// to a phone that comes while the receiver is not running (Session.cpp 105-107), and tries it again every second
+// (PoseState.cpp 172-180), so head tracking comes back by itself. A computer that ends it with 4/6 (KRdp of order762b at
+// 2a19c52b) would do so again at the next Catch while its receiver is not running, so nothing is promised. A permission refused
+// (4/3): KRdp makes a new grant, for the new connection's own token, at every connection (PanelSessionService.cpp 143-161), so a
+// new session has a new permission. The reason decides, also for a refusal before the stream was selected, told as Stopped.
 enum class Recovery { None, NewSession, Update };
 inline Recovery recovery(State state,Reason reason) {
     if(!endsHeadTracking(state,reason))return Recovery::None;
-    if(reason==Reason::NoSensor || reason==Reason::PermissionDenied)return Recovery::None;
+    if(reason==Reason::NoSensor || reason==Reason::TrackerUnavailable)return Recovery::None;
     return reason==Reason::UnsupportedVersion?Recovery::Update:Recovery::NewSession;
 }
 // What the pose channel answers when the person chooses Recenter (continuation 12, settled point 1), as the Android arm's

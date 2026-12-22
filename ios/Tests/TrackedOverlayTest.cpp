@@ -127,12 +127,12 @@ int main() {
             const auto word=[](Recovery r){return r==Recovery::NewSession?"leave, open again, Catch":r==Recovery::Update?"an update is needed":"nothing more";};
             const std::tuple<State,Reason,Recovery,const char*> over[]={{State::Error,Reason::InvalidMessage,Recovery::NewSession,"a malformed message, or the channel failed (4/9)"},
                 {State::Error,Reason::UnsupportedVersion,Recovery::Update,"another version of the pose channel (4/2)"},{State::Error,Reason::NoSensor,Recovery::None,"the computer: no sensor it can use (4/1)"},
-                {State::Error,Reason::PermissionDenied,Recovery::None,"the computer: head tracking not permitted (4/3)"},{State::Error,Reason::TimingUnavailable,Recovery::NewSession,"the computer: no clock exchange (4/7)"},
+                {State::Error,Reason::PermissionDenied,Recovery::NewSession,"the computer: head tracking not permitted; each connection gets a new permission (4/3)"},{State::Error,Reason::TrackerUnavailable,Recovery::None,"the computer ended it for its pose receiver (4/6)"},{State::Error,Reason::TimingUnavailable,Recovery::NewSession,"the computer: no clock exchange (4/7)"},
                 {State::Error,Reason::PeerDisconnected,Recovery::NewSession,"no Active within 5 s (4/11)"},{State::Error,Reason::None,Recovery::NewSession,"an error with no reason (4/0)"},
                 {State::Unavailable,Reason::NoSensor,Recovery::None,"the sensor asked for is not there or does not start (3/1)"},
                 {State::Stopped,Reason::PeerDisconnected,Recovery::NewSession,"the channel closed or a write failed (5/11)"},{State::Stopped,Reason::None,Recovery::NewSession,"the computer stopped head tracking (5/0)"},
-                {State::Stopped,Reason::TrackerUnavailable,Recovery::NewSession,"a refusal before the stream was selected (told as 5/6)"},
-                {State::Stopped,Reason::UnsupportedVersion,Recovery::Update,"the same, for another version (told as 5/2)"},{State::Stopped,Reason::PermissionDenied,Recovery::None,"the same, not permitted (told as 5/3)"}};
+                {State::Stopped,Reason::TrackerUnavailable,Recovery::None,"a refusal before the stream was selected (told as 5/6)"},
+                {State::Stopped,Reason::UnsupportedVersion,Recovery::Update,"the same, for another version (told as 5/2)"},{State::Stopped,Reason::PermissionDenied,Recovery::NewSession,"the same, not permitted (told as 5/3)"}};
             for(const auto& [state,reason,what,why]:over) {
                 flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(State::Active,Reason::None,15,60);band.status(state,reason,15,60);
                 check(!labels.quiet && labels.recovery==what,std::string(why)+": the band says "+word(what)+" (got: "+word(labels.recovery)+")");
@@ -140,6 +140,9 @@ int main() {
             const std::pair<State,Reason> on[]={{State::Pending,Reason::None},{State::Active,Reason::None},{State::Paused,Reason::None},{State::Unavailable,Reason::None},{State::Unavailable,Reason::TrackerUnavailable},
                 {State::Paused,Reason::StaleInput},{State::Unavailable,Reason::StaleInput},{State::Pending,Reason::SensorRestarted},{State::Unavailable,Reason::PeerDisconnected}};
             bool none=true;for(const auto& [state,reason]:on){flatheadset::PoseBand band;Labels labels;band.attach(&labels);band.status(state,reason,15,60);none=none && labels.recovery==Recovery::None;}
+            // Which states end head tracking, by themselves (continuation 16, settled point 7): what the band says hides 3/1, since nothing follows it.
+            check(endsHeadTracking(State::Unavailable,Reason::NoSensor),"no motion sensor (3/1) ends head tracking");
+            check(!endsHeadTracking(State::Unavailable,Reason::TrackerUnavailable) && !endsHeadTracking(State::Paused,Reason::StaleInput),"the computer's receiver away (3/6) and no fresh pose (2/8) do not");
             check(none,"no state from which head tracking comes back by itself, nor the session's own end, says it");
             {
                 // Continuation 14, settled point 10: a recenter cancelled by the computer's 3/6: said for 5 s, also when the

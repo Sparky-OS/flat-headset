@@ -58,8 +58,9 @@ inline constexpr double BrightnessFloor=0.01;
 // a hold of volume down to go back; a controller's hold still does (hold() below), and the menu closes by itself. Nothing is
 // said of a hold of volume up there: it does nothing on the bar. Continuation 15, settled point 1: a press that is not seen is
 // said there as well. BARUPNOTSEEN, at the top, where the hold that opens the page usually leaves the volume, with what makes
-// room (a hold of down back to the main page, two presses there, which leave the mark on Brightness, and its page opened again);
-// BARDOWNNOTSEEN, at the bottom, where neither a press nor a hold of volume down is seen.
+// room (a hold of down back to the main page, four presses there, which leave the mark on Brightness and more room than the hold
+// that opens its page again takes; two did not: continuation 16, settled point 4);
+// BARDOWNNOTSEEN, at the bottom, where neither a press nor a hold of volume down is seen, and volume up makes room.
 enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen, BarHoldNotSeen, BarUpNotSeen, BarDownNotSeen };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
 // and the notice under it. REFUSED (row 762i, continuation 13, settled point 1, as the Android arm's ViewerMenu keeps its
@@ -132,10 +133,17 @@ enum class Cause : unsigned { Question=1, Picture=2, Ended=8 };
 // The screen's brightness read back within this of what the menu set is still the menu's (our choice, not measured: how
 // exactly UIScreen gives back a value it was given is for the phone to show; the log has both values).
 inline constexpr double BrightnessSame=0.01;
-// How long after a write of the menu's a read of the screen's brightness may still give a value from before it
-// (continuation 14, settled point 1; ours, not measured: Apple's page does not say when a value that was set can be read
-// back). Within it a read that gives a value the menu has just written over says nothing: the menu's own value stands.
-inline constexpr double BrightnessReadLag=0.1;
+// How long after its last write the menu takes a value on the way to it for its own (continuation 16, settled point 2; ours, not
+// measured: Apple's page does not say when a value that was set can be read back, nor whether the values between are read
+// meanwhile). ON THE WAY: a value the screen had, or the menu wrote, since the last value read back, or one between two of them
+// that follow each other; once a later one was read, the earlier ones no longer are. Such a read says nothing: the menu's own
+// value stands, on the page too, and the person's own brightness stays the one given back. Any other value was set by someone
+// else and is followed at once. After it every value that is not the menu's is someone else's. The log has how long the screen
+// took for each write, so this figure can be set from the phone.
+inline constexpr double BrightnessSettle=0.6;
+// How long the log waits for a value to be read back before it says that it was not (ours: longer than the figure above, so a
+// screen slower than it shows in the log).
+inline constexpr double BrightnessMeasure=2;
 class Menu {
 public:
     void attach(Screen* screen){screen_=screen;known_=false;if(screen_)screen_->show(view_);}
@@ -194,7 +202,9 @@ public:
     void giveBack(const std::string& why) {
         if(!own_)return;
         const double own=*own_,now=look(now_);
-        own_.reset();known_=moved_=false;base_.reset();ops_.clear();
+        for(const auto& w:sets_)measured(w,"not read back before the brightness was given back");
+        sets_.clear();
+        own_.reset();known_=moved_=false;base_.reset();ops_.clear();way_.clear();
         if(!screen_)return;
         if(!ours_) {
             screen_->log("menu: the brightness is left at "+percent(now)+", set since the menu's "+percent(set_)+" by the person or the phone"
@@ -258,13 +268,15 @@ public:
         if(open() && !waiting() && t-last_>=CloseSeconds-1e-9){set(Page::Closed);say("closed by itself after 5 s");}
     }
     // Continuation 15, settled point 6: while the brightness page is shown, its number and its bar follow the screen's
-    // brightness as it is read at each poll, whoever moved it. A move is logged once, when a poll finds it standing still.
+    // brightness as it is read at each poll, whoever moved it. A move is logged once, when a poll finds it standing still. On
+    // the other pages it is read only until each of the menu's writes was read back, for that write's line in the log.
     void follow(double t) {
-        if(!screen_ || view_.page!=Page::Brightness || t<=followed_+1e-9)return;
+        const bool shown=view_.page==Page::Brightness;
+        if(!screen_ || (!shown && sets_.empty()) || t<=followed_+1e-9)return;
         followed_=t;
         const double before=shown_,now=look(t);
         if(now==before)sayMoved();
-        if(now==view_.brightness)return;
+        if(!shown || now==view_.brightness)return;
         view_.brightness=now;screen_->show(view_);
     }
     // The volume buttons on the brightness page (continuation 13, settled points 2 and 3; continuation 14, settled points 1
@@ -313,11 +325,15 @@ private:
     std::optional<Way> owner_;
     double last_=0,now_=0; // NOW: the latest time told, for giveBack.
     // The screen's brightness as the menu knows it (look()): SHOWN, what the screen shows; OURS, the menu wrote it; SET, the
-    // menu's last written value, at WROTEAT; EARLIER, what it wrote over that a late read may still give; MOVED, someone else
-    // moved it since and the log has not said so; OWN, the person's own, given back at the end.
+    // menu's last written value, at WROTEAT; WAY, the values the screen goes through to it, in order, from the last one read back
+    // to SET (empty once SET was read back); MOVED, someone else moved it since and the log has not said so; OWN, the person's
+    // own, given back at the end. SETS, each value written and not read back yet, for the log: AT, when; HAD, the screen may have
+    // given it before; OTHERS, what was read since.
     double shown_=0,set_=0,wroteAt_=0,followed_=-1;
     bool known_=false,ours_=false,moved_=false,mine_=false;
-    std::vector<double> earlier_;
+    std::vector<double> way_;
+    struct Set { double value,at; bool had; std::vector<double> others; };
+    std::vector<Set> sets_;
     std::optional<double> own_;
     struct Op { bool mine; int step; std::optional<double> outside; };
     std::optional<double> base_;
@@ -372,21 +388,54 @@ private:
     }
     void at(double t){now_=std::max(now_,t);}
     static bool same(double a,double b){return std::fabs(a-b)<=BrightnessSame;}
+    // READ is on the way to the menu's last value at T (BrightnessSettle); what lies before it no longer is.
+    bool onTheWay(double read,double t) {
+        if(t-wroteAt_>BrightnessSettle+1e-9){way_.clear();return false;}
+        for(std::size_t i=0;i<way_.size();++i) {
+            const bool here=same(read,way_[i]);
+            if(!here && (i+1==way_.size() || same(read,way_[i+1]) || read<std::min(way_[i],way_[i+1]) || read>std::max(way_[i],way_[i+1])))continue;
+            way_.erase(way_.begin(),way_.begin()+static_cast<std::ptrdiff_t>(i));
+            if(way_.size()==1)way_.clear(); // The menu's last value itself: nothing older can come any more.
+            return true;
+        }
+        return false;
+    }
+    // Each write's line in the log, once: how long until the screen first gave the value back, and what it gave before that.
+    void measure(double read,double t) {
+        const auto back=std::find_if(sets_.begin(),sets_.end(),[&](const Set& w){return same(w.value,read);});
+        if(back!=sets_.end()) {
+            for(auto w=sets_.begin();w!=back;++w)measured(*w,"never read back, a later one was read first");
+            measured(*back,"read back after "+std::to_string(std::lround((t-back->at)*1000))+" ms"+(back->had?" (or later: the screen had that value shortly before too)":""));
+            sets_.erase(sets_.begin(),back+1);
+        }
+        for(auto& w:sets_)if(w.others.empty() || !same(w.others.back(),read))w.others.push_back(read);
+        while(!sets_.empty() && t-sets_.front().at>BrightnessMeasure+1e-9) {
+            measured(sets_.front(),"not read back in "+std::to_string(std::lround(BrightnessMeasure*1000))+" ms");sets_.erase(sets_.begin());
+        }
+    }
+    void measured(const Set& w,const std::string& what) {
+        std::string line="menu: brightness set to "+percent(w.value)+": "+what;
+        for(std::size_t i=0;i<w.others.size();++i)line+=(i?", ":"; read before that: ")+percent(w.others[i]);
+        if(screen_)screen_->log(line);
+    }
     // What the screen shows, read at T before any write of this call (continuation 14, settled point 1). The menu's own
-    // value while the read gives it back, or while it may still be late (BrightnessReadLag) and gives one the menu wrote over;
-    // anything else was set by someone else, the person or the phone: from then on that is the screen's, and the person's own,
-    // followed to the exact value (a slider's last hundredth is not lost: continuation 15, settled point 6).
+    // value while the read gives it back, or gives one on the way to it (onTheWay); anything else was set by someone else, the
+    // person or the phone: from then on that is the screen's, and the person's own, followed to the exact value (a slider's last
+    // hundredth is not lost: continuation 15, settled point 6). A value of the menu's that is read only after such a move is
+    // still the menu's, never the person's own (continuation 16, settled point 2).
     double look(double t) {
         if(!screen_)return view_.brightness;
         const double read=std::clamp(screen_->brightness(),0.0,1.0);
-        if(!known_){known_=true;ours_=false;shown_=read;earlier_.clear();return read;}
-        if(same(read,shown_)) {
-            earlier_.clear();
-            if(!ours_ && read!=shown_){shown_=read;if(own_)own_=read;if(base_)outside(read);}
+        if(!known_){known_=true;ours_=false;shown_=read;way_.clear();return read;}
+        measure(read,t);
+        const bool way=onTheWay(read,t);
+        if(ours_ && (way || same(read,shown_)))return shown_;
+        if(way){if(same(read,set_)){ours_=true;shown_=set_;}return shown_;}
+        if(!ours_ && same(read,shown_)) {
+            if(read!=shown_){shown_=read;if(own_)own_=read;if(base_)outside(read);}
             return shown_;
         }
-        if(ours_ && t-wroteAt_<=BrightnessReadLag+1e-9 && std::any_of(earlier_.begin(),earlier_.end(),[&](double v){return same(v,read);}))return shown_;
-        earlier_.clear();ours_=false;shown_=read;
+        ours_=false;shown_=read;
         if(own_){own_=read;moved_=true;}
         if(base_)outside(read);
         return read;
@@ -397,8 +446,11 @@ private:
         else ops_.push_back({false,0,value});
     }
     void write(double value,double t) {
-        if(!ours_ || t-wroteAt_>BrightnessReadLag)earlier_.clear();
-        earlier_.push_back(shown_);
+        if(way_.empty() || t-wroteAt_>BrightnessSettle+1e-9)way_={shown_};
+        else if(!ours_)way_.push_back(shown_);
+        way_.push_back(value);
+        const bool had=std::any_of(way_.begin(),way_.end()-1,[&](double v){return same(v,value);});
+        sets_.push_back({value,t,had,{}});
         known_=ours_=true;shown_=set_=value;wroteAt_=t;screen_->setBrightness(value);
     }
     // Round 10 (finding 12 of the second reading): the person or the phone (auto-brightness) moved it, said once.
