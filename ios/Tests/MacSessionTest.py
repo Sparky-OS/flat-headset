@@ -133,6 +133,21 @@ class SessionTests(unittest.TestCase):
                         self.assertIn('--no-wifi',call.args[0])
                         self.assertNotIn('--uninstall',call.args[0])
 
+    def test_fresh_profiles_move_after_the_phone_check_and_before_the_build(self):
+        apps=[('Flat Headset','flatheadset',Path('/fixture/flat.app'))]
+        for fresh in (False,True):
+            with self.subTest(fresh=fresh), tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
+                order=[]
+                def step(name,value=None): return lambda *a, **k: (order.append(name),value)[1]
+                stack.enter_context(patch.object(m.sys,'argv',['session.py','--work',tmp,'--team','TESTTEAM01']+['--fresh-profiles']*fresh))
+                stack.enter_context(patch.object(m,'host_check'))
+                stack.enter_context(patch.object(m,'fetch_repository',return_value=Path('/fixture/source')))
+                stack.enter_context(patch.object(m,'build_installer',return_value=Path('/fixture/installer')))
+                for name,value in [('check_phone','fixture-device'),('move_profiles',{}),('build_apps',apps),('verify_signed','P1.'),('tell_ends',None),('run','')]:
+                    stack.enter_context(patch.object(m,name,side_effect=step(name,value)))
+                m.main()
+                self.assertEqual(order,['check_phone','move_profiles','build_apps','verify_signed','tell_ends','run'] if fresh else ['check_phone','build_apps','verify_signed','run'])
+
     def test_unsigned_path_never_accesses_phone_or_signing(self):
         import plistlib
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:

@@ -235,3 +235,66 @@ with tempfile.TemporaryDirectory() as scratch:
     package()
     assert manifest().returncode != 0
     print('PASS: unexpected bundle ID is rejected')
+
+# Row 762i, continuation 19, part D: renew.sh --fresh-profiles, on a stand-in of Xcode's folder. The stand-in for `security` gives a file's text.
+import contextlib
+import io
+from datetime import datetime, timezone
+from unittest.mock import patch
+spec = importlib.util.spec_from_file_location('session', ROOT / 'Tools/Mac/session.py')
+session = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(session)
+with tempfile.TemporaryDirectory() as temporary:
+    root = Path(temporary)
+    cache, work = root / 'Provisioning Profiles', root / 'work'
+    cache.mkdir()
+    work.mkdir()
+    def profile(folder, name, bundle, day):
+        text = plistlib.dumps({'ApplicationIdentifierPrefix': ['TESTTEAM01'], 'Entitlements': {'application-identifier': 'TESTTEAM01.' + bundle},
+                               'ExpirationDate': datetime(2026, 12, day, 9, 30)})
+        (folder / name).write_bytes(text)
+        return text
+    def security(argv, **kwargs):
+        assert argv[:4] == ['security', 'cms', '-D', '-i'], argv
+        text = Path(argv[4]).read_text()
+        if not text.startswith('<?xml'):
+            raise session.Stop('not a profile')
+        return text
+    ours = {f'{suffix}.mobileprovision': profile(cache, f'{suffix}.mobileprovision', 'org.sparkyos.' + suffix, 24) for suffix in ('kdeconnect', 'cardboard', 'flatheadset')}
+    others = {'fourth.mobileprovision': profile(cache, 'fourth.mobileprovision', 'org.example.fourth', 24),
+              'near.mobileprovision': profile(cache, 'near.mobileprovision', 'org.sparkyos.flatheadset.other', 24),
+              'all.mobileprovision': profile(cache, 'all.mobileprovision', '*', 24)}
+    (cache / 'broken.mobileprovision').write_text('no profile')
+    held = lambda folder: {p.name: p.read_bytes() for p in folder.iterdir()}
+    now, said = datetime(2026, 12, 23, 4, 0, tzinfo=timezone.utc), io.StringIO()
+    with patch.object(session, 'run', side_effect=security), contextlib.redirect_stdout(said):
+        before = session.move_profiles(cache, work, now)
+        first = work / 'profiles-moved-20261223'
+        assert held(first) == ours, sorted(held(first))
+        assert held(cache) == {**others, 'broken.mobileprovision': b'no profile'}, sorted(held(cache))
+        assert 'broken.mobileprovision: not readable' in said.getvalue() and str(first) in said.getvalue()
+        assert set(before) == set(session.BUNDLES) and set(before.values()) == {datetime(2026, 12, 24, 9, 30)}
+        profile(cache, 'flatheadset.mobileprovision', 'org.sparkyos.flatheadset', 30)
+        session.move_profiles(cache, work, now)
+        assert held(first) == ours, 'the second run changed the first folder'
+        assert list(held(work / 'profiles-moved-20261223-2')) == ['flatheadset.mobileprovision']
+        session.move_profiles(cache, work, now)
+        assert 'keeps no signing profile of our three apps' in said.getvalue() and len(list(work.iterdir())) == 2
+        session.move_profiles(root / 'none', work, now)
+        built = []
+        for title, suffix, day in (('KDE Connect', 'kdeconnect', 30), ('Cardboard', 'cardboard', 30), ('Flat Headset', 'flatheadset', 24)):
+            app = root / suffix
+            app.mkdir()
+            profile(app, 'embedded.mobileprovision', 'org.sparkyos.' + suffix, day)
+            built.append((title, suffix, app))
+        session.tell_ends(built, before)
+    text = said.getvalue()
+    assert text.count('works until 2026-12-30T09:30:00 UTC (before: 2026-12-24T09:30:00 UTC).') == 2, text
+    assert text.count('NOT RENEWED') == 1 and 'NOT RENEWED: Flat Headset' in text, text
+    print("PASS: --fresh-profiles moves the profiles of our three apps only; a fourth app's, one for every app and an unreadable file stay")
+    print('PASS: --fresh-profiles a second time the same day leaves the first folder as it was, and with nothing to move makes none')
+    print('PASS: the new end of each app is told beside the old one, and one that did not get a later end is named')
+    for words in (['--fresh-profiles'], ['--fresh-profiles', '--unsigned'], ['--fresh-profiles', '--team', 'TESTTEAM01', '--check-host'], ['--fresh-profiles', '--logs']):
+        answer = subprocess.run(['bash', str(ROOT / 'Tools/Mac/renew.sh'), '--work', str(work), *words], capture_output=True, text=True)
+        assert answer.returncode == 1 and '--fresh-profiles' in answer.stderr, (words, answer.stderr)
+    print('PASS: --fresh-profiles without a signed build is refused, through renew.sh itself')

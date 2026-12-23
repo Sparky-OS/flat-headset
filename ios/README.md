@@ -67,6 +67,7 @@ The receiver uses the canonical key only in memory for its foreground TLS endpoi
 Connections stop when the app leaves the foreground or the Computers screen closes.
 **The app opens on the Computers page** (continuation 19, the look approved on 2026-12-22): the switch at its top chooses Flat Headset or iStereoVR, and the icon's quick action and the two links choose it too. The other mode opens in the page's place, and the link ends with the page.
 The page may be held upright; the desktop, the Custom viewer and the test pattern (under Viewer) are landscape.
+Viewer and Codec open as sheets: a choice is in use the moment its row is tapped, and the sheet stays until Done.
 What it draws in each state is `Sources/ComputersPage.hpp` (`computers-page-test`): the computers, what goes on, one button at the foot (Catch, or Stop while a desktop is asked for or shown), Disconnect at the top while a link lives or the last computer is looked for, and Viewer and Codec under Setup. While a link lives the Viewer row is grey and the page says to disconnect first. A failure is a card with its sentence, the error's name and where the log is. Pulling the list down searches again.
 
 **The computer last linked is linked again without a tap** (continuations 16 to 18, `Sources/LastComputer.hpp`): it is looked for each time the Computers screen comes into view. That is when the screen opens, by the icon's iStereoVR entry or by a plain start, also after iOS ended the app; when a page over it closes (the Custom viewer, the desktop); and when the person comes back to the app with this screen on top. With another page on top at that moment, it is looked for when that page closes. The app keeps, in its own settings, the identity of that computer and the name each linked computer gave once it had proved itself, and never a password, a pin or a certificate; trust stays KDE Connect's and is read at every link.
@@ -136,6 +137,10 @@ A failure of the KDE Connect link has a sentence for its kind and no brackets; i
 The log is `flat-headset.log` in the app's Documents folder, shown in the Files app under On My iPhone, Flat Headset (`UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` in `Info.plist`; the packaging check refuses a build without them).
 It holds the app's start line with its version and build, each status of a session, why a desktop connection ended, and FreeRDP's own warnings and errors.
 It is kept out of backups and bounded: at 256 KiB the file becomes `flat-headset.previous.log` and a new one starts, so two files at most.
+To renew the three apps, on the Mac with the phone on its cable: `bash ios/Tools/Mac/renew.sh --work DIR --team ID --fresh-profiles`.
+Xcode signs with a profile it already has for as long as that one is valid, so without the switch the apps keep the old end.
+The switch moves the cached profiles of our three apps, and no other, into a new `profiles-moved-DATE` folder of DIR (nothing is deleted), and the run prints until when each app works now.
+
 Over the cable, on the Mac, `bash ios/Tools/Mac/phone-logs.sh --work DIR` copies both files into a new `logs-` folder of DIR and prints their size, their first and last times and the log's last 20 lines, with addresses, identifiers and the phone's name masked and the phone's identifier never shown.
 DIR is the `--work` folder of an earlier session: the copy uses the pinned `ios-deploy` that session built there, and fetches, compiles and installs nothing; without one it stops and says to run the session once with that `--work` (an `--unsigned` run builds the tool and installs nothing).
 It asks the phone for each file by its own path (`--download=/Documents/flat-headset.log`, then the previous log), refuses and keeps nothing if anything else arrives, and removes its staging folder also when it stops or is interrupted; the tool's own output is kept masked in `phone-logs-copy.log`.
@@ -178,7 +183,7 @@ It also checks cancellation, repeated surfaces within the same session and a fre
 A connection deadline is held while a decoder decision is outstanding, then returns to its normal bound.
 No time spent waiting is treated as consent.
 
-To run `Sources/Computers.mm` on Linux against the app's own pairing code, run `bash ios/Tools/run_glue_test.sh BUILD-FOLDER`.
+To run `Sources/Computers.mm` against the app's own pairing code, and the Viewer and Codec sheets, on Linux, run `bash ios/Tools/run_glue_test.sh BUILD-FOLDER`.
 For a Linux syntax check of the desktop, computer and viewer-settings controllers without Apple headers, run `bash ios/Tools/check_objc_syntax.sh`.
 See [the authored test doubles](Tests/ObjCStubs/README.md) for its scope and limits; the hosted Xcode build remains required.
 

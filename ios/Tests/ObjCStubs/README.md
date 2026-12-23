@@ -17,4 +17,6 @@ Clang rejects that declaration with `expected ';' at end of declaration list` be
 Objective-C allocation zeroes scalar instance variables; any nonzero initialization belongs in the initializer method.
 
 `Tests/ObjCRun` runs one of these files instead of only parsing it: `bash ios/Tools/run_glue_test.sh BUILD-FOLDER` compiles `Sources/Computers.mm` with these declarations, links it with bodies for them (`Kit.mm`), a small Objective-C runtime (`Runtime.cpp`) and the app's own pairing, link and session code, and `ComputersGlueTest.mm` plays the person, the network and the computers.
+The same script builds a second program that runs `Sources/ViewerSettings.mm` and `Sources/ViewerSheets.mm` with `ViewerSheetsTest.mm`: each row of the Viewer and Codec sheets is tapped, and what is kept is read back.
+The script fails when either program fails; read its exit, never a count of PASS lines, because a program that aborts has printed those too.
 What it shows is what `Computers.mm` does with the events it is given; when iOS gives them, and what its keychain, Bonjour and UIKit do, only a phone shows.
