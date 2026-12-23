@@ -217,13 +217,13 @@ struct Phone {
     }
     Seen the(const std::string& kind){for(const auto& s:seen())if(s.kind==kind)return s;return {};}
     int listed(){int n=0;for(const auto& s:seen())n+=s.kind=="computer";return n;}
-    void touch(NSIndexPath* at){@autoreleasepool {[(id)screen tableView:screen.tableView didSelectRowAtIndexPath:at];}kit::turn();}
+    void touch(NSIndexPath* at){if(!at){check(false,"there is that row to touch");return;}@autoreleasepool {[(id)screen tableView:screen.tableView didSelectRowAtIndexPath:at];}kit::turn();}
     UIView* part(Class kind){UIView* v=kit::find(screen.view,kind);if(!v)v=kit::find(screen.tableView.tableHeaderView,kind);return v;}
     std::string foot(){@autoreleasepool {UIButton* b=static_cast<UIButton*>(part(UIButton.class));const auto image=kit::nameOf(b.configuration.image);return kit::str(b.configuration.title)+" ("+image+")";}}
     void press(){kit::press(part(UIButton.class));}      // The button at the foot.
     void viewer(){touch(the("viewer").at);}
     bool canDisconnect(){return screen.navigationItem.rightBarButtonItem!=nil;}
-    void disconnect(){kit::act(screen.navigationItem.rightBarButtonItem);}
+    void disconnect(){if(!canDisconnect()){check(false,"there is a Disconnect to press");return;}kit::act(screen.navigationItem.rightBarButtonItem);}
     void pressCatch(){press();}
     void stop(){press();}
     void pull(){kit::press(screen.tableView.refreshControl);}
