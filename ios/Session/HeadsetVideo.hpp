@@ -91,7 +91,6 @@ public:
     // How long the presentation may take to pick a picture up before it is acknowledged.
     static std::chrono::milliseconds presentationWait(bool first){return std::chrono::milliseconds(first?2000:500);}
 private:
-    bool told_=false; // The main thread's alone.
     const Codec codec_;
     const std::shared_ptr<Frames> frames_;
     const std::uint32_t width_,height_;

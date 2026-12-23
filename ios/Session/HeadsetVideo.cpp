@@ -47,9 +47,7 @@ bool HeadsetVideo::declinedNotice(std::string& reason) {
     declinedPending_=false;reason=declinedReason_;return true;
 }
 HeadsetVideo::Tell HeadsetVideo::tell(std::int64_t now,std::string& reason) {
-    if(told_)return Tell::Nothing;
-    const Tell what=offerMissing(now)?(codec_==Codec::Automatic?Tell::AutomaticNoOffer:Tell::HevcNoOffer):declinedNotice(reason)?Tell::AutomaticDeclined:Tell::Nothing;
-    told_=what!=Tell::Nothing;return what;
+    return offerMissing(now)?(codec_==Codec::Automatic?Tell::AutomaticNoOffer:Tell::HevcNoOffer):declinedNotice(reason)?Tell::AutomaticDeclined:Tell::Nothing;
 }
 bool HeadsetVideo::fail(const std::string& reason) {
     state_=State::Failed;failure_=reason;decoder_.reset();

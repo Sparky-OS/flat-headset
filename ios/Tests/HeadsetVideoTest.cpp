@@ -47,6 +47,8 @@ struct Presenter {
     explicit Presenter(std::shared_ptr<Frames> f,std::function<void(const Frame&)> l={}):frames(std::move(f)),look(std::move(l)) {
         thread=std::thread([this]{while(run){if(auto frame=frames->take()){++taken;if(look)look(*frame);}else std::this_thread::sleep_for(std::chrono::microseconds(200));}});
     }
+    // The picture is acknowledged when it is taken; this thread counts it a moment later, on a loaded machine after receive() returned.
+    bool took(int n) const {for(int i=0;i<2000 && taken<n;++i)std::this_thread::sleep_for(std::chrono::milliseconds(1));return taken==n;}
     ~Presenter(){run=false;thread.join();}
 };
 void rules() {
@@ -64,7 +66,7 @@ void rules() {
         auto offer=message(1,W,H,R,0,0,0);
         check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==2 && word(reply,6)==1 && v.state()==HeadsetVideo::State::Streaming,"the offer is answered ready");
         for(std::uint32_t s=1;s<=3;++s){auto f=message(3,W,H,R,s,s==1,100);check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && word(reply,5)==s,"frame "+std::to_string(s)+" acknowledged");}
-        check(p.taken==3 && v.timing().frames==3,"three pictures presented");
+        check(p.took(3) && v.timing().frames==3,"three pictures presented");
         auto gap=message(3,W,H,R,5,0,100);check(!v.receive(gap.data(),gap.size(),reply) && v.failure().find("order")!=std::string::npos,"a sequence gap fails with its reason");
         check(!v.receive(offer.data(),offer.size(),reply),"nothing is accepted after a failure");
     }
@@ -86,7 +88,7 @@ void rules() {
         auto offer=message(1,W*2,H,R,0,0,0);
         check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==2 && word(reply,6)==HeadsetVideo::Ready && word(reply,2)==W*2,"an offer of another size is taken");
         auto f=message(3,W*2,H,R,1,1,100);
-        check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && word(reply,2)==W*2 && p.taken==1,"its picture is presented at the panel's size and acknowledged with its own size");
+        check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && word(reply,2)==W*2 && p.took(1),"its picture is presented at the panel's size and acknowledged with its own size");
         check(v.pictureSize()==std::make_pair(W*2,H),"the picture size is the offered one");
     }
     {   // A picture that cannot be split into two eyes is refused with both sizes named; nothing falls back behind the person's back.
@@ -103,7 +105,7 @@ void rules() {
         check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==4 && word(reply,2)==W*2 && word(reply,5)==2,"a new size at a key frame is decoded and acknowledged with its size");
         auto f3=message(3,W/2,H/2,R,3,1,100);
         check(v.receive(f3.data(),f3.size(),reply) && word(reply,2)==W/2 && v.pictureSize()==std::make_pair(W/2,H/2),"a smaller size at the next key frame too");
-        check(p.taken==3 && v.state()==HeadsetVideo::State::Streaming,"three pictures presented at three sizes, the session goes on");
+        check(p.took(3) && v.state()==HeadsetVideo::State::Streaming,"three pictures presented at three sizes, the session goes on");
         auto f4=message(3,W,H,R,4,0,100);
         check(!v.receive(f4.data(),f4.size(),reply) && v.failure().find("outside a key frame")!=std::string::npos,"a new size outside a key frame fails with its reason");
     }
@@ -162,7 +164,7 @@ void rules() {
         auto f2=message(3,W,H,R,2,1,100);
         check(v.receive(f2.data(),f2.size(),reply) && word(reply,1)==4 && word(reply,2)==W && v.pictureSize()==std::make_pair(W*2,H),"an unannounced new size at a key frame is shown, acknowledged with the server's header");
         auto f3=message(3,W,H,R,3,0,100);
-        check(v.receive(f3.data(),f3.size(),reply) && word(reply,1)==4 && p.taken==3,"the stream goes on at the new size");
+        check(v.receive(f3.data(),f3.size(),reply) && word(reply,1)==4 && p.took(3),"the stream goes on at the new size");
     }
     {   // The same change outside a key frame is refused with its reason.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake(true,true,0,0,2,W*2));confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
@@ -222,7 +224,7 @@ void rules() {
         auto offer=message(1,W,H,R,0,0,0);
         check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==2 && v.state()==HeadsetVideo::State::Streaming,"Automatic: the offer is taken, HEVC shown");
         auto f=message(3,W,H,R,1,1,100);
-        check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && p.taken==1,"Automatic: the HEVC picture is presented and acknowledged");
+        check(v.receive(f.data(),f.size(),reply) && word(reply,1)==4 && p.took(1),"Automatic: the HEVC picture is presented and acknowledged");
         std::string reason;check(!v.offerMissing(9000) && !v.declinedNotice(reason),"Automatic with HEVC streaming: nothing to tell");
     }
     {   // Without an offer: H.264 shown and said once; a late offer is declined.

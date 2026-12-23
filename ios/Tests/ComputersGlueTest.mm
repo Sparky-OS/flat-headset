@@ -432,6 +432,12 @@ int main() {
         p.uncover();p.pressCatch();until([&]{return p.desktop() && !desktopPage.ended;});computer.drop();
         check(until([&]{return desktopPage.ended;}) && desktopPage.failed && has(desktopPage.says,"The desktop connection failed.") && p.the("failure").cell.title==desktopPage.says.substr(0,p.the("failure").cell.title.size()) && has(p.status(),"The desktop connection failed."),"the link is cut under a desktop: the desktop's failure, on the page and in the list (got \""+desktopPage.says+"\")");
     }
+    {   // His first thing to try, as it is worded (row 762i, continuation 20): the app from its icon opens Flat Headset; the switch; Catch at once.
+        Computer computer(desk);computer.grants=true;desktopPage={};Phone p(LaunchTarget::None);const bool flat=!p.screen.tracked;p.choose(1);p.shown();
+        check(flat && p.screen.tracked && kit::str(p.screen.title)=="iStereoVR","his first: iStereoVR tapped in the switch at the top: the iStereoVR page opens");
+        p.pressCatch();const bool asked=!p.desktop();p.found("a",deskId,"Studio",{computer.address});
+        check(until([&]{return p.desktop();}) && asked && computer.desktops==1,"his first: Catch pressed at once: the desktop appears by itself once the computer is found"+got(p));
+    }
     {   // The look's Computers page: the switch at its top, in Flat Headset and back.
         remember();Computer computer(desk);Phone p(LaunchTarget::None);
         check(!p.screen.tracked && p.mode()==0 && kit::str(p.screen.title)=="Flat Headset" && p.the("mode").cell.text=="Fixed stereo screen" && has(logged(),"opened the Computers screen"),"the app is opened from its icon: the Computers page of Flat Headset, and its card says what that is");

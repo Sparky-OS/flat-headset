@@ -45,17 +45,15 @@ public:
     void start(double volume,double t,const std::string& why,bool keep) {
         const bool ended=known_ && !keep && !keys_.paused();
         now_=startedAt_=t;
-        bool step=false;
         // What was seen last, or a setting of the app's own, says nothing new about his volume; nor does a step of a button that comes
         // to light only with the session's end.
         if(known_ && (std::fabs(volume-seen_)<=1e-6 || echo(volume)!=asked_.end()))keys_.rebase(volume);
-        else if(ended && small(volume-seen_))step=true;
-        else {own_=volume;moved_=false;say("volume: the phone's own is "+number(own_));}
+        else if(!(ended && small(volume-seen_))){own_=volume;moved_=false;say("volume: the phone's own is "+number(own_));}
         known_=true;failures_=0;keep_=keep;holds_=keep;wanted_=unanswered_=false;seen_=volume;
         if(keep_)keys_.keep(true);else keys_.letGo();
         keys_.start(volume,t,why);
         // Asked at once, also with his own inside the ends: so the app knows before his first press whether it can, and how.
-        if(keep_)want(t);else if(step)giveHis("a step as the session ended");
+        if(keep_)want(t);
     }
     void changed(double volume,double t) {
         if(!known_){start(volume,t,"the volume is observed",false);return;}
