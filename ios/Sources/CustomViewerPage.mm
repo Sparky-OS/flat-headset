@@ -2,6 +2,7 @@
 #import "CustomViewerPage.h"
 #import <MetalKit/MetalKit.h>
 #import "Text.h"
+#import "Theme.h"
 #import "ViewerSettings.h"
 #include "Pattern.hpp"
 #include "../Session/SessionLog.hpp"
@@ -11,7 +12,6 @@
 #include <vector>
 using namespace flatheadset;
 namespace {
-// A touch zone's half width in points: Apple's 44-point touch target, halved (our choice, row 1106).
 id<MTLTexture> texture(id<MTLDevice> device,std::uint32_t width,std::uint32_t height,bool scene) {
     const std::size_t stride=static_cast<std::size_t>(width)*4;std::vector<std::uint8_t> pixels(stride*height);
     const bool drawn=scene?custom::drawCalibrationScene(width,height,pixels.data(),stride,pixels.size()):makeTestPicture(width,height,pixels.data(),stride,pixels.size());
@@ -27,10 +27,23 @@ id<MTLTexture> texture(id<MTLDevice> device,std::uint32_t width,std::uint32_t he
 // labels at the smallest picture the editor allows).
 UILabel* label(CGFloat size,CGFloat smallest) {
     UILabel* l=[[UILabel alloc] init];l.numberOfLines=0;l.textAlignment=NSTextAlignmentCenter;l.textColor=UIColor.whiteColor;
-    l.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];l.font=[UIFont systemFontOfSize:size];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=smallest/size;
+    FHRound(l,FHViewerColor(look::Card,0.92),FHViewerColor(look::Line),1);l.font=[UIFont systemFontOfSize:size];l.adjustsFontSizeToFitWidth=YES;l.minimumScaleFactor=smallest/size;
     return l;
 }
 // What each button does; both eyes' copies of a button carry the same one (its tag).
+// The middle line is yellow, the outer borders the app's blue: each stands on a dark one, wider by a point at each side, so it shows over any
+// picture, with a handle where the middle of its picture is. None takes a touch, and where a touch counts is unchanged (custom::Touch).
+UIView* line(bool middle) {
+    UIView* halo=[[UIView alloc] init];halo.userInteractionEnabled=NO;halo.backgroundColor=[UIColor colorWithWhite:0 alpha:0.6];
+    for(int i=0;i<2;++i){UIView* part=[[UIView alloc] init];part.userInteractionEnabled=NO;part.backgroundColor=middle?[UIColor colorWithRed:1 green:0.85 blue:0.2 alpha:1]:FHViewerColor(look::Accent);[halo addSubview:part];}
+    halo.subviews[1].layer.cornerRadius=5;return halo;
+}
+// FRAME: the coloured line itself, two points thick, as before. AT: how far along it the handle stands.
+void place(UIView* halo,CGRect frame,CGFloat at) {
+    halo.frame=CGRectMake(frame.origin.x-1,frame.origin.y-1,frame.size.width+2,frame.size.height+2);
+    halo.subviews[0].frame=CGRectMake(1,1,frame.size.width,frame.size.height);
+    halo.subviews[1].frame=frame.size.height>frame.size.width?CGRectMake(-3,at-18,10,36):CGRectMake(at-18,-3,36,10);
+}
 enum Action : NSInteger { ActGoBack=1, ActScene, ActInward, ActOutward, ActPlace, ActSave, ActStay, ActLeave };
 }
 @interface FHCustomViewerController () <MTKViewDelegate>
@@ -78,7 +91,11 @@ enum Action : NSInteger { ActGoBack=1, ActScene, ActInward, ActOutward, ActPlace
 - (BOOL)prefersStatusBarHidden {return YES;}
 - (UIButton*)button:(NSString*)title action:(SEL)action tag:(NSInteger)tag in:(UIView*)parent {
     UIButton* b=[UIButton buttonWithType:UIButtonTypeSystem];[b setTitle:title forState:UIControlStateNormal];
-    b.titleLabel.numberOfLines=0;b.titleLabel.textAlignment=NSTextAlignmentCenter;b.backgroundColor=[UIColor colorWithWhite:0.12 alpha:0.9];
+    b.titleLabel.numberOfLines=0;b.titleLabel.textAlignment=NSTextAlignmentCenter;
+    // The way on in blue, leaving without saving in red, the rest dark.
+    const bool main=tag==ActScene || tag==ActSave,loses=tag==ActLeave;
+    FHRound(b,FHViewerColor(main?look::Accent:loses?look::ErrorCard:look::Row,main?1:0.92),FHViewerColor(main?look::Accent:loses?look::Error:look::Line),1);
+    [b setTitleColor:FHViewerColor(main?look::OnAccent:loses?look::Error:look::Text) forState:UIControlStateNormal];
     b.titleLabel.font=[UIFont systemFontOfSize:15];b.titleLabel.adjustsFontSizeToFitWidth=YES;b.titleLabel.minimumScaleFactor=13.0/15;
     // The page reads every touch itself (round 6, finding 3): a button acts only on a tap, and a touch that travels is a
     // slide wherever it began. The action stays on the button for accessibility's own activation (not seen on a phone).
@@ -94,11 +111,7 @@ enum Action : NSInteger { ActGoBack=1, ActScene, ActInward, ActOutward, ActPlace
     _metal.colorPixelFormat=MTLPixelFormatBGRA8Unorm;_metal.autoResizeDrawable=NO;_metal.opaque=YES;
     _metal.delegate=self;_metal.paused=YES;_metal.enableSetNeedsDisplay=YES;_metal.userInteractionEnabled=NO;
     [self.view addSubview:_metal];
-    // The middle line yellow, the outer borders blue; none of them takes a touch (the page reads the touches itself).
-    for(int i=0;i<5;++i) {
-        _lines[i]=[[UIView alloc] init];_lines[i].userInteractionEnabled=NO;[self.view addSubview:_lines[i]];
-        _lines[i].backgroundColor=i==0?[UIColor colorWithRed:1 green:0.85 blue:0.2 alpha:1]:[UIColor colorWithRed:0.2 green:0.8 blue:1 alpha:1];
-    }
+    for(int i=0;i<5;++i){_lines[i]=line(i==0);[self.view addSubview:_lines[i]];}
     for(int eye=0;eye<2;++eye){_help[eye]=label(15,12);[self.view addSubview:_help[eye]];_curve[eye]=label(17,13);[self.view addSubview:_curve[eye]];}
     for(int eye=0;eye<2;++eye) {
         _placeButtons[eye][0]=[self button:NSLocalizedString(@"decoder_go_back",nil) action:@selector(goBack) tag:ActGoBack in:self.view];
@@ -185,9 +198,10 @@ enum Action : NSInteger { ActGoBack=1, ActScene, ActInward, ActOutward, ActPlace
 - (void)refresh {
     if(!_pixelsPerPoint)return;
     const auto& g=_editor->geometry();const CGFloat k=1/_pixelsPerPoint,h=self.view.bounds.size.height;
-    _lines[0].frame=CGRectMake(g.middle*k-1,0,2,h);
-    _lines[1].frame=CGRectMake(g.left*k,0,2,h);_lines[2].frame=CGRectMake(g.right*k-2,0,2,h);
-    _lines[3].frame=CGRectMake(0,g.top*k,self.view.bounds.size.width,2);_lines[4].frame=CGRectMake(0,g.bottom*k-2,self.view.bounds.size.width,2);
+    const CGFloat across=(g.left+g.middle)/2*k,down=(g.top+g.bottom)/2*k;
+    place(_lines[0],CGRectMake(g.middle*k-1,0,2,h),down);
+    place(_lines[1],CGRectMake(g.left*k,0,2,h),down);place(_lines[2],CGRectMake(g.right*k-2,0,2,h),down);
+    place(_lines[3],CGRectMake(0,g.top*k,self.view.bounds.size.width,2),across);place(_lines[4],CGRectMake(0,g.bottom*k-2,self.view.bounds.size.width,2),across);
     for(UIView* line:_lines)line.hidden=_scene || _failed;
     const auto page=custom::pageRects(g,_scene);
     auto points=[k](const custom::Rect& r){return CGRectMake(r.x*k,r.y*k,r.width*k,r.height*k);};
