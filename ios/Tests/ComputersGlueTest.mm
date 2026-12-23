@@ -21,7 +21,9 @@
 #include <atomic>
 #include <csignal>
 #include <cstdio>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <poll.h>
@@ -30,18 +32,22 @@
 #include <unistd.h>
 using namespace flatheadset;
 namespace flatheadset {
-// The desktop session: never granted here.
+// The desktop session: connected at once, with a picture, until FAILS() ends it by its kind. STOPTHROWS: it cannot be ended.
+static std::atomic<RdpSession::Failure> endsBy{RdpSession::Failure::None};static std::atomic<bool> stopThrows{false};static std::atomic<RdpSession*> running{nullptr};
+static const std::thread::id mainThread=std::this_thread::get_id();
 struct RdpSession::Native {};
-RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant,HeadsetVideo::Codec,HeadsetVideo::DecoderFactory,std::shared_ptr<PoseLink> pose):grant_(std::move(grant)),pose_(std::move(pose)){}
-RdpSession::~RdpSession()=default;
-void RdpSession::start(){}
-void RdpSession::stop(){}
-std::string RdpSession::codecFailure() const {return {};}
-std::string RdpSession::failureName() const {return {};}
+RdpSession::RdpSession(std::unique_ptr<SessionGrant> grant,HeadsetVideo::Codec,HeadsetVideo::DecoderFactory,std::shared_ptr<PoseLink> pose):grant_(std::move(grant)),frames_(std::make_shared<Frames>(1920,1080)),decoderChoice_(std::make_shared<DecoderChoice>(frames_)),pose_(std::move(pose)){}
+RdpSession::~RdpSession(){RdpSession* self=this;running.compare_exchange_strong(self,nullptr);}
+void RdpSession::start(){running=this;status_=State::Connected;}
+void RdpSession::stop(){if(status_==State::Connected)status_=State::Stopped;if(stopThrows && std::this_thread::get_id()!=mainThread)throw std::runtime_error("the session did not end");}
+void RdpSession::headsetFailed(){failure_=endsBy.load();status_=State::Failed;}
+std::string RdpSession::codecFailure() const {return "no HEVC decoder";}
+std::string RdpSession::failureName() const {return "ERRCONNECT_TEST";}
 std::shared_ptr<pose::Sensor> makeMotionSensor(std::function<void(const pose::Reading&)>,std::uint16_t,std::string){return {};}
 std::uint64_t motionClock(){return 0;}
 const char* Viewer::profileId() const {return "none";} // The viewers have their own tests.
 }
+static void fails(RdpSession::Failure f){endsBy=f;if(auto* s=running.load())s->headsetFailed();}
 static int viewerMenus=0;static std::string viewerRefusal;
 @implementation FHViewerSettings
 + (std::shared_ptr<const Viewer>)viewerForWindow:(UIWindow*)w {
@@ -57,19 +63,23 @@ static int viewerMenus=0;static std::string viewerRefusal;
 + (void)useH264 {}
 + (void)chooseCodecFrom:(UIViewController*)p changed:(void (^)(void))c {}
 @end
+// The desktop's page: what it was told.
+struct Page { int opened=0,left=0;std::string says;bool ended=false; };static Page desktopPage;
 @implementation FHDesktopController
-- (instancetype)initWithFrames:(std::shared_ptr<Frames>)f decoderChoice:(std::shared_ptr<DecoderChoice>)c viewer:(std::shared_ptr<const Viewer>)v headset:(std::shared_ptr<HeadsetVideo>)h catchSettings:(const CatchSettings&)s {return self;}
-- (void)showSessionStatus:(NSString*)s terminal:(BOOL)t {}
+- (instancetype)initWithFrames:(std::shared_ptr<Frames>)f decoderChoice:(std::shared_ptr<DecoderChoice>)c viewer:(std::shared_ptr<const Viewer>)v headset:(std::shared_ptr<HeadsetVideo>)h catchSettings:(const CatchSettings&)s {++desktopPage.opened;return self;}
+- (void)showSessionStatus:(NSString*)s terminal:(BOOL)t {desktopPage.says=kit::str(s);desktopPage.ended=t;}
 - (void)usePose:(std::shared_ptr<PoseLink>)p menuKeys:(std::shared_ptr<osd::MessageKeys>)k {}
 - (void)recenterCancelled {}
 - (void)showPoseState:(pose::State)s reason:(pose::Reason)r source:(uint16_t)o rate:(uint16_t)a {}
-- (void)appWasLeft {}
+- (void)appWasLeft {++desktopPage.left;}
 @end
 @interface UIViewController (FHGlueTest)
 - (void)setNavigationController:(UINavigationController*)n;
 @end
 @interface NSObject (FHGlueTest)
 - (NSInteger)tableView:(UITableView*)v numberOfRowsInSection:(NSInteger)s;
+- (UITableViewCell*)tableView:(UITableView*)v cellForRowAtIndexPath:(NSIndexPath*)p;
+- (void)tableView:(UITableView*)v didSelectRowAtIndexPath:(NSIndexPath*)p;
 - (void)netServiceBrowser:(id)b didFindService:(NSNetService*)s moreComing:(BOOL)m;
 - (void)netServiceBrowser:(id)b didRemoveService:(NSNetService*)s moreComing:(BOOL)m;
 - (void)netServiceBrowser:(id)b didNotSearch:(NSDictionary*)e;
@@ -93,10 +103,12 @@ Device device(const std::string& id) {
     char* text=nullptr;const long count=BIO_get_mem_data(b,&text);d.key.assign(text,static_cast<std::size_t>(count));BIO_free(b);X509_free(c);EVP_PKEY_free(k);
     return d;
 }
-// A computer on the network with KDE Connect: it answers at ADDRESS until it is switched off.
+// A computer on the network with KDE Connect: it answers at ADDRESS until it is switched off. NAME: what it says it is called once it
+// proved itself. GRANTS: it gives the desktop it is asked for. MANNERS: what it does with a connection.
+enum class Manners { Link, Silent, NotTls };
 class Computer {
 public:
-    explicit Computer(const Device& d):device_(d) {
+    explicit Computer(const Device& d,Manners m=Manners::Link):device_(d),manners_(m) {
         listener_=socket(AF_INET,SOCK_STREAM,0);sockaddr_in a{};a.sin_family=AF_INET;a.sin_addr.s_addr=htonl(INADDR_LOOPBACK);
         if(bind(listener_,reinterpret_cast<sockaddr*>(&a),sizeof(a))!=0 || listen(listener_,8)!=0)std::abort();
         socklen_t n=sizeof(a);getsockname(listener_,reinterpret_cast<sockaddr*>(&a),&n);
@@ -106,20 +118,23 @@ public:
     void off(){over_=true;if(thread_.joinable())thread_.join();if(listener_>=0){close(listener_);listener_=-1;}}
     void drop(){drop_=true;}     // The connection breaks.
     void unpair(){unpair_=true;} // It asks to pair: it no longer trusts the phone.
-    std::string address;std::atomic<int> links{0},desktops{0};std::atomic<bool> linked{false}; // DESKTOPS: how often the desktop was asked for.
+    std::string address,name="Studio";bool grants=false;std::atomic<int> links{0},desktops{0},stops{0},took{0}; // TOOK: connections.
+    std::atomic<bool> linked{false}; // DESKTOPS: how often the desktop was asked for.
 private:
-    Device device_;int listener_=-1;std::thread thread_;std::atomic<bool> over_{false},drop_{false},unpair_{false};
+    Device device_;Manners manners_;int listener_=-1;std::thread thread_;std::atomic<bool> over_{false},drop_{false},unpair_{false};
     void run(){while(!over_){pollfd p{listener_,POLLIN,0};if(poll(&p,1,20)>0){const int fd=accept(listener_,nullptr,nullptr);if(fd>=0){serve(fd);close(fd);linked=false;}}}}
     void serve(int fd) {
         timeval limit{5,0};setsockopt(fd,SOL_SOCKET,SO_RCVTIMEO,&limit,sizeof(limit));
-        char c;std::string line;while(read(fd,&c,1)==1 && c!='\n')line+=c;
+        ++took;char c;std::string line;while(read(fd,&c,1)==1 && c!='\n')line+=c;
+        if(manners_==Manners::NotTls){const char no[]="not TLS at all\n";(void)!write(fd,no,sizeof(no));return;}
+        if(manners_==Manners::Silent){while(!over_)usleep(5000);return;}
         SSL_CTX* ctx=SSL_CTX_new(TLS_method());BIO* b=BIO_new_mem_buf(device_.pem.data(),-1);X509* cert=PEM_read_bio_X509(b,nullptr,nullptr,nullptr);BIO_free(b);
         b=BIO_new_mem_buf(device_.key.data(),-1);EVP_PKEY* key=PEM_read_bio_PrivateKey(b,nullptr,nullptr,nullptr);BIO_free(b);
         SSL_CTX_use_certificate(ctx,cert);SSL_CTX_use_PrivateKey(ctx,key);SSL_CTX_set_verify(ctx,SSL_VERIFY_NONE,nullptr);
         SSL* tls=SSL_new(ctx);SSL_set_fd(tls,fd);
         const auto say=[&](const Json& v){const auto t=v.dump()+"\n";SSL_write(tls,t.data(),static_cast<int>(t.size()));};
         if(SSL_connect(tls)==1) {
-            Identity me;me.id=device_.id;say(identityPacket(me));
+            Identity me;me.id=device_.id;Json greeting=identityPacket(me);greeting["body"]["deviceName"]=name;say(greeting);
             std::string pending;drop_=unpair_=false;
             while(!over_ && !drop_) {
                 if(unpair_.exchange(false))say(packet("kdeconnect.pair",{{"pair",true},{"timestamp",1}}));
@@ -130,7 +145,11 @@ private:
                     if(v["type"]=="kdeconnect.identity"){++links;linked=true;}
                     if(v["type"]!="kdeconnect.virtualmonitor.request")continue;
                     if(v["body"]["action"]=="requestCapabilities")say(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","capabilities"},{"supports_remote_desktop",true},{"supports_virt_mon",true},{"nativePanelVersion",1}}));
-                    if(v["body"]["action"]=="request")++desktops;
+                    if(v["body"]["action"]=="stop")++stops;
+                    if(v["body"]["action"]!="request")continue;
+                    ++desktops;
+                    if(grants)say(packet("kdeconnect.virtualmonitor.request",{{"protocolVersion",2},{"action","connect"},{"sessionId",v["body"]["sessionId"]},{"protocol","rdp"},{"security","nla"},
+                        {"certificateHash","sha256"},{"status","ready"},{"panel",v["body"]["panel"]},{"port",3389},{"username","u"},{"password","p"},{"certificateFingerprint",std::string(64,'a')}}));
                 }
             }
         }
@@ -159,10 +178,16 @@ struct Phone {
     void viewer(){press(0);}
     void disconnect(){press(2);}
     void pressCatch(){press(3);}
+    void stop(){press(4);}
+    std::string row(){@autoreleasepool {return kit::str(((UITableViewCell*)[(id)screen tableView:screen.tableView cellForRowAtIndexPath:[NSIndexPath new]]).textLabel.text);}}
+    void tap(){@autoreleasepool {[(id)screen tableView:screen.tableView didSelectRowAtIndexPath:[NSIndexPath new]];}kit::turn();}
+    bool desktop(){@autoreleasepool {return [pages.topViewController isKindOfClass:FHDesktopController.class];}}
+    bool alone(){@autoreleasepool {return pages.topViewController==screen;}}
+    void notSearched(NSNumber* code){@autoreleasepool {[(id)screen netServiceBrowser:kit::network().browser didNotSearch:@{NSNetServicesErrorCode:code}];}kit::turn();}
     // Bonjour finds a computer, or it goes.
     NSNetService* found(const std::string& name,const std::string& identity,const std::string& peer,const std::vector<std::string>& at) {
         NSNetService* s=kit::service(name,identity,peer,at);id browser=kit::network().browser;
-        @autoreleasepool {[(id)screen netServiceBrowser:browser didFindService:s moreComing:NO];[(id)screen netServiceDidResolveAddress:s];}
+        @autoreleasepool {[(id)screen netServiceBrowser:browser didFindService:s moreComing:NO];if(kit::resolving(s))[(id)screen netServiceDidResolveAddress:s];}
         kit::turn();return s;
     }
     void lost(NSNetService* s){@autoreleasepool {[(id)screen netServiceBrowser:kit::network().browser didRemoveService:s moreComing:NO];}kit::turn();}
@@ -182,6 +207,11 @@ int main() {
     const std::vector<std::string> nowhere=[]{ // An address where nothing answers any more.
         Computer gone(device(std::string(32,'d')));const auto a=gone.address;gone.off();return std::vector<std::string>{a};}();
     pair();remember();
+    // What the app finds in Documents, and its log.
+    char folder[]="/tmp/fh-glue-XXXXXX";if(!mkdtemp(folder))return 2;setenv("FH_DOCUMENTS",folder,1);
+    const std::string logFile=std::string(folder)+"/log.txt",settingsFile=std::string(folder)+"/"+CatchSettingsName;SessionLog::shared().open(logFile);
+    const auto logged=[&]{std::ifstream f(logFile);return std::string(std::istreambuf_iterator<char>(f),{});};
+    const auto over=[](Phone& p){return until([&]{return !has(p.status(),"Connecting") && !has(p.status(),"Looking");},12);};
     {   // Each order is obeyed: found, linked; a Catch that waited is done, once.
         Computer computer(desk);Phone p;
         check(p.status()=="Looking for Studio…" && net.searching,"the screen opens: the last computer is looked for, and the status says so"+got(p));
@@ -250,12 +280,12 @@ int main() {
         Computer wrong(impostor);Phone q;q.found("a",deskId,"Studio",{wrong.address});until([&]{return !has(q.status(),"Connecting") && !has(q.status(),"Looking");});
         check(has(q.status(),"another identity") && !reason(q) && kept()==deskId,"another device answers under its name: said so, not forgotten"+got(q));
         Computer computer(desk);Phone s;s.found("a",deskId,"Studio",{computer.address});until([&]{return has(s.status(),"Paired");});computer.drop();
-        until([&]{return !has(s.status(),"Paired");});check(has(s.status(),"The desktop connection failed.") && !reason(s),"a link that lived is cut: said so"+got(s));
+        until([&]{return !has(s.status(),"Paired");});check(has(s.status(),"The link to Studio ended.") && !has(s.status(),"desktop") && !reason(s),"a link that lived is cut, no desktop asked for: told as the link's end"+got(s));
         Phone v;viewerRefusal="This viewer cannot be used.";v.found("a",deskId,"Studio",{computer.address});check(v.status()=="This viewer cannot be used.","the viewer is refused: its own sentence"+got(v));viewerRefusal.clear();
-        Phone n;@autoreleasepool {[(id)n.screen netServiceBrowser:net.browser didNotSearch:@{NSNetServicesErrorCode:@YES}];}kit::turn();
-        check(has(n.status(),"search") && !reason(n),"the search does not start: said so"+got(n));
+        Phone n;n.notSearched(@(-72008));check(has(n.status(),"could not start.") && !has(n.status(),"access") && !reason(n),"the search does not start: only that is said"+got(n));
+        Phone d;d.notSearched(@(-65570));check(has(d.status(),"local network access") && !reason(d),"   iOS's policy denied it: its access in Settings is what is said"+got(d));
         Phone k;k.found("a",deskId,"Studio",{computer.address});until([&]{return has(k.status(),"Paired");});keys.pin=-25308;
-        until([&]{return !has(k.status(),"Paired");});check(has(k.status(),"keychain did not give") && !reason(k) && kept()==deskId,"the pairing cannot be read while the link lives: said as that"+got(k));pair();
+        until([&]{return !has(k.status(),"Paired");});check(has(k.status(),"keychain does not let") && has(k.status(),"Press Catch") && !reason(k) && kept()==deskId,"the pairing cannot be read while the link lives: said as that"+got(k));pair();
     }
     {   // Settled point 6: a newer address is told, and nobody who announces its identity hides the paired computer.
         Phone p;p.found("a",deskId,"Studio",nowhere);until([&]{return !has(p.status(),"Connecting") && !has(p.status(),"Looking");});
@@ -277,6 +307,75 @@ int main() {
         p.disconnect();NSNetService* s=p.found("b",otherId,"Laptop",nowhere);check(p.listed()==1,"another computer is listed");p.lost(s);check(p.listed()==0,"   it goes: the list has it no more");
         Phone c;c.found("a",deskId,"Studio",{computer.address});until([&]{return computer.links==3 && computer.linked;});c.close();check(until([&]{return !computer.linked;}),"the screen closes: its link ends");
     }
+    {   // Continuation 19, part B, point 1: the name is the proved peer's.
+        for(const bool last:{true,false}) {
+            Computer paired(desk),stranger(impostor);paired.name="Workshop";Phone r;r.cover();
+            if(last)r.found("a",deskId,"Studio",{paired.address});
+            r.found("b",deskId,"Evil",{stranger.address});
+            if(!last)r.found("a",deskId,"Studio",{paired.address});
+            check(r.row()=="Studio",std::string("a second device announces the paired identity as \"Evil\", ")+(last?"last":"first")+": the row has the proved name (got \""+r.row()+"\")");
+            r.uncover();until([&]{return has(r.status(),"Paired");});
+            check(r.row()=="Workshop","   linked: the row has the name the computer gave itself (got \""+r.row()+"\")");
+            Phone again;check(again.status()=="Looking for Workshop…","   and so has the next start"+got(again));remember();
+        }
+        Computer stranger(impostor);Phone q;q.found("b",deskId,"Studio",{stranger.address});over(q);const std::string said=q.status();const int before=stranger.took;
+        for(int i=0;i<5;++i){q.found("b",deskId,"Studio",{stranger.address});settle();}
+        check(stranger.took==before && q.status()==said && has(said,"another identity"),"a stranger alone announces itself five times more: no link by itself, the sentence stands (got "+std::to_string(stranger.took-before)+")"+got(q));
+        Computer paired(desk);q.found("a",deskId,"Studio",{paired.address});check(until([&]{return paired.links==1;}) && stranger.took==before,"   the paired computer announces itself: linked by itself, the stranger not asked"+got(q));
+    }
+    {   // Point 2: something took the connection and did not finish the link.
+        for(const auto manners:{Manners::NotTls,Manners::Silent}) {
+            Computer odd(desk,manners);Phone p;p.found("a",deskId,"Studio",{odd.address});over(p);
+            check(odd.took>0 && has(p.status(),"took the connection but did not complete the link") && !has(p.status(),"Check that it is on"),std::string("it takes the connection and ")+(manners==Manners::Silent?"stays silent":"sends what is not the protocol")+": not \"did not answer\""+got(p));
+        }
+        keys.identities=2;Phone two;check(has(two.status(),"more than one KDE Connect identity") && !has(two.status(),"Catch"),"two identities in the keychain: said as that, no cure named"+got(two));
+        two.pressCatch();check(has(two.status(),"more than one KDE Connect identity"),"   Catch: the same"+got(two));keys.identities=1;
+        for(const bool group:{true,false}) {
+            (group?keys.group:keys.identity)=-34018;Phone k;check(has(k.status(),"could not read KDE Connect") && !has(k.status(),"Catch"),std::string("the keychain refuses ")+(group?"the shared group":"the identity")+": said, no cure named"+got(k));pair();
+        }
+    }
+    {   // Point 3: the reason of a refused Catch stays.
+        {std::ofstream f(settingsFile);f<<"{ not json";}
+        Computer computer(desk);Phone p;p.pressCatch();p.found("a",deskId,"Studio",{computer.address});until([&]{return computer.linked.load();});settle();
+        check(computer.links==1 && has(p.status(),"Catch did not start") && computer.desktops==0,"a waiting Catch, the settings file is faulty: linked, and the reason stays"+got(p));
+        check(has(logged(),"Catch refused: the hidden Catch settings are faulty: "),"   it is in the log too");
+        unlink(settingsFile.c_str());p.pressCatch();check(until([&]{return computer.desktops==1;}) && !has(p.status(),"did not start"),"   the file is gone: the next Catch asks for the desktop"+got(p));
+        viewerRefusal="This viewer cannot be used.";p.pressCatch();settle();check(p.status()=="This viewer cannot be used." && computer.desktops==1,"the viewer is refused at Catch: its sentence, nothing asked"+got(p));viewerRefusal.clear();
+    }
+    {   // Point 4: the reason in the program's words is in the log, and nowhere else.
+        Phone p;p.found("a",deskId,"Studio",nowhere);over(p);check(has(logged(),"the link to the computer failed: No address of the computer answered"),"a link that failed: its reason is logged");
+        keys.pin=-34018;Phone q;q.found("a",deskId,"Studio",nowhere);check(has(logged(),"the link cannot begin: KDE Connect's pairing cannot be read: keychain -34018"),"a link that cannot begin: its reason is logged");pair();
+    }
+    {   // Point 5: what is listed, and when the pairing is read.
+        Phone p;p.found("a",phoneId,"Myself",nowhere);kit::network().protocol="7";p.found("b",otherId,"Old",nowhere);kit::network().protocol="8";check(p.listed()==0,"the phone's own announcement and another version of the protocol: not listed");
+        p.found("c",otherId,"Laptop",nowhere);check(p.listed()==1,"   a computer: listed");
+        Computer computer(desk);Phone changed;keys.next=other.der;keys.nextAt=keys.pinReads+2;changed.found("a",deskId,"Studio",{computer.address});over(changed);
+        check(has(changed.status(),"pairing in KDE Connect changed") && computer.took==0,"the pairing changes as the link begins: read before anything is sent to the computer"+got(changed));pair();
+    }
+    {   // The desktop: its page, its end, the app left with it.
+        Computer computer(desk);computer.grants=true;desktopPage={};Phone p;p.pressCatch();p.found("a",deskId,"Studio",{computer.address});
+        check(until([&]{return p.desktop();}) && desktopPage.opened==1 && !desktopPage.ended,"the computer gives the desktop: its page opens");
+        p.stop();check(until([&]{return desktopPage.ended;}) && has(desktopPage.says,"Desktop session stopped.") && computer.stops>0,"Stop: the computer is told, the page says it (got \""+desktopPage.says+"\")");
+        p.uncover();check(p.alone() && has(p.status(),"Desktop session stopped."),"   back in the list: the same sentence"+got(p));
+        const int before=computer.stops;desktopPage={};p.pressCatch();until([&]{return p.desktop();});@autoreleasepool {[p.screen viewWillDisappear:NO];}
+        p.leave();check(desktopPage.left==1 && p.alone(),"the app is left with a desktop: its page is told and goes");
+        check(until([&]{return computer.stops>before && !computer.linked;}),"   the computer is told that it ends, then the link closes");
+        check(until([&]{return p.status()=="Disconnected";}) && has(logged(),"the desktop session stopped and the computer was told"),"   and the screen knows"+got(p));
+        p.uncover();p.comeBack();check(p.status()=="Looking for Studio…","   back in the app: looked for"+got(p));
+        p.found("a",deskId,"Studio",{computer.address});p.pressCatch();until([&]{return p.desktop();});stopThrows=true;p.leave();
+        check(until([&]{return p.status()=="Disconnected";}) && until([&]{return !computer.linked;}),"left, and the computer could not be told: the link is over, not a failure"+got(p));stopThrows=false;
+    }
+    {   // A desktop that fails, by its kind.
+        Computer computer(desk);computer.grants=true;Phone p;p.pressCatch();p.found("a",deskId,"Studio",{computer.address});until([&]{return p.desktop();});kit::question().clear();
+        fails(RdpSession::Failure::Codec);
+        check(until([&]{return desktopPage.ended && has(desktopPage.says,"no HEVC decoder");}) && kit::question().empty(),"HEVC cannot be used: the page says why, nothing is asked over it (got \""+desktopPage.says+"\")");
+        p.uncover();check(has(kit::question(),"no HEVC decoder"),"   back in the list: H.264 is offered with the reason (got \""+kit::question()+"\")");
+        p.pressCatch();until([&]{return p.desktop();});fails(RdpSession::Failure::Unreachable);
+        check(until([&]{return desktopPage.ended && has(desktopPage.says,"could not open the connection") && has(desktopPage.says,"[ERRCONNECT_TEST]");}),"the desktop's service cannot be reached: its own sentence, with the name of the error (got \""+desktopPage.says+"\")");
+        p.uncover();p.pressCatch();until([&]{return p.desktop() && !desktopPage.ended;});computer.drop();
+        check(until([&]{return desktopPage.ended;}) && has(desktopPage.says,"The desktop connection failed.") && p.status()==desktopPage.says,"the link is cut under a desktop: the desktop's failure, on the page and in the list (got \""+desktopPage.says+"\")");
+    }
+    unlink(logFile.c_str());rmdir(folder);
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"computers glue: all checks passed");
     return failures?1:0;
 }

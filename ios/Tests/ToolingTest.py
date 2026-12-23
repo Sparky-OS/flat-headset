@@ -30,19 +30,19 @@ for part in re.split(r'\n(?=- \()',computers[computers.index('\n@implementation 
 events={'opened':'viewDidLoad','cameIntoView':'viewDidAppear:','covered':'viewWillDisappear:','left':'leftApp','active':'becameActive','closed':'disconnect',
         'stopped':'leftLinkClosed','disconnected':'disconnectPressed','identityHeld':'readIdentity','noIdentity':'readIdentity','searchFailed':'netServiceBrowser:didNotSearch:',
         'found':'netServiceDidResolveAddress:','lost':'netServiceBrowser:didRemoveService:moreComing:','tapped':'tableView:didSelectRowAtIndexPath:',
-        'linkBegan':'link:at:','linkMade':'link:at:','linkRefused':'link:at:','linkFailed':'link:at:','catchPressed':'catchDesktop','viewerPressed':'viewerPressed','tick':'tickIn:'}
+        'linkBegan':'link:at:','linkMade':'link:at:','linkRefused':'link:at:','linkFailed':'link:at:','catchPressed':'catchDesktop','sessionChanged':'link:at:','viewerPressed':'viewerPressed','tick':'tickIn:'}
 wrong=[]
 for event,name in events.items():
     call='_screen->'+event+'(';times=computers.count(call);due=2 if event=='linkRefused' else 1
     if times!=due or call not in methods.get(name,''):
         wrong.append(event);print(f'FAIL: the Computers screen reports "{event}" {due} time(s), from "{name}": {times} times, '+(', '.join(n for n,m in methods.items() if call in m) or 'nowhere'))
 public=re.search(r'class ComputersScreen \{\npublic:\n(.*?)\nprivate:',(ROOT/'Sources/LastComputer.hpp').read_text(),re.S)
-unlisted=set(re.findall(r'^    (?:void|bool) (\w+)\(',public.group(1),re.M))^set(events) if public else {'ComputersScreen'}
+unlisted=set(re.findall(r'^    (?:void|bool|SessionView) (\w+)\(',public.group(1),re.M))^set(events) if public else {'ComputersScreen'}
 if unlisted:wrong.append('events');print('FAIL: the events of ComputersScreen are the ones held here: '+', '.join(sorted(unlisted)))
 kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
-assert set(re.findall(r'@"([a-z.]+)"',kept))=={'computer.last.id','computer.last.name'},kept
+assert set(re.findall(r'"(computer[a-z.]*)"',kept))=={'computer.last.id','computer.last.name','computer.name.'},kept
 assert not wrong,'reported otherwise: '+', '.join(wrong)
-print('PASS: the Computers screen reports each event from the method where it happens, and keeps the last computer\'s identity and name alone')
+print('PASS: the Computers screen reports each event from the method where it happens, and keeps the last computer\'s identity and each computer\'s name alone')
 # Continuation 19: the project links by name; a framework imported and not linked fails only at the build on the Mac.
 project=(ROOT/'FlatHeadset.xcodeproj/project.pbxproj').read_text()
 linked=[set(re.findall(r'"-framework",(\w+)',flags)) for flags in re.findall(r'OTHER_LDFLAGS = \((.*?),\);',project)]

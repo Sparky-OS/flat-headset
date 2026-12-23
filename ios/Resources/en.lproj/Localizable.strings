@@ -9,8 +9,13 @@
 "link_no_answer" = "The computer did not answer. Check that it is on, runs KDE Connect and is on this phone’s network.";
 "link_other_identity" = "A computer answered as %@ with another identity than the one KDE Connect holds. No link was made.";
 "link_pairing_changed" = "The pairing in KDE Connect changed during the link. Press Catch to link again.";
-"link_unreadable" = "This phone’s keychain did not give KDE Connect’s pairing. Press Catch to try again.";
-"search_failed" = "The search for computers could not start. Check Flat Headset’s local network access in Settings.";
+"link_unreadable" = "This phone’s keychain does not let Flat Headset read KDE Connect’s data yet. Press Catch to try again.";
+"link_several_identities" = "This phone’s keychain holds more than one KDE Connect identity. Flat Headset cannot tell which one your computers know.";
+"link_keychain" = "Flat Headset could not read KDE Connect’s data in this phone’s keychain.";
+"link_not_completed" = "A device at the address of %@ took the connection but did not complete the link.";
+"link_ended" = "The link to %@ ended.";
+"search_failed" = "The search for computers could not start.";
+"search_refused" = "The search for computers could not start. Check Flat Headset’s local network access in Settings.";
 "choose_computer" = "Choose a computer to pair with.";
 "connecting" = "Connecting…";
 "disconnect" = "Disconnect";

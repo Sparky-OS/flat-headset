@@ -21,6 +21,9 @@ struct Settings : LastComputerStore {
     LastComputer load() override {return kept;}
     void save(const LastComputer& c) override {kept=c;}
     void clear() override {kept={};}
+    std::map<std::string,std::string> names;
+    std::string nameOf(const std::string& id) override {return names[id];}
+    void setName(const std::string& id,const std::string& name) override {names[id]=name;}
 };
 const LastComputer Desk{"a1b2c3","Studio"},Other{"d4e5f6","Laptop"};
 const std::string PairFirst="Pair with this computer before catching its desktop.",PairThere="Pair in KDE Connect",Looking="Looking for Studio",Missing="Studio was not found.";
@@ -54,7 +57,12 @@ struct App : ComputersHands {
             case Say::Session:show("session failed");break;
             case Say::Viewer:show("viewer");break;
             case Say::ViewerLocked:show("disconnect first");break;
-            default:show("Pairing failed. [reason]");break; // What round 17 said of every kind.
+            case Say::BrokeOff:show("not completed by "+c.name);break;
+            case Say::SearchRefused:show("search refused");break;
+            case Say::SeveralIdentities:show("several identities");break;
+            case Say::Keychain:show("keychain, no cure");break;
+            case Say::LinkEnded:show("the link to "+c.name+" ended");break;
+            case Say::CatchRefused:show("Catch refused");break;
         }
     }
     void tickIn(double seconds) override {timers.push_back(now+seconds);}
@@ -70,7 +78,14 @@ struct App : ComputersHands {
         if(!window){screen.linkRefused(id,LinkFailure::Viewer);return;}
         linked.clear();linking=id;action=false;tried=addresses;screen.linkBegan(id);
     }
-    void catchDesktop() override {if(!linked.empty())++caught;else action=true;}
+    bool refuses=false;int questions=0; // REFUSES: the Catch settings are faulty. QUESTIONS: how often those of the screen were closed.
+    bool catchDesktop() override {if(refuses)return false;if(!linked.empty())++caught;else action=true;return true;}
+    void leftLinkClosed() override {told();}
+    void closeQuestions() override {++questions;}
+    // The desktop session's new status, on the status line as Computers.mm does it.
+    SessionView session(SessionStatus s,bool hevc=false,bool pictures=false,bool shown=false,bool onTop=true) {
+        const auto view=screen.sessionChanged(s,hevc,pictures,shown,onTop);if(view.say)show(s==SessionStatus::Idle?"Paired":std::string("session ")+std::to_string(static_cast<int>(s)));return view;
+    }
     // What happens to the app and to the person's fingers.
     void open(){screen.opened(now);appear();} // viewDidLoad: a plain start and the quick action alike; then the view shows.
     void appear(){window=true;screen.cameIntoView(now);find();}
@@ -90,10 +105,10 @@ struct App : ComputersHands {
     // The link's thread: the computer proved who it is and still trusts the phone, or it ends with an exception.
     void answered(const LastComputer& c) {
         if(linking!=c.id)return;
-        linked=c.id;linking.clear();screen.linkMade(c);show("Paired");
+        linked=c.id;linking.clear();screen.linkMade(c);session(SessionStatus::Idle);
         if(action){action=false;++caught;}
     }
-    void ended(const std::string& id,LinkFailure why){linked.clear();linking.clear();action=false;screen.linkFailed(id,why);}
+    void ended(const std::string& id,LinkFailure why,const std::vector<std::string>& strangers={}){linked.clear();linking.clear();action=false;screen.linkFailed(id,why,strangers);}
     void press(){said.clear();screen.catchPressed(now);find();} // Catch.
     void wait(double seconds) {
         const double end=now+seconds;
@@ -105,7 +120,11 @@ struct App : ComputersHands {
         now=end;
     }
     void close(){linked.clear();linking.clear();action=false;searching=false;screen.closed();status="disconnected";}
-    void leave(bool stopping=false){screen.left(stopping);if(!stopping)close();} // The Home button; STOPPING: a desktop session ends first.
+    void leave(bool stopping=false) { // The Home button; STOPPING: a desktop session ends first.
+        if(stopping)screen.sessionChanged(SessionStatus::Connected,false,false,true,false);
+        const bool first=screen.left();if(stopping){check(first,"the app is left with a desktop: the computer is told first");return;}
+        close();if(first)screen.stopped(now); // Told at once.
+    }
     void told(){close();screen.stopped(now);find();} // The computer was told: the link left behind is over.
     void comeBack(){screen.active(now);find();}
     void disconnect_(){screen.disconnected();close();} // The person's Disconnect.
@@ -210,6 +229,7 @@ int main() {
         failed.answered(Desk);check(failed.caught==1,"   and the desktop is caught");
         App none(settings);settings.clear();none.open();none.press();check(none.status==PairFirst,"no last computer: Catch says to pair first");settings.save(Desk);
         App cut(settings);cut.open();cut.found(Desk);cut.answered(Desk);cut.ended(Desk.id,LinkFailure::Session);
+        check(cut.status=="the link to Studio ended","a link cut with no desktop asked for: told as the link's end (got \""+cut.status+"\")");
         cut.press();cut.answered(Desk);check(cut.caught==1,"a link lost after it was made: Catch links it again and catches");
     }
     {   // Settled point 4: forgotten only when its pairing is gone.
@@ -228,21 +248,29 @@ int main() {
         check(settings.kept.id==Desk.id && locked.status=="keychain","a keychain that cannot be read: its reason, nothing forgotten (got \""+locked.status+"\")");
         locked.pins[Desk.id]=Pin::Held;locked.press();locked.answered(Desk);check(locked.caught==1,"   it answers again: Catch links and catches");
         const std::pair<LinkFailure,const char*> kinds[]={{LinkFailure::Unreadable,"keychain"},{LinkFailure::PairingChanged,"pairing changed"},{LinkFailure::OtherIdentity,"another identity than Studio's"},
-            {LinkFailure::NoIdentity,"Pair in KDE Connect"},{LinkFailure::Viewer,"viewer"},{LinkFailure::Network,"no answer"},{LinkFailure::Session,"session failed"}};
+            {LinkFailure::NoIdentity,"Pair in KDE Connect"},{LinkFailure::Viewer,"viewer"},{LinkFailure::Network,"no answer"},{LinkFailure::Session,"the link to Studio ended"},
+            {LinkFailure::BrokeOff,"not completed by Studio"},{LinkFailure::SeveralIdentities,"several identities"},{LinkFailure::Keychain,"keychain, no cure"}};
         for(const auto& [kind,sentence]:kinds) {
             App kept(settings);kept.open();kept.found(Desk);kept.ended(Desk.id,kind);
             check(settings.kept.id==Desk.id && kept.status==sentence,"a link ended by failure "+std::to_string(static_cast<int>(kind))+": not forgotten, in its own words (got \""+kept.status+"\")");
             settings.save(Desk);
         }
         // The search was refused.
-        App search(settings);search.open();search.screen.searchFailed();search.wait(11);
-        check(search.status=="no search" && settings.kept.id==Desk.id,"the search refused: that stays, nothing forgotten");
+        App search(settings);search.open();search.screen.searchFailed(-72000);search.wait(11);
+        check(search.status=="no search" && settings.kept.id==Desk.id,"the search did not start: that stays, nothing forgotten");
+        App policy(settings);policy.open();policy.screen.searchFailed(-65570);check(policy.status=="search refused","Bonjour's number for a policy that denied it: said as that (got \""+policy.status+"\")");
+        bool rest=true;for(const long error:{-65569L,-65571L,-65555L,-72008L,-72004L,0L,1L})rest=rest && searchFailure(error)==LinkFailure::NoSearch;
+        check(rest,"   any other number: only that it did not start");
         // The keychain's answers: only "no such item" is something that is not there.
         const auto said=[](KeychainItem item,long status){try {requireKeychain(item,status);}catch(const LinkRefusal& e){return static_cast<int>(e.kind);}return -1;};
         check(said(KeychainItem::Identity,0)==-1 && said(KeychainItem::Pairing,0)==-1 && said(KeychainItem::Identity,-25300)==static_cast<int>(LinkFailure::NoIdentity)
               && said(KeychainItem::Pairing,-25300)==static_cast<int>(LinkFailure::PairingGone),"the keychain has it, or says that there is none");
-        bool others=true;for(const long status:{-25308L,-25291L,-34018L,-50L,1L})for(const auto item:{KeychainItem::Identity,KeychainItem::Pairing})others=others && said(item,status)==static_cast<int>(LinkFailure::Unreadable);
-        check(others,"any other answer of the keychain (locked, not available, not entitled) is a keychain that cannot be read, for both");
+        bool others=true;for(const long status:{-25291L,-34018L,-50L,1L})for(const auto item:{KeychainItem::Identity,KeychainItem::Pairing,KeychainItem::Group})others=others && said(item,status)==static_cast<int>(LinkFailure::Keychain);
+        check(others,"any other answer (not available, not entitled) is one no new Catch changes, for all three");
+        bool yet=true;for(const auto item:{KeychainItem::Identity,KeychainItem::Pairing,KeychainItem::Group})yet=yet && said(item,-25308)==static_cast<int>(LinkFailure::Unreadable);
+        check(yet,"\"interaction not allowed\" is one that may be read at the next Catch, for all three");
+        const auto count=[](unsigned long n){try {requireOneIdentity(n);}catch(const LinkRefusal& e){return static_cast<int>(e.kind);}return -1;};
+        check(count(1)==-1 && count(0)==static_cast<int>(LinkFailure::NoIdentity) && count(2)==static_cast<int>(LinkFailure::SeveralIdentities),"one identity is the phone's; none is none; two are told as two");
     }
     {   // Continuation 18, settled point 1: KDE Connect's identity is asked for again.
         App app(settings);app.identity=Pin::None;app.open();check(app.status==PairThere,"no identity on the phone: said when the screen opens (got \""+app.status+"\")");
@@ -298,11 +326,12 @@ int main() {
         check(reach({{"a","desk"},{"b","stranger"}},{"a","b"})=="linked at a","the computer answers first: linked there");
         check(reach({{"b","desk"}},{"a","b"})=="linked at b","an address where nothing answers is passed over");
         check(reach({{"a","TLS handshake failed"},{"b","desk"}},{"a","b"})=="linked at b","one that breaks off is passed over");
+        check(reach({{"a","TLS handshake failed"}},{"a","b"})==std::to_string(static_cast<int>(LinkFailure::BrokeOff))+" TLS handshake failed","one takes the connection and breaks off, nothing else answers: that is the reason (got \""+reach({{"a","TLS handshake failed"}},{"a","b"})+"\")");
         check(reach({{"a","stranger"}},{"a","b"})==other+" another certificate","only another device answers: that is the reason (got \""+reach({{"a","stranger"}},{"a","b"})+"\")");
         check(reach({},{"a","b"})==network+" No address of the computer answered","nothing answers: that is the reason");
     }
     {   // Settled point 7: a sentence stays until the person acts.
-        App app(settings);app.open();app.found(Desk);app.ended(Desk.id,LinkFailure::Session);app.found(Other);
+        App app(settings);app.open();app.found(Desk);app.answered(Desk);app.press();app.ended(Desk.id,LinkFailure::Session);app.found(Other);
         check(app.status=="session failed","another computer is found after a failed link: the sentence stays (got \""+app.status+"\")");
         app.screen.viewerPressed();check(app.menus==1 && app.status=="Choose","   the Viewer menu opens, and the sentence went with that act (got "+std::to_string(app.menus)+" menus, \""+app.status+"\")");
         App missing(settings);missing.open();missing.wait(11);missing.found(Other);check(missing.status==Missing+" Choose","\"was not found\" stays, now with a list to choose from (got \""+missing.status+"\")");
@@ -342,6 +371,76 @@ int main() {
         check(app.links==2 && app.caught==2,"   the computer was told: linked again, and that Catch is done once (got "+std::to_string(app.caught)+")");
         App stay(settings);stay.open();stay.found(Desk);stay.answered(Desk);stay.leave(true);stay.told();check(stay.links==1 && stay.status!=Looking,"told while the app is still left: nothing begins");
         stay.comeBack();check(stay.linking==Desk.id,"   back in the app: linked");
+    }
+    {   // Continuation 19, part B, point 1: a computer is called what it said when it proved itself.
+        Settings own;own.save({Desk.id,"Studio"});App app(own);app.open();app.announce("b",{Desk.id,"Evil"},"stranger");
+        check(app.list().front().name=="Studio","the last computer is announced under another name: the list has the one it proved (got \""+app.list().front().name+"\")");
+        app.answered({Desk.id,"Workshop"});app.announce("c",{Desk.id,"Evil"},"stranger 2");
+        check(own.kept.name=="Workshop" && app.list().front().name=="Workshop","it proves itself with a new name: that one is kept, and shown (got \""+own.kept.name+"\", \""+app.list().front().name+"\")");
+        app.announce("o",{Other.id,"Lap"},"o");check(app.list().back().name=="Lap","a computer never linked: the name it announces");
+        app.announce("o",{Other.id,"Lap 2"},"o");check(app.list().back().name=="Lap 2","   announced anew: the newest (got \""+app.list().back().name+"\")");
+        app.tap(Other);app.answered({Other.id,"Laptop"});app.announce("d",{Desk.id,"Evil"},"stranger");
+        check(app.list().front().name=="Workshop" && own.kept.name=="Laptop","another is linked: the first keeps the name it proved (got \""+app.list().front().name+"\")");
+        App next(own);next.open();check(next.status=="Looking for Laptop","   the next start says the proved name");
+        next.ended(Other.id,LinkFailure::PairingGone);next.announce("o",{Other.id,"Lap"},"o");check(next.list().front().name=="Lap","its pairing is gone: it is a computer never linked again (got \""+next.list().front().name+"\")");
+    }
+    {   // A stranger under its identity: not tried again by itself in this search; the computer itself, elsewhere, is.
+        Settings own;own.save(Desk);App app(own);app.open();app.announce("b",Desk,"stranger");app.ended(Desk.id,LinkFailure::OtherIdentity,{"stranger"});app.said.clear();
+        for(int i=0;i<5;++i)app.announce("b",Desk,"stranger");
+        check(app.links==1 && app.said.empty(),"a stranger alone announces itself five times more: no link, the sentence stands (got "+std::to_string(app.links)+" links, "+std::to_string(app.said.size())+" sentences)");
+        app.announce("a",Desk,"desk");check(app.links==2 && app.tried==std::vector<std::string>{"desk"},"the paired computer announces itself elsewhere: linked by itself, at its own address alone");
+        app.ended(Desk.id,LinkFailure::Network);app.announce("b",Desk,"stranger");check(app.links==2 && app.status=="no answer","   that one does not answer, and the stranger announces itself: nothing begins (got \""+app.status+"\")");
+        app.tap(Desk);check(app.links==3 && app.tried.size()==2,"a tap: every address is tried again");app.ended(Desk.id,LinkFailure::OtherIdentity,{"stranger"});
+        app.press();check(app.tried.size()==2,"   Catch: the same");app.ended(Desk.id,LinkFailure::OtherIdentity,{"stranger"});
+        app.network.clear();app.cover();app.appear();check(std::find(app.tried.begin(),app.tried.end(),"stranger")!=app.tried.end(),"   a new search: the same");
+        // The computer's own address becomes known while the stranger's is tried.
+        App during(own);during.open();during.announce("b",Desk,"stranger");during.announce("a",Desk,"desk");during.ended(Desk.id,LinkFailure::OtherIdentity,{"stranger"});
+        check(during.links==2 && during.tried==std::vector<std::string>{"desk"} && during.status=="Connecting","announced while the stranger's address is tried: the computer is tried next, nothing is said between (got \""+during.status+"\")");
+        App broke(own);broke.open();broke.announce("a",Desk,"old");broke.announce("a",Desk,"new");broke.ended(Desk.id,LinkFailure::BrokeOff);check(broke.links==2,"   the same after one that broke off");
+        // The newest announcement is tried first.
+        App newest(own);newest.open();newest.cover();newest.announce("a",Desk,"old");newest.announce("b",Desk,"new");newest.appear();
+        check(newest.tried.size()==2 && newest.tried.front()=="new","two addresses: the one announced last is tried first");
+        // After which failures the next announcement links again.
+        for(const auto kind:{LinkFailure::Network,LinkFailure::BrokeOff,LinkFailure::OtherIdentity,LinkFailure::PairingChanged,LinkFailure::Session}) {
+            App retry(own);retry.open();retry.announce("a",Desk,"desk");retry.answered(Desk);retry.ended(Desk.id,kind);retry.announce("a",Desk,"desk");
+            check(retry.links==2,"after failure "+std::to_string(static_cast<int>(kind))+" its next announcement links it again (got "+std::to_string(retry.links)+")");
+        }
+        for(const auto kind:{LinkFailure::SeveralIdentities,LinkFailure::Keychain,LinkFailure::Viewer}) {
+            App stay(own);stay.open();stay.announce("a",Desk,"desk");stay.ended(Desk.id,kind);const auto said=stay.status;stay.announce("a",Desk,"desk");
+            check(stay.links==1 && stay.status==said,"after failure "+std::to_string(static_cast<int>(kind))+", which an announcement does not change: nothing by itself");
+        }
+    }
+    {   // Point 2: what a link that was made ends as, by whether a desktop was asked for and had not ended.
+        const auto end=[&](std::initializer_list<SessionStatus> statuses,bool press){Settings own;own.save(Desk);App app(own);app.open();app.found(Desk);app.answered(Desk);if(press)app.press();for(const auto s:statuses)app.session(s);app.ended(Desk.id,LinkFailure::Session);return app.status;};
+        check(end({},true)=="session failed","Catch pressed, the link is cut: the desktop's failure");
+        check(end({SessionStatus::Waiting,SessionStatus::Connected},true)=="session failed","   a desktop on the screen: the same");
+        check(end({SessionStatus::Connected,SessionStatus::Stopped},true)=="the link to Studio ended","   the desktop had ended: the link's end (got \""+end({SessionStatus::Connected,SessionStatus::Stopped},true)+"\")");
+    }
+    {   // Point 3: a Catch that is refused says why until the person acts.
+        Settings own;own.save(Desk);App app(own);app.refuses=true;app.open();app.press();app.found(Desk);
+        check(app.status=="Catch refused","a waiting Catch is refused as the link begins: said (got \""+app.status+"\")");
+        app.answered(Desk);check(app.status=="Catch refused" && app.caught==0,"   the link is made: \"Paired\" does not take its place (got \""+app.status+"\")");
+        app.refuses=false;app.press();app.session(SessionStatus::Waiting);check(app.caught==1 && app.status==std::string("session ")+std::to_string(static_cast<int>(SessionStatus::Waiting)),"   the next Catch is done, and its statuses show");
+        app.refuses=true;app.press();check(app.status=="Catch refused","refused on a link that lives: the same");app.ended(Desk.id,LinkFailure::Session);
+    }
+    {   // Point 5: what was decided in Computers.mm.
+        Settings own;own.save(Desk);App app(own);app.open();app.found(Desk);app.answered(Desk);
+        using T=SessionView::Text;
+        auto v=app.session(SessionStatus::Connected,false,true,false,true);check(v.open && !v.ends && v.text==T::Status,"connected, with pictures: the desktop's page opens");
+        check(!app.session(SessionStatus::Connected,false,false,false,true).open && !app.session(SessionStatus::Connected,false,true,true,true).open && !app.session(SessionStatus::Connected,false,true,false,false).open && !app.session(SessionStatus::Starting,false,true,false,true).open,"   not without pictures, not twice, not under another page, not before");
+        v=app.session(SessionStatus::Failed,true);check(v.text==T::Hevc && v.ends && !v.open,"HEVC could not be used: its reason, and that is the page's last word");
+        check(app.session(SessionStatus::Failed).text==T::Failure && app.session(SessionStatus::Stopped,true).text==T::Status,"   another failure by its kind; a stop as a stop");
+        const int before=app.questions;app.disconnect_();check(app.questions==before+1,"Disconnect: the screen's own questions close");
+        App idle(own);idle.open();idle.found(Desk);check(!idle.screen.left(),"left while a link is being made, or with no desktop asked for: it closes at once");idle.answered(Desk);check(!idle.screen.left(),"   the same");
+        App page(own);page.open();page.cover();page.close();check(page.questions==0,"   under a page above it: that page's question stays");
+        App left(own);left.open();left.found(Desk);left.answered(Desk);left.press();check(left.screen.left(),"left while the computer is being asked for its desktop: it is told");
+        left.ended(Desk.id,LinkFailure::Session);check(left.links==1 && left.status=="disconnected","   it could not be told: the link is over, nothing is said as a failure (got \""+left.status+"\")");
+        left.comeBack();check(left.linking==Desk.id,"   back in the app: linked again (got \""+left.status+"\")");
+        App gone(own);gone.open();gone.found(Desk);gone.answered(Desk);gone.leave(true);gone.ended(Desk.id,LinkFailure::PairingGone);check(own.kept.id.empty(),"   it says meanwhile that it is not paired: forgotten");
+        const std::string me(32,'c');const auto name=[&](const std::string& n){const auto c=announced("id","8",n,1,1716,me);return c?c->name:"none";};
+        check(name("Studio")=="Studio" && name("")=="id" && name(std::string(129,'x'))=="id" && name(std::string(128,'x'))!="id" && name("a\nb")=="id" && name("a\xC2\x85")=="id" && name("Est\xC3\xBA" "dio")=="Est\xC3\xBA" "dio","a service's name, or its identity when it cannot be shown");
+        check(!announced("","8","a",1,1716,me) && !announced(me,"8","a",1,1716,me) && !announced("id","7","a",1,1716,me) && !announced("id","","a",1,1716,me) && !announced("id","8","a",0,1716,me) && !announced("id","8","a",1,1715,me) && !announced("id","8","a",1,1765,me) && announced("id","8","a",1,1764,me),"not listed: no identity, the phone itself, another version of the protocol, no address, another port");
+        check(failureLog(LinkFailure::Network,"why")=="the link to the computer failed: why" && failureLog(LinkFailure::PairingGone,"why")=="pairing is missing: why" && failureLog(LinkFailure::Session,"why")=="the link that was made ended by an error: why","the log's line of a failure holds its reason");
     }
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"last computer: all checks passed");
     return failures?1:0;

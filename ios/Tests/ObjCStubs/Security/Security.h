@@ -8,7 +8,7 @@ using OSStatus = int;
 extern CFTypeRef kSecClass, kSecClassGenericPassword, kSecAttrService, kSecAttrAccount,
     kSecReturnData, kSecMatchLimit, kSecMatchLimitOne, kSecValueData,
     kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
-constexpr OSStatus errSecSuccess = 0, errSecItemNotFound = -25300;
+constexpr OSStatus errSecSuccess = 0, errSecItemNotFound = -25300, errSecInteractionNotAllowed = -25308;
 OSStatus SecItemCopyMatching(CFDictionaryRef, CFTypeRef*);
 OSStatus SecItemUpdate(CFDictionaryRef, CFDictionaryRef);
 OSStatus SecItemAdd(CFDictionaryRef, CFTypeRef*);

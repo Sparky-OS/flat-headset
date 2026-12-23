@@ -14,12 +14,16 @@ void act(UIBarButtonItem* button);      // The person presses it.
 std::string str(NSString* s);
 NSString* ns(const std::string& s);
 // The keychain: the answer to each question. IDENTITY, PIN: errSecSuccess, or the error it gives.
-struct Keychain { OSStatus identity=errSecSuccess,pin=errSecSuccess;std::string certificate,key,peerId,peerCertificate;int reads=0; };
+// IDENTITIES: how many it holds. NEXT: the computer's certificate from the PINREADS-th question on.
+struct Keychain { OSStatus identity=errSecSuccess,pin=errSecSuccess,group=errSecSuccess;std::string certificate,key,peerId,peerCertificate,next;int reads=0,identities=1,pinReads=0,nextAt=0; };
 Keychain& keychain();
 // The network: the last browser made, whether it searches, the services it found.
-struct Network { NSNetServiceBrowser* browser=nil;bool searching=false;int searches=0; };
+// PROTOCOL: what the services made from now on announce.
+struct Network { NSNetServiceBrowser* browser=nil;bool searching=false;int searches=0;std::string protocol="8"; };
 Network& network();
 NSNetService* service(const std::string& name,const std::string& id,const std::string& peerName,const std::vector<std::string>& addresses);
+bool resolving(NSNetService* s); // It was asked for its addresses.
+std::string& question();         // What the last alert asked.
 void show(UIViewController* c,UIWindow* window);  // Its view in WINDOW, or in none.
 void onTop(UINavigationController* n,UIViewController* c);
 void going(UIViewController* c,bool dismissed);

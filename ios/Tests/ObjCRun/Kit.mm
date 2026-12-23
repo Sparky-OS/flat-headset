@@ -229,20 +229,20 @@ NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger,NSUInteger,BO
 - (NSString*)stringFromDate:(NSDate*)d {return @"now";}
 @end
 // Bonjour.
-@interface NSNetService () {@public std::string _name;NSArray* _addresses;std::string _id,_peer;}
+@interface NSNetService () {@public std::string _name;NSArray* _addresses;std::string _id,_peer,_protocol;bool _resolving;}
 @end
 @implementation NSNetService
-- (NSData*)TXTRecordData {const std::string t=_id+"\n"+_peer;return [NSData dataWithBytes:t.data() length:t.size()];}
+- (NSData*)TXTRecordData {const std::string t=_id+"\n"+_protocol+"\n"+_peer;return [NSData dataWithBytes:t.data() length:t.size()];}
 - (NSArray<NSData*>*)addresses {return _addresses;}
 - (NSInteger)port {return 1716;}
 - (NSString*)name {return ns(_name);}
 + (NSDictionary*)dictionaryFromTXTRecordData:(NSData*)d {
     const std::string t(static_cast<const char*>(d.bytes),d.length);const auto n=t.find('\n');if(n==std::string::npos)return @{};
     const auto data=[](const std::string& s){return [NSData dataWithBytes:s.data() length:s.size()];};
-    return @{@"id":data(t.substr(0,n)),@"name":data(t.substr(n+1)),@"protocol":data("8")};
+    const auto m=t.find('\n',n+1);return @{@"id":data(t.substr(0,n)),@"protocol":data(t.substr(n+1,m-n-1)),@"name":data(t.substr(m+1))};
 }
 - (void)stop {}
-- (void)resolveWithTimeout:(double)t {}
+- (void)resolveWithTimeout:(double)t {_resolving=true;}
 @end
 @implementation NSNetServiceBrowser
 - (void)stop {if(kit::network().browser==self)kit::network().searching=false;}
@@ -323,7 +323,7 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 + (instancetype)actionWithTitle:(NSString*)t style:(NSInteger)s handler:(void (^)(UIAlertAction*))h {return [UIAlertAction new];}
 @end
 @implementation UIAlertController
-+ (instancetype)alertControllerWithTitle:(NSString*)t message:(NSString*)m preferredStyle:(NSInteger)s {return [UIAlertController new];}
++ (instancetype)alertControllerWithTitle:(NSString*)t message:(NSString*)m preferredStyle:(NSInteger)s {kit::question()=str(m);return [UIAlertController new];}
 - (void)addAction:(UIAlertAction*)a {}
 @end
 // The keychain.
@@ -335,12 +335,12 @@ static CFTypeRef given(id o){return (__bridge_retained CFTypeRef)o;}
 OSStatus SecItemAdd(CFDictionaryRef,CFTypeRef*){return errSecDuplicateItem;}
 OSStatus SecItemCopyMatching(CFDictionaryRef q,CFTypeRef* out) {
     NSDictionary* query=(__bridge NSDictionary*)q;const std::string kind=str(query[(__bridge id)kSecClass]);auto& k=kit::keychain();
-    if(kind=="kSecClassGenericPassword"){*out=given(@{(__bridge id)kSecAttrAccessGroup:@"TEAM.org.sparkyos.flatheadset"});return errSecSuccess;}
+    if(kind=="kSecClassGenericPassword"){if(k.group!=errSecSuccess)return k.group;*out=given(@{(__bridge id)kSecAttrAccessGroup:@"TEAM.org.sparkyos.flatheadset"});return errSecSuccess;}
     if(str(query[(__bridge id)kSecAttrAccessGroup])!="TEAM.org.sparkyos.kdeconnect"){std::fprintf(stderr,"another access group was asked\n");std::abort();}
-    if(kind=="kSecClassIdentity"){++k.reads;if(k.identity==errSecSuccess)*out=given(@[@"identity"]);return k.identity;}
+    if(kind=="kSecClassIdentity"){++k.reads;if(k.identity==errSecSuccess)*out=given(k.identities==1?@[@"identity"]:@[@"identity",@"another"]);return k.identity;}
     if(k.pin!=errSecSuccess)return k.pin;
     if(str(query[(__bridge id)kSecAttrLabel])!=k.peerId)return errSecItemNotFound;
-    *out=given(blob(k.peerCertificate));return errSecSuccess;
+    *out=given(blob(++k.pinReads>=k.nextAt && k.nextAt?k.next:k.peerCertificate));return errSecSuccess;
 }
 OSStatus SecIdentityCopyCertificate(SecIdentityRef,SecCertificateRef* c){*c=reinterpret_cast<SecCertificateRef>(given([NSObject new]));return errSecSuccess;}
 OSStatus SecIdentityCopyPrivateKey(SecIdentityRef,SecKeyRef* c){*c=reinterpret_cast<SecKeyRef>(given([NSObject new]));return errSecSuccess;}
@@ -353,10 +353,12 @@ Network& network(){static Network n;return n;}
 void notify(NSString* name){const auto all=observers;for(const auto& o:all)if(o.name==str(name)){@autoreleasepool {send(o.who,o.what,nil);}}turn();}
 void act(UIBarButtonItem* b){@autoreleasepool {send(b->_target,b->_action,b);}turn();}
 NSNetService* service(const std::string& name,const std::string& id,const std::string& peerName,const std::vector<std::string>& addresses) {
-    NSNetService* s=[NSNetService new];s->_name=name;s->_id=id;s->_peer=peerName;NSMutableArray* a=[NSMutableArray new];
+    NSNetService* s=[NSNetService new];s->_name=name;s->_id=id;s->_peer=peerName;s->_protocol=network().protocol;s->_resolving=false;NSMutableArray* a=[NSMutableArray new];
     for(const auto& x:addresses)[a addObject:blob(x)];
     s->_addresses=a;return s;
 }
+bool resolving(NSNetService* s){return s->_resolving;}
+std::string& question(){static std::string q;return q;}
 void show(UIViewController* c,UIWindow* w){c.view.window=w;}
 void onTop(UINavigationController* n,UIViewController* c){[n pushViewController:c animated:NO];}
 void going(UIViewController* c,bool d){c.isBeingDismissed=d;}
