@@ -19,6 +19,9 @@
 #include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <arpa/inet.h>
+#include <cstdarg>
+#include <dlfcn.h>
+#include <fcntl.h>
 #include <atomic>
 #include <csignal>
 #include <cstdio>
@@ -32,6 +35,11 @@
 #include <thread>
 #include <unistd.h>
 using namespace flatheadset;
+// A socket that cannot be set up, while SETUPFAILS.
+static std::atomic<bool> setupFails{false};
+static int setUp(const char* real,int fd,int what,long with){if(setupFails && what==F_SETFL){errno=EINVAL;return -1;}return reinterpret_cast<int (*)(int,int,...)>(dlsym(RTLD_NEXT,real))(fd,what,with);}
+extern "C" int fcntl(int fd,int what,...){va_list a;va_start(a,what);const long with=va_arg(a,long);va_end(a);return setUp("fcntl",fd,what,with);}
+extern "C" int fcntl64(int fd,int what,...){va_list a;va_start(a,what);const long with=va_arg(a,long);va_end(a);return setUp("fcntl64",fd,what,with);}
 namespace flatheadset {
 // The desktop session: connected at once, with a picture, until FAILS() ends it by its kind. STOPTHROWS: it cannot be ended.
 static std::atomic<RdpSession::Failure> endsBy{RdpSession::Failure::None};static std::atomic<bool> stopThrows{false};static std::atomic<RdpSession*> running{nullptr};
@@ -325,6 +333,8 @@ int main() {
         check(has(q.status(),"another identity") && !reason(q) && kept()==deskId,"another device answers under its name: said so, not forgotten"+got(q));
         Computer computer(desk);Phone s;s.found("a",deskId,"Studio",{computer.address});until([&]{return has(s.status(),"Paired");});computer.drop();
         until([&]{return !has(s.status(),"Paired");});check(has(s.status(),"The link to Studio ended.") && !has(s.status(),"desktop") && !reason(s),"a link that lived is cut, no desktop asked for: told as the link's end"+got(s));
+        setupFails=true;Phone z;z.found("a",deskId,"Studio",{computer.address});until([&]{return !has(z.status(),"Connecting") && !has(z.status(),"Looking");});setupFails=false;
+        check(has(logged(),"Socket setup failed") && has(z.status(),"The computer did not answer.") && !has(z.status(),"ended") && !has(z.status(),"desktop") && !reason(z),"a failure of no kind before the computer proved itself (the socket cannot be set up): no link was there to end"+got(z));
         Phone v;viewerRefusal="This viewer cannot be used.";v.found("a",deskId,"Studio",{computer.address});check(v.the("failure").cell.title=="This viewer cannot be used.","the viewer is refused: its own sentence"+got(v));viewerRefusal.clear();
         Phone n;n.notSearched(@(-72008));check(has(n.status(),"could not start.") && !has(n.status(),"access") && !reason(n),"the search does not start: only that is said"+got(n));
         Phone d;d.notSearched(@(-65570));check(has(d.status(),"local network access") && !reason(d),"   iOS's policy denied it: its access in Settings is what is said"+got(d));
@@ -414,6 +424,9 @@ int main() {
         fails(RdpSession::Failure::Codec);
         check(until([&]{return desktopPage.ended && has(desktopPage.says,"no HEVC decoder");}) && kit::question().empty(),"HEVC cannot be used: the page says why, nothing is asked over it (got \""+desktopPage.says+"\")");
         p.uncover();check(has(kit::question(),"no HEVC decoder"),"   back in the list: H.264 is offered with the reason (got \""+kit::question()+"\")");
+        kit::question().clear();p.pressCatch();until([&]{return p.desktop();});@autoreleasepool {[p.screen presentViewController:[UIViewController new] animated:NO completion:nil];}UIViewController* sheet=p.screen.presentedViewController;
+        fails(RdpSession::Failure::Codec);until([&]{return desktopPage.ended;});p.uncover();check(p.screen.presentedViewController==sheet && kit::question().empty(),"back in the list with a sheet open: the sheet stays, the question is not put over it");
+        @autoreleasepool {[p.screen dismissViewControllerAnimated:NO completion:nil];}p.uncover();check(has(kit::question(),"no HEVC decoder"),"   the sheet is closed: H.264 is offered then");
         p.pressCatch();until([&]{return p.desktop();});fails(RdpSession::Failure::Unreachable);
         check(until([&]{return desktopPage.ended && has(desktopPage.says,"could not open the connection") && has(desktopPage.says,"[ERRCONNECT_TEST]") && desktopPage.failed;}),"the desktop's service cannot be reached: its own sentence, with the name of the error (got \""+desktopPage.says+"\")");
         p.uncover();p.pressCatch();until([&]{return p.desktop() && !desktopPage.ended;});computer.drop();
@@ -424,9 +437,10 @@ int main() {
         check(!p.screen.tracked && p.mode()==0 && kit::str(p.screen.title)=="Flat Headset" && p.the("mode").cell.text=="Fixed stereo screen" && has(logged(),"opened the Computers screen"),"the app is opened from its icon: the Computers page of Flat Headset, and its card says what that is");
         check(p.foot()=="Catch (play.fill)" && p.heading(false,1)=="Computers" && p.heading(false,2)=="Setup","   Catch with the play mark; the headings");
         p.found("a",deskId,"Studio",{computer.address});until([&]{return computer.linked.load();});
-        check(until([&]{return p.the("computer").cell.check;}) && p.the("computer").cell.image=="checkmark.circle.fill" && p.status()=="Paired. Tap Catch to request the desktop.","   linked: its row is marked, and says what to do"+got(p));
-        p.choose(1);p.shown();check(p.screen.tracked && p.mode()==1 && kit::str(p.screen.title)=="iStereoVR" && p.the("mode").cell.text=="Head-tracked VR" && p.foot()=="Catch (OrbitMark)" && p.pages.viewControllers.count==1,"iStereoVR is chosen: its page in the other's place, Catch with the orbit mark");
-        check(until([&]{return !computer.linked;}),"   the first page's link ended with it");
+        check(until([&]{return p.the("computer").cell.check && p.status()=="Paired. Tap Catch to request the desktop.";}) && p.the("computer").cell.image=="checkmark.circle.fill","   linked: its row is marked, and says what to do"+got(p));
+        FHComputersController* first=p.screen;p.choose(1);
+        check(until([&]{return !computer.linked;}) && !first.navigationItem.rightBarButtonItem,"iStereoVR is chosen: the first page's link ends with the choice, whoever still holds that page");first=nil;
+        p.shown();check(p.screen.tracked && p.mode()==1 && kit::str(p.screen.title)=="iStereoVR" && p.the("mode").cell.text=="Head-tracked VR" && p.foot()=="Catch (OrbitMark)" && p.pages.viewControllers.count==1,"iStereoVR is chosen: its page in the other's place, Catch with the orbit mark");
         p.found("a",deskId,"Studio",{computer.address});check(until([&]{return computer.links==2;}),"   and this one links again"+got(p));
         FHComputersController* same=p.screen;p.choose(1);@autoreleasepool {[p.pages showTarget:LaunchTarget::IStereoVR];}check(p.pages.viewControllers.firstObject==same && computer.linked,"the mode it is in, chosen again or asked for from the Home Screen: nothing changes");
         @autoreleasepool {[p.pages showTarget:LaunchTarget::None];}check(p.pages.viewControllers.firstObject==same,"   nothing asked for: the same");
