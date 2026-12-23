@@ -1263,6 +1263,15 @@ int main() {
         Fake u2;Menu t2;t2.attach(&u2);VolumeKeys w2(t2,nullptr);now=0;volume=0.5;w2.start(volume,now);onTheBar(w2,now,volume,0.05,1);held(w2,t2,now,volume,-1,0.05,MeasuredRepeatDelay,0.5);run(w2,now,now+0.5);
         bool stood=room(t2);while(volume<1-1e-6){clicked(w2,now,volume,1,0.05);stood=stood && room(t2);}
         check(stood,"presses of up to the top of the volume on that page: the text about the room stands (got "+describe(t2.view())+")");
+        // The bar one step under full volume is not the full bar.
+        Fake f1;Menu o1;o1.attach(&f1);VolumeKeys x1(o1,nullptr);now=0;volume=0.5;x1.start(volume,now);onTheBar(x1,now,volume,0.05,0.95);held(x1,o1,now,volume,-1,0.05,MeasuredRepeatDelay,0.5);run(x1,now,now+0.5);
+        check(o1.view().page==Page::Main && !room(o1),"back from the bar at 0.95, one step under the top: not said (got "+describe(o1.view())+")");
+        // A press while the computer's controller works the menu moves no mark: the text is judged by the mark as it stands.
+        Fake f2;Menu o2;o2.attach(&f2);VolumeKeys x2(o2,nullptr);now=0;volume=0.5;x2.start(volume,now);onTheBar(x2,now,volume,0.05,1);held(x2,o2,now,volume,-1,0.05,MeasuredRepeatDelay,0.5);run(x2,now,now+0.5);
+        while(volume>0.1+0.05+1e-6){step(x2,now,volume,-1,0.05);run(x2,now,now+0.5);}
+        if(o2.view().marked!=Entry::Brightness){o2.begin(Way::Computer,Key::Down,now);o2.pressed(Way::Computer,Key::Down,now);run(x2,now,now+0.1);}
+        const bool there=room(o2) && o2.view().marked==Entry::Brightness;o2.begin(Way::Computer,Key::Up,now);step(x2,now,volume,-1,0.05);
+        check(there && !room(o2),"a press that made the room while the computer's controller holds a key: the text goes at once, no press of the menu is waited for (got "+describe(o2.view())+", the volume at "+std::to_string(volume)+")");
         // Left open, the menu closes and the text goes with it.
         Fake h;Menu q;q.attach(&h);VolumeKeys z(q,nullptr);now=0;volume=0.5;z.start(volume,now);onTheBar(z,now,volume,0.05,1);held(z,q,now,volume,-1,0.05,MeasuredRepeatDelay,0.5);run(z,now,now+6);
         clicked(z,now,volume,-1,0.05);check(q.view().page==Page::Main && !room(q),"closed by itself and opened again: not said (got "+describe(q.view())+")");
