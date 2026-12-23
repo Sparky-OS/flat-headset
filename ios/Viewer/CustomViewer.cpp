@@ -470,6 +470,10 @@ const Profile* find(const std::vector<Profile>& profiles,const std::string& view
         if(p.viewer==viewer && p.phone==phone && p.geometry.panelWidth==panelWidth && p.geometry.panelHeight==panelHeight && (!side || p.orientation==*side))return &p;
     return nullptr;
 }
+Geometry startingFrom(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,Orientation now) {
+    const auto* own=viewer.empty()?nullptr:find(profiles,viewer,phone,panelWidth,panelHeight,&now);
+    return own?own->geometry:starting(panelWidth,panelHeight);
+}
 Reason saved(ProfileFile& file,const Profile& p,bool& replaced) {
     replaced=false;
     if(const auto why=nameReason(p.viewer);why!=Reason::None)return why;

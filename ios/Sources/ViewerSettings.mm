@@ -248,10 +248,8 @@ std::shared_ptr<const Viewer> prepare(NSInteger mode,NSString* link,UIScreen* sc
 // Row 1106: the page that sets a new Custom viewer by touch, or the one in use.
 + (UIViewController*)customPageFrom:(const custom::ProfileFile&)file in:(UIWindow*)window saved:(void (^)(void))saved {
     const auto size=panel(window.screen);const auto now=[self orientationOf:window];
-    custom::Geometry start=custom::starting(size.first,size.second);NSString* current=[self customName];
-    // The profile in use is the starting point only on the side it was made for (round 4, finding 18).
-    const auto* profile=current?custom::find(file.profiles,current.UTF8String,[self phoneModel].UTF8String ?: "",size.first,size.second,&now):nullptr;
-    if(profile)start=profile->geometry;
+    NSString* current=[self customName];
+    const auto start=custom::startingFrom(file.profiles,current.UTF8String ?: "",[self phoneModel].UTF8String ?: "",size.first,size.second,now);
     return [[FHCustomViewerController alloc] initWithGeometry:start name:current saved:^(NSString* name){[self useCustom:name];if(saved)saved();}];
 }
 + (void)chooseFrom:(UIViewController*)parent changed:(void (^)(void))changed {FHOpenViewerSheet(parent,changed);}

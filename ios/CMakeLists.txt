@@ -132,6 +132,11 @@ add_executable(volume-keeper-test Tests/VolumeKeeperTest.cpp)
 target_compile_features(volume-keeper-test PRIVATE cxx_std_17)
 target_compile_options(volume-keeper-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME volume-keeper COMMAND volume-keeper-test)
+# Row 762i, continuation 20: when it is read, kept, given back and let go (Sources/VolumeWatch.hpp).
+add_executable(volume-watch-test Tests/VolumeWatchTest.cpp)
+target_compile_features(volume-watch-test PRIVATE cxx_std_17)
+target_compile_options(volume-watch-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-watch COMMAND volume-watch-test)
 # Round 9: the press-or-hold rule over a table of iOS repeat timings (first delay and cadence), clicks and holds.
 add_executable(volume-timing-test Tests/VolumeTimingTest.cpp)
 target_compile_features(volume-timing-test PRIVATE cxx_std_17)

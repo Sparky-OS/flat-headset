@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Sources/VolumeWatch.mm itself, run on Linux (row 762i, continuation 20, settled point 5) on Tests/ObjCRun's stand-ins for the audio
+// session, its notifications, key-value observing and Apple's volume control: what the app asks of them, with what values, and what
+// it does with what they say. Not here: what a phone's volume control does with a value set from code; only a phone shows that.
+#include "ObjCRun/Kit.h"
+#import <AVFoundation/AVFoundation.h>
+#import "../Sources/VolumeWatch.h"
+#include "../Session/SessionLog.hpp"
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <unistd.h>
+using namespace flatheadset;
+namespace {
+int failures=0;
+void check(bool ok,const std::string& what){std::printf("%s: %s\n",ok?"PASS":"FAIL",what.c_str());std::fflush(stdout);if(!ok)++failures;}
+struct Fake : osd::Screen {
+    int backs=0;
+    void show(const osd::View&) override {}
+    osd::Recenter recenter() override {return {};}
+    void goBack() override {++backs;}
+    double brightness() override {return 0.5;}
+    void setBrightness(double) override {}
+    void log(const std::string&) override {}
+};
+std::string logFile;std::size_t from=0;
+std::string logged(){std::ifstream f(logFile);const std::string all(std::istreambuf_iterator<char>(f),{});return all.substr(std::min(from,all.size()));}
+int count(const std::string& part){int n=0;const auto all=logged();for(auto i=all.find(part);i!=std::string::npos;i=all.find(part,i+1))++n;return n;}
+struct Phone {
+    Fake screen;osd::Menu menu;UIViewController* page=[UIViewController new];UIWindow* window=[UIWindow new];FHVolumeWatch* watch=nil;std::vector<BOOL> told;
+    explicit Phone(double own,bool without=false) {
+        kit::sound()={};kit::sound().volume=static_cast<float>(own);kit::applicationActive(true);from=0;from=logged().size();
+        menu.attach(&screen);kit::sound().without=without;kit::show(page,window);auto* heard=&told;
+        @autoreleasepool {watch=[[FHVolumeWatch alloc] initWithMenu:&menu on:page.view readable:^(BOOL h){heard->push_back(h);}];watch.visible=YES;}
+    }
+    ~Phone(){@autoreleasepool {watch=nil;}kit::turn();}
+    void run(double seconds=1){for(double end=kit::now()+seconds;kit::now()<end;){kit::sleep(1.0/30);@autoreleasepool {[watch tick:osd::steadySeconds()];}}}
+    void open(){@autoreleasepool {[watch opened];}run();}
+    void press(int d){kit::volume(std::min(1.0,std::max(0.0,static_cast<double>(kit::sound().volume)+d*0.05)));kit::turn();run();}
+    void tell(NSString* what,NSDictionary* info=nil){kit::notify(what,info);run();}
+    bool at(double v) const {return std::fabs(kit::sound().volume-v)<2e-3;}
+};
+}
+int main() {
+    char folder[]="/tmp/fh-volume-XXXXXX";if(!mkdtemp(folder))return 2;logFile=std::string(folder)+"/log.txt";SessionLog::shared().open(logFile);
+    auto& s=kit::sound();constexpr unsigned long Both=UIControlEventValueChanged|UIControlEventTouchUpInside;
+    {
+        Phone p(1.0);bool aside=false;@autoreleasepool {UIView* control=p.page.view.subviews.lastObject;aside=control.frame.origin.x<-1000 && !control.userInteractionEnabled;}
+        check(s.controls==1 && aside && s.category.empty() && !s.active,"made: Apple's volume control stands outside the picture and takes no touch; nothing is asked of the sound yet");
+        p.open();check(s.category=="ambient" && s.active && s.listeners==1 && p.told==std::vector<BOOL>{YES} && p.watch.listening && p.watch.kept,"the desktop opens: an ambient audio session, its volume observed once, the band told that the buttons are read");
+        check(std::fabs(s.slider-0.75)<2e-3 && p.at(0.75) && !s.events.empty(),"at full volume the control's slider is set to 0.75, and the phone's volume is there (got "+std::to_string(s.slider)+", "+std::to_string(s.volume)+")");
+        bool both=true;for(const auto e:s.events)both=both && e==Both;check(both,"   with each value the slider's two events are sent, value changed and touch up (without them iOS is not told)");
+        p.press(1);check(count("volume: a press of up")==1 && p.at(0.75),"a press of volume up: one press, and the volume set back");
+        [p.watch observeValueForKeyPath:@"outputVolume" ofObject:nil change:nil context:nullptr];check(s.strangers==1,"a change another part asked for: passed on, as Apple's page says");
+        p.tell(UIApplicationWillResignActiveNotification);check(p.at(1.0) && s.listeners==1,"the app is not active: his own is back");
+        kit::applicationActive(true);p.tell(UIApplicationDidBecomeActiveNotification);check(p.at(0.75) && s.listeners==1 && count("(the app is active again)")==1,"active again: kept from there, observed once");
+        s.volume=0.3f;p.tell(AVAudioSessionRouteChangeNotification,@{AVAudioSessionRouteChangeReasonKey:@2});check(count("(the audio route changed, reason 2)")==1 && p.watch.kept && p.at(0.3),"another audio route: read anew, with iOS's reason in the log");
+        p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeBegan))});check(!p.watch.kept && count("(an interruption ended)")==0,"an interruption begins: the volume is let go");
+        kit::applicationActive(false);p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeEnded))});check(!p.watch.kept,"   it ends while the app is not active: not read");
+        kit::applicationActive(true);p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeEnded))});check(p.watch.kept && count("(an interruption ended)")==1,"   it ends with the app active: read and kept");
+        p.watch.visible=NO;p.tell(UIApplicationDidBecomeActiveNotification);check(count("(the app is active again)")==1,"the screen is not the one shown: not read");
+        @autoreleasepool {[p.watch appLeft];}check(s.listeners==0 && !s.active && !p.watch.listening && p.at(0.3),"the app is left: his own is there, nothing is observed, the audio session ends");
+    }
+    check(s.controls==0,"the screen goes: Apple's control goes with it");
+    {   // The end screen only reads the volume.
+        Phone p(1.0);p.open();@autoreleasepool {p.menu.suspend(osd::Cause::Ended,"ended");p.menu.giveBack("ended");[p.watch closed:"the tracked session ended"];}
+        const auto sent=s.events.size();@autoreleasepool {[p.watch endScreen];}p.run(2);
+        check(p.at(1.0) && s.events.size()==sent && !p.watch.kept && p.watch.listening && p.screen.backs==0,"the session ends: his own is back, and the end screen sets no volume and does not close");
+        p.press(-1);check(p.screen.backs==1 && p.at(0.95) && s.events.size()==sent,"   a press goes back, and the volume stays where he put it");
+    }
+    {   // What iOS refuses.
+        Phone p(0.5);s.refusesCategory=true;p.open();check(p.told==std::vector<BOOL>{NO} && s.listeners==0 && count("menu: the volume buttons cannot be read: it could not be done")==1,"iOS refuses the sound category: told, with its reason in the log");
+        s.refusesCategory=false;s.refusesActive=true;p.tell(UIApplicationDidBecomeActiveNotification);check(p.told.size()==2 && !p.told[1] && s.listeners==0,"   or to begin the audio session: the same");
+        s.refusesActive=false;p.tell(UIApplicationDidBecomeActiveNotification);check(p.told.size()==3 && p.told[2] && p.watch.listening,"   then it does not: read");
+        s.refusesActive=true;@autoreleasepool {[p.watch appLeft];}check(count("menu: the audio session did not end: it could not be done")==1 && s.listeners==0,"the audio session does not end: in the log");
+    }
+    {   // The control is not on the screen, has no slider, or iOS does not take its value.
+        Phone p(1.0);kit::show(p.page,nil);p.open();check(s.events.empty() && p.at(1.0),"Apple's control is on no screen: nothing is sent to it");
+        Phone n(1.0,true);n.open();n.run(3);check(s.events.empty() && !n.watch.kept && n.at(1.0) && n.menu.view().page==osd::Page::Closed,"Apple's control has no slider: not kept, his volume as it was, no menu");
+        Phone h(1.0);s.holds=true;h.open();h.run(3);check(!s.events.empty() && !h.watch.kept && h.at(1.0),"iOS does not take the value: not kept, his volume as it was");
+    }
+    {   // The screen goes with no word before.
+        {Phone p(1.0);p.open();}
+        check(s.listeners==0 && !s.active,"the screen goes at once: nothing is left observed");
+        kit::volume(0.2);kit::notify(UIApplicationDidBecomeActiveNotification);kit::turn();check(s.listeners==0,"   and what iOS says later reaches nobody");
+    }
+    if(failures){std::ifstream f(logFile);std::printf("%s\n",std::string(std::istreambuf_iterator<char>(f),{}).c_str());}
+    unlink(logFile.c_str());rmdir(folder);
+    std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"volume glue: all checks passed");return failures?1:0;
+}

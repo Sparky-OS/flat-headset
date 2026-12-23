@@ -2,6 +2,8 @@
 // Bodies for the declarations of Tests/ObjCStubs that Sources/Computers.mm calls: a stand-in for Foundation, UIKit, the
 // keychain and Bonjour in one Linux test. Ours, written from the call sites; not Apple's code and no claim about it.
 #include "Kit.h"
+#import <AVFoundation/AVFoundation.h>
+#import <MediaPlayer/MediaPlayer.h>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -15,6 +17,7 @@
 #include <sys/stat.h>
 #include <time.h>
 extern "C" { id fh_alloc(Class) __attribute__((ns_returns_retained));void fh_dispose(void*);bool fh_responds(void*,SEL);bool fh_kind(void*,Class); }
+static void *watching=nullptr,*watchedWith=nullptr;static std::string watchedPath;
 @implementation NSObject
 + (instancetype)alloc {return fh_alloc(self);}
 + (instancetype)new {return [[self alloc] init];}
@@ -26,6 +29,10 @@ extern "C" { id fh_alloc(Class) __attribute__((ns_returns_retained));void fh_dis
 - (BOOL)respondsToSelector:(SEL)s {return fh_responds((__bridge void*)self,s);}
 - (BOOL)isKindOfClass:(Class)c {return fh_kind((__bridge void*)self,c);}
 - (void)dealloc {fh_dispose((__bridge void*)self);}
+// Key-value observing: of the phone's volume alone (kit::volume).
+- (void)addObserver:(NSObject*)o forKeyPath:(NSString*)k options:(NSUInteger)w context:(void*)c {watching=(__bridge void*)o;watchedWith=c;watchedPath=kit::str(k);++kit::sound().listeners;}
+- (void)removeObserver:(NSObject*)o forKeyPath:(NSString*)k context:(void*)c {if(watching==(__bridge void*)o && watchedWith==c){watching=nullptr;--kit::sound().listeners;}}
+- (void)observeValueForKeyPath:(NSString*)k ofObject:(id)o change:(NSDictionary*)h context:(void*)c {++kit::sound().strangers;}
 @end
 // Strings.
 @interface FHString : NSString
@@ -97,6 +104,8 @@ using namespace kit;
 - (const char*)UTF8String {thread_local std::string t;t=std::to_string(static_cast<long long>(_v));return t.c_str();}
 - (double)doubleValue {return _v;}
 - (int)intValue {return static_cast<int>(_v);}
+- (unsigned long)unsignedLongValue {return static_cast<unsigned long>(_v);}
+- (NSUInteger)unsignedIntegerValue {return static_cast<NSUInteger>(_v);}
 @end
 @interface NSArray () {@public std::vector<id> _all;}
 @end
@@ -201,6 +210,12 @@ extern "C" void objc_msgSend(void);
 static void send(id to,SEL s,id with){if(to)reinterpret_cast<void (*)(id,SEL,id)>(objc_msgSend)(to,s,with);}
 NSString* UIApplicationDidEnterBackgroundNotification=@"background";
 NSString* UIApplicationDidBecomeActiveNotification=@"active";
+NSString* UIApplicationWillResignActiveNotification=@"resigns";
+@interface NSNotification () {@public NSDictionary* _info;}
+@end
+@implementation NSNotification
+- (NSDictionary*)userInfo {return _info;}
+@end
 NSString* const NSNetServicesErrorCode=@"NSNetServicesErrorCode";
 @implementation NSUserDefaults {std::map<std::string,std::string> _all;}
 + (NSUserDefaults*)standardUserDefaults {static NSUserDefaults* d=[NSUserDefaults new];return d;}
@@ -278,14 +293,17 @@ CGRect CGRectMake(CGFloat x,CGFloat y,CGFloat w,CGFloat h){return {{x,y},{w,h}};
 CGPoint CGPointMake(CGFloat x,CGFloat y){return {x,y};}
 CGSize CGSizeMake(CGFloat w,CGFloat h){return {w,h};}
 const CGRect CGRectZero{};
-@interface UIView () {@public NSMutableArray* _in;__weak id _target;SEL _action;}
-@property(readwrite,strong) UIWindow* window;
+@interface UIView () {@public NSMutableArray* _in;__weak UIView* _on;UIWindow* _shownIn;__weak id _target;SEL _action;}
+- (void)setWindow:(UIWindow*)w;
 @property BOOL clipsToBounds;
 @property(strong) UIColor* tintColor;
 @end
 @implementation UIView {CALayer* _layer;}
 - (instancetype)initWithFrame:(CGRect)f {self.frame=f;self.bounds=CGRectMake(0,0,f.size.width,f.size.height);return self;}
-- (void)addSubview:(UIView*)v {if(!_in)_in=[NSMutableArray new];[_in addObject:v];}
+- (void)addSubview:(UIView*)v {if(!_in)_in=[NSMutableArray new];[_in addObject:v];v->_on=self;}
+- (void)removeFromSuperview {[_on->_in removeObject:self];_on=nil;}
+- (UIWindow*)window {UIView* on=_on;return _shownIn ?: on.window;}
+- (void)setWindow:(UIWindow*)w {_shownIn=w;}
 - (NSArray*)subviews {return _in;}
 - (void)setNeedsLayout {}
 - (void)layoutSubviews {}
@@ -505,6 +523,24 @@ static std::vector<UIAlertAction*> asked;
 + (instancetype)alertControllerWithTitle:(NSString*)t message:(NSString*)m preferredStyle:(NSInteger)s {kit::question()=str(m);asked.clear();return [UIAlertController new];}
 - (void)addAction:(UIAlertAction*)a {asked.push_back(a);}
 @end
+// The phone's sound and Apple's volume control: a slider in a view, whose value reaches the phone when its events are sent.
+NSKeyValueChangeKey NSKeyValueChangeNewKey=@"new";AVAudioSessionCategory AVAudioSessionCategoryAmbient=@"ambient";
+NSString* AVAudioSessionRouteChangeNotification=@"route";NSString* AVAudioSessionRouteChangeReasonKey=@"reason";
+NSString* AVAudioSessionInterruptionNotification=@"interruption";NSString* AVAudioSessionInterruptionTypeKey=@"type";
+@implementation AVAudioSession
++ (AVAudioSession*)sharedInstance {static AVAudioSession* a=[AVAudioSession new];return a;}
+- (BOOL)setCategory:(AVAudioSessionCategory)c error:(NSError**)e {if(kit::sound().refusesCategory){*e=[NSError new];return NO;}kit::sound().category=str(c);return YES;}
+- (BOOL)setActive:(BOOL)a error:(NSError**)e {if(kit::sound().refusesActive){*e=[NSError new];return NO;}kit::sound().active=a;return YES;}
+- (float)outputVolume {return kit::sound().volume;}
+@end
+@implementation UISlider
+- (void)setValue:(float)v animated:(BOOL)a {kit::sound().slider=v;}
+- (void)sendActionsForControlEvents:(NSUInteger)e {auto& s=kit::sound();s.events.push_back(e);if((e&UIControlEventValueChanged) && !s.holds)kit::volume(s.slider);}
+@end
+@implementation MPVolumeView
+- (instancetype)initWithFrame:(CGRect)f {self=[super initWithFrame:f];++kit::sound().controls;[self addSubview:[UIView new]];if(!kit::sound().without)[self addSubview:[UISlider new]];return self;}
+- (void)dealloc {--kit::sound().controls;}
+@end
 // The keychain.
 #define KEY(name) CFTypeRef name=(__bridge CFTypeRef)@#name;
 KEY(kSecClass) KEY(kSecClassGenericPassword) KEY(kSecAttrService) KEY(kSecAttrAccount) KEY(kSecReturnData) KEY(kSecMatchLimit) KEY(kSecMatchLimitOne)
@@ -529,7 +565,12 @@ void CFRelease(CFTypeRef r){id gone=(__bridge_transfer id)r;(void)gone;}
 namespace kit {
 Keychain& keychain(){static Keychain k;return k;}
 Network& network(){static Network n;return n;}
-void notify(NSString* name){const auto all=observers;for(const auto& o:all)if(o.name==str(name)){@autoreleasepool {send(o.who,o.what,nil);}}turn();}
+void notify(NSString* name,NSDictionary* info){NSNotification* n=[NSNotification new];n->_info=info;const auto all=observers;for(const auto& o:all)if(o.name==str(name)){@autoreleasepool {send(o.who,o.what,n);}}turn();}
+Sound& sound(){static Sound s;return s;}
+void volume(double to) {
+    sound().volume=static_cast<float>(to);if(!watching || watchedPath!="outputVolume")return;
+    @autoreleasepool {NSNumber* v=[NSNumber new];v->_v=sound().volume;[(__bridge NSObject*)watching observeValueForKeyPath:@"outputVolume" ofObject:AVAudioSession.sharedInstance change:@{NSKeyValueChangeNewKey:v} context:watchedWith];}
+}
 void act(UIBarButtonItem* b){@autoreleasepool {send(b->_target,b->_action,b);}turn();}
 void press(UIView* v){@autoreleasepool {send(v->_target,v->_action,v);}turn();}
 UIView* find(UIView* in,Class kind){for(UIView* v in in.subviews){if([v isKindOfClass:kind])return v;if(UIView* deeper=find(v,kind))return deeper;}return nil;}

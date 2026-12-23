@@ -51,14 +51,6 @@ imported=set().union(*(re.findall(r'#import <(\w+)/',p.read_text()) for f in ('S
 missing=[sorted(imported-built-flags) for flags in linked if imported-built-flags]
 assert len(linked)==2 and not missing,f'imported and not linked: {missing}'
 print('PASS: every framework the sources import is linked in both configurations ('+', '.join(sorted(imported))+')')
-# Continuation 19: Desktop.mm hands every volume to VolumeKeeper, and each way of leaving gives his own back (what iOS does with it only a phone shows).
-desktop=(ROOT/'Sources/Desktop.mm').read_text()
-assert set(re.findall(r'_volumeKeys->(\w+)',desktop))<={'paused'},re.findall(r'_volumeKeys->(\w+)',desktop)
-for method,call in {'resignedActive':'pause','audioInterrupted:':'pause','appWasLeft':'giveBack','endMenu:':'giveBack','observeVolume:':'start','audioRouteChanged:':'start','observeValueForKeyPath:':'changed','pollMenu':'tick'}.items():
-    body=desktop.split('\n- (void)'+method,1)[1].split('\n- (',1)[0]
-    assert '_volumeKeeper->'+call+'(' in body,f'{method} does not {call} the volume'
-    if method in ('appWasLeft','endMenu:'):assert body.index('giveBack(why)' if method=='endMenu:' else 'giveBack("the app was left")')<body.index('stopObservingVolume')
-print('PASS: the desktop screen hands every volume to VolumeKeeper, and gives his own back on each way out')
 # Continuation 19, the approved look: every text of it stands at 4.5:1 or more on what is under it, light and dark, from the asset
 # catalog itself (UIKit's own grounds: white and F2F2F7, 1C1C1E and black); and every colour, mark and in-viewer pair the sources
 # name is there.

@@ -121,7 +121,8 @@ void objc_release(Object* o) {
     if(!counted(o))return;
     {
         Lock lock(world().mutex);
-        if(--header(o)->count>0)return;
+        if(--header(o)->count!=0)return;
+        header(o)->count=-(1L<<40); // As Apple's: kept and let go in its own dealloc, it does not go a second time.
         const auto w=world().weak.find(o);
         if(w!=world().weak.end()){for(auto** where:w->second)*where=nullptr;world().weak.erase(w);}
     }

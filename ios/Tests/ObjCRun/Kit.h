@@ -9,7 +9,7 @@ namespace kit {
 void turn();
 void sleep(double seconds);             // The clock goes on; what was due is run.
 double now();
-void notify(NSString* name);            // NSNotificationCenter.
+void notify(NSString* name,NSDictionary* info=nil); // NSNotificationCenter; INFO: what the notification carries.
 void act(UIBarButtonItem* button);      // The person presses it.
 void press(UIView* control);            // A button, a switch, the list pulled down.
 UIView* find(UIView* in,Class kind);    // The first subview of that kind.
@@ -36,4 +36,10 @@ void show(UIViewController* c,UIWindow* window);  // Its view in WINDOW, or in n
 void onTop(UINavigationController* n,UIViewController* c);
 void going(UIViewController* c,bool dismissed);
 void applicationActive(bool active);
+// The phone's sound: its volume, what the app asked iOS for, and Apple's volume control as the app drives it.
+// HOLDS: the slider moves nothing (iOS did not take it). WITHOUT: the control has no slider.
+struct Sound { float volume=0.5f;std::string category;bool active=false,refusesCategory=false,refusesActive=false,holds=false,without=false;
+    int listeners=0,controls=0,strangers=0;double slider=-1;std::vector<unsigned long> events; }; // EVENTS: those sent after each value.
+Sound& sound();
+void volume(double to); // The phone's volume is TO now: a button, another output, or the app's own setting.
 }

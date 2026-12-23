@@ -259,6 +259,16 @@ void rules() {
         check(v.receive(stop.data(),stop.size(),reply) && v.state()==HeadsetVideo::State::Declined && v.declinedNotice(reason) && reason.find("stopped")!=std::string::npos,
               "Automatic: the computer's own stop is told and the session kept");
     }
+    {   // Row 762i, continuation 20: what the person is told of it, once a session, and what stays to be asked after going back.
+        using Tell=HeadsetVideo::Tell;std::string reason;std::vector<std::uint8_t> reply;const auto offer=message(1,W,H,R,0,0,0);
+        for(const auto codec:{HeadsetVideo::Codec::Automatic,HeadsetVideo::Codec::Hevc}) {
+            auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(codec,frames,W,H,fake());confirm(v);v.connected(1000);const Tell due=codec==HeadsetVideo::Codec::Automatic?Tell::AutomaticNoOffer:Tell::HevcNoOffer;
+            check(v.tell(5999,reason)==Tell::Nothing && v.tell(6000,reason)==due && v.tell(7000,reason)==Tell::Nothing && HeadsetVideo::stays(due)==(due==Tell::HevcNoOffer),std::string(due==Tell::HevcNoOffer?"HEVC chosen":"Automatic")+", no offer: told once, in its own words; only HEVC chosen is asked about after going back");
+        }
+        auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(false));confirm(v);v.connected(1000);v.receive(offer.data(),offer.size(),reply);
+        check(v.tell(1500,reason)==Tell::AutomaticDeclined && reason.find("refused to open")!=std::string::npos && v.tell(9000,reason)==Tell::Nothing,"Automatic, an offer that cannot be decoded: told once, with the reason, and not a missing offer after it");
+        auto more=std::make_shared<Frames>(W,H);HeadsetVideo good(HeadsetVideo::Codec::Automatic,more,W,H,fake());confirm(good);good.connected(1000);good.receive(offer.data(),offer.size(),reply);check(good.tell(9000,reason)==Tell::Nothing,"Automatic with HEVC streaming: nothing is told");
+    }
     {   // HEVC chosen keeps its built behaviour: a decoder that cannot open ends the session with its reason.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Hevc,frames,W,H,fake(false));confirm(v);std::vector<std::uint8_t> reply;
         auto offer=message(1,W,H,R,0,0,0);std::string reason;

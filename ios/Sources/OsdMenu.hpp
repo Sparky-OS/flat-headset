@@ -64,8 +64,9 @@ inline constexpr double BrightnessFloor=0.01;
 // and close the menu, or, unseen, they do not keep it open). So the main page then says itself, as MAKEROOM, that there is too
 // little room, until a press of down made it and left the mark on Brightness (VolumeKeys.hpp, RoomSteps);
 // BARDOWNNOTSEEN, at the bottom, where neither a press nor a hold of volume down is seen, and volume up makes room.
-// NOTKEPT (continuation 19): the app cannot set the phone's volume back; said once, then the others stand.
-enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen, BarHoldNotSeen, BarUpNotSeen, BarDownNotSeen, MakeRoom, NotKept };
+// NOTKEPT (continuation 19): the app cannot set the phone's volume back; said once, then the others stand. NOTKEPTMOVED
+// (continuation 20): the same, and the app had moved the volume and his own is not seen to be back.
+enum class Notice { None, UpNotSeen, UpHoldNotSeen, DownNotSeen, DownHoldNotSeen, BarHoldNotSeen, BarUpNotSeen, BarDownNotSeen, MakeRoom, NotKept, NotKeptMoved };
 // What the menu shows, the same in both eyes: the page, the entry marked on the main page, the brightness on its page,
 // and the notice under it. REFUSED (row 762i, continuation 13, settled point 1, as the Android arm's ViewerMenu keeps its
 // failure): Recenter was chosen while head tracking was not active; the main page stays with Recenter marked, and the
@@ -103,6 +104,7 @@ inline const char* noticeName(Notice n) {
         case Notice::BarUpNotSeen:return "volume up not seen on the brightness page";
         case Notice::BarDownNotSeen:return "volume down not seen on the brightness page";
         case Notice::NotKept:return "the volume cannot be kept";
+        case Notice::NotKeptMoved:return "the volume cannot be kept and may have changed";
         case Notice::MakeRoom:return "too little room to raise the brightness";
         case Notice::None:break;
     }

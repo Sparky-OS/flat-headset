@@ -1,6 +1,6 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds and runs Tests/ComputersGlueTest.mm and Tests/ViewerSheetsTest.mm: the Computers page and the Viewer and Codec sheets themselves on
+# Builds and runs Tests/ComputersGlueTest.mm, Tests/ViewerSheetsTest.mm and Tests/VolumeWatchGlueTest.mm: the Computers page, the Viewer and Codec sheets and the volume themselves on
 # Linux (Tests/ObjCStubs/README.md). Clang, x86-64.
 # Usage: run_glue_test.sh BUILD-FOLDER    OPENSSL=PREFIX for an OpenSSL 3 that is not the system's; COMPUTERS=FILE for another Computers.mm
 set -euo pipefail
@@ -12,9 +12,10 @@ objc=(-x objective-c++ -fobjc-runtime=gnustep-1.9 -fobjc-arc -fblocks -DFH_OBJC_
 pids=()
 build(){ local name=$1; shift; "${cxx[@]}" "${ssl[@]}" "$@" -c -o "$out/$name.o" & pids+=($!); }
 build Computers "${objc[@]}" -Werror "${COMPUTERS:-$root/Sources/Computers.mm}"
-for source in Look Root ViewerSettings ViewerSheets; do build "$source" "${objc[@]}" -Werror "$root/Sources/$source.mm"; done
+for source in Look Root ViewerSettings ViewerSheets VolumeWatch; do build "$source" "${objc[@]}" -Werror "$root/Sources/$source.mm"; done
 build ComputersTest "${objc[@]}" "$root/Tests/ComputersGlueTest.mm"
 build SheetsTest "${objc[@]}" "$root/Tests/ViewerSheetsTest.mm"
+build VolumeTest "${objc[@]}" "$root/Tests/VolumeWatchGlueTest.mm"
 build Kit "${objc[@]}" "-DFH_STRINGS=\"$root/Resources/en.lproj/Localizable.strings\"" "$root/Tests/ObjCRun/Kit.mm"
 build Runtime "$root/Tests/ObjCRun/Runtime.cpp"
 for source in Pairing/Pairing Session/SessionControl Session/SessionLog Session/Frames Session/HeadsetVideo Session/Pose Session/PoseLink Sources/CatchSettings Sources/Pattern Viewer/Viewer Viewer/CustomViewer; do
@@ -28,5 +29,6 @@ link(){ local name=$1 with=() object; shift; for object in "$@"; do with+=("$out
 engine=(Kit Runtime Look Pairing SessionControl SessionLog Frames HeadsetVideo Pose PoseLink CatchSettings Pattern)
 link computers-glue-test ComputersTest Computers Root "${engine[@]}"
 link viewer-sheets-test SheetsTest ViewerSheets ViewerSettings Viewer CustomViewer lens_distortion distortion_mesh polynomial_radial_distortion matrix_4x4 cardboard_v1 "${engine[@]}"
-status=0; "$out/computers-glue-test" || status=$?; "$out/viewer-sheets-test" || status=$?
+link volume-glue-test VolumeTest VolumeWatch "${engine[@]}"
+status=0; for test in computers-glue-test viewer-sheets-test volume-glue-test; do "$out/$test" || status=$?; done
 exit "$status"

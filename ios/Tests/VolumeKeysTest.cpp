@@ -235,7 +235,7 @@ int main() {
         check(m.open(),"active again: the next press works");
     }
     // 14. Round 9, settled point 2: outside a touch iOS is repeating a change larger than one step is never a key; round
-    // 10: the step is one sixteenth until two equal steps teach the phone's, forgotten at each start; a change that ends
+    // 10: the step is one sixteenth until two equal steps teach the phone's, kept across readings (continuation 20); a change that ends
     // at the very top does not teach it (iOS may cut it short there).
     {
         Fake s;Menu m;m.attach(&s);std::vector<std::string> log;VolumeKeys v(m,[&](const std::string& l){log.push_back(l);});
@@ -247,7 +247,11 @@ int main() {
         volume-=3*Step;v.changed(volume,now);run(v,now,now+1.5);
         check(m.view().marked==Entry::Brightness && has(log,"more than one step"),"a change of three steps (headphones, a slider): no key, the mark stays");
         v.start(volume,now+=0.1,"the audio route changed, reason 2");
-        check(std::fabs(v.step()-UnlearnedStep)<1e-9 && !v.stepLearned(),"the volume read again: the step is forgotten (one sixteenth again)");
+        check(std::fabs(v.step()-Step)<1e-9,"the volume read again: the step stays");
+        for(int i=0;i<3;++i){volume-=0.05;v.changed(volume,now);run(v,now,now+1.5);}
+        check(v.stepLearned() && std::fabs(v.step()-0.05)<1e-9 && has(log,"volume: the phone's step is 0.0500"),"   until another output shows another (0.05)");
+        v.start(volume,now+=0.1,"the audio route changed, reason 2");for(int i=0;i<3;++i){volume+=0.05;v.changed(volume,now);run(v,now,now+1.5);}
+        check(std::count_if(log.begin(),log.end(),[](const std::string& l){return l=="volume: the phone's step is 0.0500";})==1 && v.stepLearned(),"   and the same again is not news");
         Fake e;Menu me;me.attach(&e);VolumeKeys ve(me,nullptr);double t=0,vol=0.97;ve.start(vol,t);
         vol=1.0;ve.changed(vol,t);run(ve,t,t+1.5);
         check(me.open() && !ve.stepLearned(),"0.97 to the top: a press of up (the menu opens), nothing learned");

@@ -33,14 +33,15 @@
 // repeating, a change larger than one step is never a key, the first change after a start included.
 // The step (round 10, REVIEW-c9 points 2 and 3): until the phone shows its own, a change is judged against one sixteenth
 // (UnlearnedStep); the phone's step is learned from two one-step changes in a row of the same size that do not end at the
-// very top or bottom, once per start, and never changes until the next start. So a short first change (the volume left
+// very top or bottom, and holds until the volume is read again, and then until the phone shows another (continuation 20, settled point 3:
+// kept across readings; another output may have another step). So a short first change (the volume left
 // between two marks) teaches nothing, and every full press after it is still a key. A phone whose step is larger than
 // OneStep sixteenths (0.094) would otherwise have no key at all, every change being "more than one step" (round 11, the
 // reading's owed point): before a step is learned, two changes in a row of the same size larger than that, outside a
 // touch iOS is repeating and not ending at the very top or bottom, teach it; the first of the two is no key, the second
 // is judged as one step. Continuation 12, settled point 8: such a step is only provisional, because his phone (one
 // twentieth) delivers two steps in one change at times; two one-step changes in a row of the same size, smaller than it,
-// teach the phone's own step, which then holds until the next start.
+// teach the phone's own step.
 // The brightness page ("inside the brightness sub menu, a bar is shown and clicks adjust it"; "by clicks I mean single
 // presses on volume plus and volume down"; continuation 13, settled points 2 and 3): a hold is not clicks. A touch that
 // begins there tells its first two steps at once as clicks (two presses three a second look like iOS's first repeat); the
@@ -147,8 +148,8 @@ public:
     using Log=std::function<void(const std::string&)>;
     VolumeKeys(Menu& menu,Log log,RepeatTiming timing=VolumeRepeat):menu_(menu),log_(std::move(log)),timing_(timing){}
     // The volume is read at T, as the new starting point, for WHY: observation starts, the app became active again, the
-    // audio route changed, an interruption ended. Nothing acts: a touch not yet told is dropped, the step is forgotten, and
-    // a change observed before T (delivered late) is no key.
+    // audio route changed, an interruption ended. Nothing acts: a touch not yet told is dropped, and a change
+    // observed before T (delivered late) is no key. The step the phone showed stays.
     void start(double volume,double t,const std::string& why="the volume is observed") {
         drop(why);
         // A step that came between the last change seen and this reading, as the session ended, is of a touch in flight.
@@ -156,7 +157,7 @@ public:
             endSeen_=true;
             if(known_ && !paused_ && std::fabs(volume-volume_)>1e-6)saw(volume>volume_?Key::Up:Key::Down,t);
         }
-        paused_=false;known_=true;volume_=volume;step_=UnlearnedStep;learned_=false;provisional_=false;lastSize_=0;coarse_=0;haveStep_=false;startedAt_=t;
+        paused_=false;known_=true;volume_=volume;learned_=false;lastSize_=0;coarse_=0;haveStep_=false;startedAt_=t;
         say("volume: observed from "+number(volume)+" ("+why+")");update();
     }
     // The app is not active (Control Centre, a call, Siri, an alert), or an interruption began: no change is a key until
@@ -169,10 +170,15 @@ public:
     // The volume moved to VOLUME by the app's own setting (VolumeKeeper.hpp): no key; what comes next is judged from there.
     void rebase(double volume){if(!known_)return;volume_=volume;update();}
     // The app keeps the volume (no end is reached, so no notice is due), or cannot (said once, then the notices stand).
-    void keep(bool kept) {
+    // MOVED: and the app moved it, and his own is not seen to be back: said too, in the same place.
+    void keep(bool kept,bool moved=false) {
         if(!kept && kept_)unkept_=true;
+        if(moved){unkept_=true;unkeptShown_=false;}
+        unkeptMoved_=!kept && moved;
         kept_=kept;if(known_)update();
     }
+    // The app no longer keeps it (the end screen only reads it): nothing failed, so nothing is said of that.
+    void letGo(){kept_=unkept_=unkeptMoved_=false;if(known_)update();}
     // The observed volume changed to VOLUME at T. True: a step of a button.
     bool changed(double volume,double t) {
         if(!known_){start(volume,t);return false;}
@@ -270,7 +276,7 @@ private:
     Log log_;
     RepeatTiming timing_;
     bool known_=false,haveStep_=false,active_=false,repeated_=false,held_=false,paused_=false,learned_=false,taken_=false,provisional_=false,clicks_=false,maybe_=false;
-    bool seen_=false,endSeen_=false,firstDropped_=false,room_=false,kept_=false,unkept_=false,unkeptShown_=false; // ROOM: the bar was seen at full volume since the menu opened, and there was not room enough since.
+    bool seen_=false,endSeen_=false,firstDropped_=false,room_=false,kept_=false,unkept_=false,unkeptShown_=false,unkeptMoved_=false; // ROOM: the bar was seen at full volume since the menu opened, and there was not room enough since.
     double volume_=0,step_=UnlearnedStep,lastSize_=0,coarse_=0,lastStep_=0,startedAt_=0,repeatAfter_=-1,start_=0,last_=0,seenAt_=0;
     long steps_=0;
     Key key_=Key::Up,seenKey_=Key::Up;
@@ -283,7 +289,7 @@ private:
     // The last step seen while the session ran, and those that go on from it across its end.
     void saw(Key key,double t){if(seen_ && t<seenAt_)return;seen_=true;seenKey_=key;seenAt_=t;}
     // Two one-step changes in a row of the same size, neither ending at the very top or bottom (iOS may cut a step short
-    // there), teach the phone's step once per start; a provisional coarse step (learnCoarse) gives way to it.
+    // there), teach the phone's step; a provisional coarse step (learnCoarse) gives way to it.
     void learn(double size,bool atEnd) {
         if(learned_)return;
         // From a kept value between two of the phone's steps a press may move only the rest of one: that teaches nothing.
@@ -293,8 +299,8 @@ private:
         // two-step deliveries, so they confirm nothing (continuation 12, settled point 8).
         if(provisional_ && size>=step_-SameStep){lastSize_=0;return;}
         if(lastSize_>0 && std::fabs(size-lastSize_)<SameStep) {
-            const bool finer=provisional_ && size<step_-SameStep;
-            step_=size;learned_=true;provisional_=false;
+            const bool finer=provisional_ && size<step_-SameStep,known=!provisional_ && std::fabs(size-step_)<SameStep && step_!=UnlearnedStep;
+            step_=size;learned_=true;provisional_=false;if(known)return; // As before the volume was read again.
             say("volume: the phone's step is "+number(size)+(finer?", smaller than the one taken for now from two larger changes":""));
             return;
         }
@@ -395,10 +401,10 @@ private:
         if(page==Page::Brightness && known_ && volume_>1-1e-6)room_=true;
         if(page==Page::Main && 1-volume_>=std::min(RoomSteps*step_,1-2*step_)-1e-6 && brightnessNext())room_=false;
         // The volume cannot be kept: said until a menu that showed it closed.
-        if(unkept_ && page!=Page::Closed && notice_==Notice::NotKept)unkeptShown_=true;
+        if(unkept_ && page!=Page::Closed && (notice_==Notice::NotKept || notice_==Notice::NotKeptMoved))unkeptShown_=true;
         if(unkept_ && unkeptShown_ && page==Page::Closed)unkept_=false;
         if(kept_)room_=false;
-        else if(unkept_)n=Notice::NotKept;
+        else if(unkept_)n=unkeptMoved_?Notice::NotKeptMoved:Notice::NotKept;
         else if(known_) {
             // Room for two steps, the least a hold is seen with, of the step the code judges by. On the brightness page a
             // hold is its third step, so a hold of down needs three (continuation 13, settled point 2) and has a notice of its
@@ -417,6 +423,7 @@ private:
         switch(n) {
             case Notice::None:say("volume: both buttons are seen, a press and a hold");break;
             case Notice::NotKept:say("volume: that the volume cannot be kept is said");break;
+            case Notice::NotKeptMoved:say("volume: that the volume cannot be kept and may have changed is said");break;
             case Notice::UpNotSeen:say("volume: up is not seen at the top of the volume");break;
             case Notice::UpHoldNotSeen:say("volume: a hold of up is not seen near the top of the volume, only a press");break;
             case Notice::DownNotSeen:say("volume: down is not seen at the bottom of the volume");break;

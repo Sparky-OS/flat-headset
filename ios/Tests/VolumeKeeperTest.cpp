@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The phone's volume kept and given back (Sources/VolumeKeeper.hpp, row 762i, continuation 19, part A), against a phone of our
+// The phone's volume kept and given back (Sources/VolumeKeeper.hpp, row 762i, continuations 19 and 20), against a phone of our
 // own: it steps, repeats a held button, takes a setting late and delivers changes late or together, with the times Daniel's
 // phone logged (builds 13 and 16). What iOS itself does with a setting only a phone can show.
 #include "../Sources/VolumeKeeper.hpp"
 #include <cstdio>
 #include <deque>
+#include <functional>
 #include <string>
 #include <vector>
 using namespace flatheadset::osd;
@@ -20,7 +21,6 @@ struct Fake : Screen {
     void setBrightness(double v) override {screen=v;}
     void log(const std::string&) override {}
 };
-// Where a phone rounds, the rows keep the volume all the same (keepRounded) unless they say otherwise.
 // SNAPS: a press goes to the next of its own steps; otherwise it adds one. ROUNDS: a set value goes to the nearest of its steps.
 struct Kind { bool snaps=false,rounds=false;double lag=0.02,delivery=0.01;const char* name="keeps a set value, a press adds"; };
 struct Phone : VolumeHands {
@@ -28,7 +28,7 @@ struct Phone : VolumeHands {
     double value,step=0.05,now=0;bool control=true,takes=true,shown=true,together=false;int sets=0;
     VolumeKeys keys;VolumeKeeper keeper;
     struct Later { double at,value; };std::deque<Later> settings,deliveries;std::vector<double> asked;
-    Phone(double own,Kind w,bool keepRounded=true):menu(),way(w),value(own),keys(menu,[this](const std::string& l){log.push_back(l);}),keeper(keys,*this,[this](const std::string& l){log.push_back(l);},keepRounded) {menu.attach(&screen);}
+    Phone(double own,Kind w):menu(),way(w),value(own),keys(menu,[this](const std::string& l){log.push_back(l);}),keeper(keys,*this,[this](const std::string& l){log.push_back(l);}) {menu.attach(&screen);}
     bool ready() override {return shown;}
     bool set(double v) override {if(!control)return false;++sets;asked.push_back(v);if(takes)settings.push_back({now+way.lag,v});return true;}
     double read() override {return value;}
@@ -61,7 +61,7 @@ struct Phone : VolumeHands {
     }
     int count(const std::string& part) const {int n=0;for(const auto& l:log)if(l.find(part)!=std::string::npos)++n;return n;}
     int presses(const char* d) const {return count(std::string("volume: a press of ")+d);}
-    int holds(const char* d) const {return count(std::string("volume: a hold of ")+d);}
+    int holds(const char* d) const {const auto line=std::string("volume: a hold of ")+d;return static_cast<int>(std::count(log.begin(),log.end(),line));} // The whole line: a notice begins the same.
     bool near(double v) const {return std::fabs(value-v)<0.002;}
 };
 const Kind Ways[]={{false,false,0.02,0.01,"keeps a set value, a press adds"},{true,false,0.02,0.01,"keeps a set value, a press goes to its next step"},
@@ -167,12 +167,91 @@ int main() {
         p.run(6);check(p.keys.notice()==Notice::UpNotSeen && p.near(1.0),"   then the notices stand as before, and each press moves the volume"+how);
         p.keeper.giveBack("left");p.run(0.3);check(p.near(1.0) && p.sets<=2,"   nothing is given back that was never taken"+how);
     }
-    {   // The stop rule: a phone that rounds. His own comes back, the sentence once, and each press is his.
-        Kind w;w.snaps=w.rounds=true;Phone p(0.95,w,false);p.open();p.run(0.5);
-        check(!p.keeper.kept() && std::fabs(p.value-0.95)<1e-9 && p.keys.notice()==Notice::NotKept && p.count("the volume is not kept")==1,"a phone that rounds: not kept, his own volume is back, and it is said");
-        p.button(-1);p.run(0.05);p.button(1);p.run(1.0);check(p.presses("down")==1 && p.presses("up")==1,"   down and up 50 ms apart: two presses");
-        p.press(-1);const double left=p.value;p.keeper.giveBack("left");p.run(0.3);check(p.value==left && p.near(0.9),"   his presses moved it, and it stays where he left it");
-        check(!KeepWhereRounded,"   that is what the app does (KeepWhereRounded)");
+    // Continuation 20, settled point 1: his own volume survives readings that come close together. Every way is played; one row each.
+    const auto lost=[](const char* what,int ways,const std::string& bad){check(ways>0 && bad.empty(),std::string(what)+": "+std::to_string(ways)+" ways, his own back after each, no press made up"+(bad.empty()?"":"; not:"+bad));};
+    struct Answers { const char* name;Kind way; };std::vector<Answers> phones;
+    for(const double lag:{0.02,0.099,0.2}){phones.push_back({"keeps",{false,false,lag,0.001,""}});phones.push_back({"rounds",{true,true,lag,0.001,""}});}
+    phones.push_back({"delivers late",{false,false,0.02,0.078,""}});
+    const double Owns[]={0.0,0.05,0.5,1.0};
+    const auto each=[&](const std::vector<double>& gaps,const std::function<void(Phone&,double)>& way,const char* what,int pressed=0,bool gone=false) {
+        int ways=0;std::string bad;
+        for(const auto& a:phones)for(const double own:Owns)for(const double g:gaps) {
+            Phone p(own,a.way);way(p,g);++ways;p.run(1.5);
+            const int seen=p.presses("up")+p.presses("down")+p.holds("up")+p.holds("down")+p.count("a click of");const bool kept=gone || p.keeper.kept() || p.menu.waitsToGoBack();
+            p.keeper.giveBack("left");p.run(0.7);
+            if(std::fabs(p.value-own)>1e-9 || seen>pressed || p.screen.backs || !kept){char b[90];std::snprintf(b,sizeof(b)," [%s after %.0f ms, own %.2f, %.0f ms: %.4f, seen %d]",a.name,a.way.lag*1000,own,g*1000,p.value,seen);bad+=b;}
+        }
+        lost(what,ways,bad);
+    };
+    const auto end=[](Phone& p){p.menu.suspend(Cause::Ended,"ended");p.menu.giveBack("ended");p.keeper.giveBack("the tracked session ended");p.keeper.start(p.value,p.now,"the session ended",false);};
+    each({0,0.005,0.015,0.05,0.09},[](Phone& p,double g){p.open();p.keeper.pause("an interruption began");p.run(0.5);p.keeper.start(p.value,p.now,"the app is active again",true);p.run(g);p.keeper.start(p.value,p.now,"an interruption ended",true);},"read twice after an interruption, 0 to 90 ms apart");
+    each({0,0.005,0.015,0.05},[](Phone& p,double g){p.keeper.start(p.value,p.now,"the desktop screen opened",true);p.run(g);p.keeper.start(p.value,p.now,"the audio route changed, reason 3",true);},"opened, and the audio route changes 0 to 50 ms later");
+    each({0,0.005,0.05,0.3,0.6,0.9},[](Phone& p,double g){p.open();p.keeper.pause("the app is not active");p.run(g);p.keeper.start(p.value,p.now,"the app is active again",true);},"inactive and back within a second (his log, lines 1417 to 1425)");
+    each({0.002,0.015,0.05,0.1,0.15},[&](Phone& p,double g){p.open();p.button(1);p.run(g);end(p);},"the session ends 2 to 150 ms after a press of up",1);
+    each({0.002,0.015,0.05,0.1,0.15},[&](Phone& p,double g){p.open();p.button(-1);p.run(g);end(p);},"the session ends 2 to 150 ms after a press of down",1);
+    for(const int d:{1,-1})each({0.1,0.2,0.4},[&](Phone& p,double g){p.open();p.button(d);p.run(0.362);for(int i=0;i<static_cast<int>(g/0.033);++i){p.button(d);p.run(0.033);}end(p);},d>0?"the session ends in the middle of a hold of up":"the session ends in the middle of a hold of down",1);
+    each({0.002,0.015,0.05,0.15},[](Phone& p,double g){p.open();p.button(1);p.run(g);p.keeper.pause("the app is not active");p.keeper.giveBack("the app was left");},"the app is left 2 to 150 ms after a press of up",1,true);
+    {   // A mark tells an echo however late it comes, across a reading.
+        Phone p(1.0,{false,false,2.0,0.001,""});p.keeper.start(p.value,p.now,"the desktop screen opened",true);p.now=0.01;p.keeper.start(p.value,p.now,"again",false);p.run(4);
+        check(p.presses("down")==0 && p.count("is the app's own setting")==1 && p.screen.backs==0,"a setting that takes two seconds: its echo is still the app's own");
+    }
+    {   // Settled point 2: a phone that rounds keeps the volume; a press may be lost there, none is ever made up.
+        Kind w;w.snaps=w.rounds=true;
+        for(const double own:{0.0,0.95,1.0}) {
+            Phone p(own,w);p.open();for(int i=0;i<4;++i)p.press(own>0.5?1:-1);for(int i=0;i<4;++i)p.press(own>0.5?-1:1);
+            bool any=false;for(const auto n:p.screen.notices)any=any || n!=Notice::None;
+            check(p.keeper.kept() && p.presses("up")==4 && p.presses("down")==4 && !any && p.count("the phone rounds the value it is given")==1,"a phone that rounds, his own is "+std::to_string(own)+": kept, eight presses are eight, no notice, and the log says that it rounds");
+        }
+        for(const double lag:{0.45,0.6})for(const double own:Owns) {
+            w.lag=lag;Phone p(own,w);p.open();p.run(3);
+            check(p.presses("up")+p.presses("down")+p.holds("up")+p.holds("down")==0 && p.menu.view().page==Page::Closed && std::fabs(p.value-own)<1e-9 && p.keeper.kept()==(own==0.5),"a phone that rounds and takes "+std::to_string(static_cast<int>(lag*1000))+" ms, his own is "+std::to_string(own)+": what comes late opens no menu, and his own is back");
+        }
+        Phone k(0.5,Kind{});k.open();check(k.count("the phone keeps the value it is given")==1 && k.count("rounds")==0,"a phone that keeps a set value: the log says that");
+        int ways=0,few=0,held=0;std::string more,quick;
+        for(const auto& a:phones)for(const double own:Owns)for(const int first:{1,-1})for(double g=0.005;g<0.7;g=g<0.05?g+0.015:g<0.4?g+0.05:g<0.442?0.442:g+0.1) {
+            Phone p(own,a.way);p.open();p.button(first);p.run(g);p.button(-first);p.run(g);p.button(first);p.run(1.2);++ways;
+            const int same=p.presses(first>0?"up":"down"),other=p.presses(first>0?"down":"up");const bool all=same==2 && other==1;
+            char b[90];std::snprintf(b,sizeof(b)," [%s after %.0f ms, own %.2f, %s first, every %.0f ms: %d and %d]",a.name,a.way.lag*1000,own,first>0?"up":"down",g*1000,same,other);
+            if(same>2 || other>1)more+=b;
+            if(p.holds("up")+p.holds("down")){++held;if(!a.way.rounds || 2*g>VolumeRepeat.together)more+=b+std::string(" and a hold");}
+            if(!all){++few;if(g>=0.4419 || !a.way.rounds)quick+=b;}
+        }
+        check(more.empty(),"the other button, 5 to 700 ms after a press: "+std::to_string(ways)+" ways, never a press more than were made"+more);
+        std::printf("NOTE: in %d of those ways, on a phone that rounds, the other button came and went within 112 ms: it is lost, and the two presses around it are a hold, as two presses so quick are on any phone\n",held);
+        check(quick.empty() && few>0,"   all three seen at his quickest change of button (442 ms) and later, and at any time on a phone that keeps a set value; in "+std::to_string(few)+" quicker ways a rounding phone loses some"+quick);
+    }
+    {   // The setting takes hold too late: his own is given back first, and only the plain sentence is said.
+        for(const double own:{0.0,1.0}) {
+            Phone p(own,{false,false,0.4,0.001,""});p.open();p.run(1);
+            check(!p.keeper.kept() && p.keys.notice()==Notice::NotKept && p.count("may have changed")==0,"it takes hold after 0.4 s: not kept, said once");
+            check(std::fabs(p.value-own)<1e-9 && p.count("is given back")==1,"   what the app had moved is undone (at "+std::to_string(p.value)+")");
+            p.press(own>0.5?-1:1);p.keeper.giveBack("left");p.run(1);check(std::fabs(p.value-(own>0.5?0.95:0.05))<1e-6,"   from then on the volume is his to move");
+        }
+        // It took hold, then the control is gone: his own cannot be shown to be back.
+        Phone q(1.0,Kind{});q.open();q.control=false;q.press(-1);
+        check(!q.keeper.kept() && q.keys.notice()==Notice::NotKeptMoved && std::fabs(q.value-1.0)>0.1,"kept near full, then the control is gone: said that the volume may have changed");
+        q.control=true;q.keeper.giveBack("left");q.run(0.3);check(std::fabs(q.value-q.keeper.own())<1e-9,"   he pressed since: where he left it is his own now");
+        Phone s(1.0,Kind{});s.open();s.takes=false;s.press(-1,0.4);s.takes=true;s.run(1.5);const auto n=s.keys.notice();
+        check(!s.keeper.kept() && n==Notice::NotKeptMoved && s.count("is not seen to be back")==1,"   set and never taken: the same, once it had its time");
+        s.run(4);s.press(-1);s.run(6);s.press(1);check(s.count("that the volume cannot be kept and may have changed is said")==1,"   and once: it goes with the menu that showed it");
+    }
+    {   // Settled point 8: the control goes while the volume is kept near full, he turns it down, the control returns.
+        for(const double down:{0.2495,0.7,0.65}) {
+            Phone p(1.0,Kind{});p.open();p.control=false;p.press(1);p.become(down);p.run(1);p.control=true;p.run(1);p.keeper.giveBack("left");p.run(0.7);
+            check(std::fabs(p.value-down)<1e-9,"the control is gone, he turns the volume to "+std::to_string(down)+", the control returns: his later value wins (at "+std::to_string(p.value)+")");
+            Phone q(1.0,Kind{});q.open();q.control=false;q.press(1);q.become(down);q.run(1);q.control=true;q.keeper.start(q.value,q.now,"the app is active again",true);q.run(1);q.keeper.giveBack("left");q.run(0.7);
+            check(std::fabs(q.value-down)<1e-9,"   and across the next reading");
+        }
+    }
+    {   // Settled point 3: the step the phone showed is kept across readings. What he hears near an end, before and after.
+        for(const int steps:{16,20})for(const bool rounds:{false,true})for(const double own:{0.0,1.0}) {
+            Kind w;w.snaps=w.rounds=rounds;Phone p(own,w);p.step=1.0/steps;p.open();const double before=p.value;
+            p.press(1);p.press(own>0.5?1:-1);p.press(-1);p.press(own>0.5?-1:1);const double after=p.value;
+            p.keeper.pause("the app is not active");p.run(0.5);p.keeper.start(p.value,p.now,"the app is active again",true);p.run(0.5);const double again=p.value;
+            const double first=own>0.5?0.75:0.25,then=own>0.5?1-4.0/steps:4.0/steps;char b[200];
+            std::snprintf(b,sizeof(b),"a phone of %d steps that %s a set value, his own %s: heard at %.2f until its step is known, then at %.2f, also after the volume is read again",steps,rounds?"rounds":"keeps",own>0.5?"full":"zero",first,then);
+            check(std::fabs(before-first)<0.001 && std::fabs(after-then)<0.001 && std::fabs(again-then)<0.001,std::string(b)+" (got "+std::to_string(before)+", "+std::to_string(after)+", "+std::to_string(again)+")");
+        }
     }
     {   // One failure between two that took hold is no reason to give up.
         Phone p(0.45,Kind{});p.open();p.takes=false;p.press(1,0.1);p.takes=true;p.run(1);check(p.keeper.kept() && p.near(0.45),"not taken once: asked again, and kept");

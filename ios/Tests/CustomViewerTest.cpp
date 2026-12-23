@@ -148,6 +148,9 @@ int main() {
         check(profilesText(back)==text,"and writes back the same bytes");
         const auto* found=find(back.profiles,"VR Shinecon","iPhone10,5",W,H);
         check(found && !find(back.profiles,"VR Shinecon","iPhone10,1",W,H) && !find(back.profiles,"VR Shinecon","iPhone10,5",1334,750),"kept per viewer and phone");
+        const auto begins=startingFrom(back.profiles,"VR Shinecon","iPhone10,5",W,H,Orientation::LandscapeRight),plain=starting(W,H);const auto same=[](const Geometry& a,const Geometry& b){return a.gap==b.gap && a.left==b.left && a.k1==b.k1;};
+        check(same(begins,shinecon.geometry) && !same(plain,shinecon.geometry) && same(startingFrom(back.profiles,"VR Shinecon","iPhone10,5",W,H,Orientation::LandscapeLeft),plain) && same(startingFrom(back.profiles,"VR Shinecon","iPhone10,1",W,H,Orientation::LandscapeRight),plain)
+              && same(startingFrom(back.profiles,"VR Shinecon","iPhone10,5",1334,750,Orientation::LandscapeRight),starting(1334,750)) && same(startingFrom(back.profiles,"","iPhone10,5",W,H,Orientation::LandscapeRight),plain),"a new profile starts from the one in use, on the side, the phone and the panel it was made for; else from a new viewer");
         const Profile fallbackOnlyForTheChecks{};if(!found)found=&fallbackOnlyForTheChecks;
         const auto viewer=found->viewer.empty()?std::make_shared<Viewer>():makeCustomViewer(*found,W,H);
         const auto c=fit(g);
