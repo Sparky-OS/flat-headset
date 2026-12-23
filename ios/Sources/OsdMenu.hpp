@@ -523,37 +523,53 @@ private:
         }
     }
 };
-// Where the menu's parts lie inside one eye's menu box (EyeElement::Menu, in that box's coordinates system): the main
-// page's two rows one under the other; the brightness page's line over its bar, the bar filled from the left to the
-// brightness. Drawn the same in both eyes (inBothEyes moves the box by half the panel).
-// The notice, when there is one, is a strip of its own just under the box, as wide, above the band (EyeLayout's band
-// starts at 0.825 of the height; the box ends at 0.69 and the strip at 0.82).
-// Round 11 (settled point 7, text has a floor of 12 points): the strip is as wide as the pose band (EyeLayout's PoseBand,
-// 3 % in from each eye's sides), so its three lines hold the notices at 12 points or more. Continuation 13: a refused
-// recenter's reason lies inside the Recenter row, under its word: the row's top 0.34 holds the word (REFUSEDTITLE), the
-// rest three lines of 12 points (REFUSED; our split, from the 12-point floor on the iPhone 8 Plus). The rows do not move.
+// Where the menu's parts lie inside one eye's menu box (EyeElement::Menu, in that box's coordinates system), by the look approved on
+// 2026-12-22: the mode's badge; the main page's two rows one under the other, or the brightness page's line over its bar of ten steps,
+// lit from the left up to the brightness; at the foot what each volume button does (CUE, a drawing). Drawn the same in both eyes
+// (inBothEyes moves the box by half the panel). The heights are shares of the box, ours.
+// The notice, when there is one, is a strip of its own just under the box, above the band's usual place, as wide as the band
+// (EyeLayout's PoseBand), so three of its lines hold the notices at 12 points or more (round 11, settled point 7), and four a sentence 1.4 times as long.
+// Continuation 13: a refused recenter's reason lies inside the Recenter row, under its word (REFUSEDTITLE, REFUSED: three lines of 12
+// points); that row is then the higher of the two.
 // Continuation 14, settled point 9: the band is as high as its text (EyeLayout's bandInBothEyes), so a longer language's band
 // may reach the menu; the menu then stands higher by as much, box and notice together, never over the panel's top. BOX is
 // the menu's usual place, BANDTOP where the band begins now (the panel's height when it draws nothing).
+inline constexpr double NoticeTop=1.028,NoticeHeight=0.326;
 inline EyeRect menuAbove(const View& view,EyeRect box,double bandTop) {
-    const double bottom=box.y+(view.notice==Notice::None?1.0:1.31)*box.height;
+    const double bottom=box.y+(view.notice==Notice::None?1.0:NoticeTop+NoticeHeight)*box.height;
     box.y-=std::clamp(bottom-bandTop,0.0,std::max(box.y,0.0));
     return box;
 }
-struct Parts { std::array<EyeRect,2> rows{}; EyeRect title{},track{},fill{},notice{},refusedTitle{},refused{}; };
+struct Labelled { EyeRect icon{},text{}; }; // A row's, a strip's: the symbol at its left and the text beside it.
+struct Parts {
+    EyeRect badge{},title{},track{},cue{},notice{},refusedTitle{},refused{};
+    std::array<EyeRect,2> rows{};std::array<EyeRect,10> steps{},lit{};
+    double unit=1; // One point on the iPhone 8 Plus, in the box's units.
+    Labelled labelled(const EyeRect& row,double icon) const {
+        const double side=icon*unit,pad=10*unit;
+        return {{row.x+pad,row.y+(row.height-side)/2,side,side},{row.x+2*pad+side,row.y,row.width-3*pad-side,row.height}};
+    }
+};
 inline Parts parts(const View& view,const EyeRect& box) {
-    Parts p;
-    const double padX=0.06*box.width,padY=0.07*box.height,x=box.x+padX,w=box.width-2*padX,rowH=(box.height-3*padY)/2;
-    for(std::size_t i=0;i<2;++i)p.rows[i]={x,box.y+padY+static_cast<double>(i)*(rowH+padY),w,rowH};
-    p.title=p.rows[0];
-    p.track={x,p.rows[1].y+0.25*rowH,w,0.5*rowH};
-    p.fill={p.track.x,p.track.y,p.track.width*std::clamp(view.brightness,0.0,1.0),p.track.height};
+    Parts p;const EyeRect menu=eyePlace(EyeElement::Menu),band=eyePlace(EyeElement::PoseBand);
     // The eye's width and left edge from the box (EyeLayout's Menu share of the eye), then the band's share of them.
-    const EyeRect menu=eyePlace(EyeElement::Menu),band=eyePlace(EyeElement::PoseBand);
-    const double eye=box.width/menu.width,left=box.x-menu.x*eye;
-    p.notice={left+band.x*eye,box.y+1.03*box.height,band.width*eye,0.28*box.height};
-    p.refusedTitle={x,p.rows[0].y,w,0.34*rowH};
-    p.refused={x,p.rows[0].y+0.34*rowH,w,0.66*rowH};
+    const double eye=box.width/menu.width,left=box.x-menu.x*eye,h=box.height,x=box.x+0.06*box.width,w=0.88*box.width;
+    p.unit=eye/368;
+    const auto across=[&](double top,double height){return EyeRect{x,box.y+top*h,w,height*h};};
+    p.badge={box.x+0.28*box.width,box.y+0.04*h,0.44*box.width,0.11*h};
+    const double first=view.refused?0.385:0.315;
+    p.rows={across(0.175,first),across(0.205+first,0.63-first)};
+    p.title=p.rows[0];p.cue=across(0.86,0.11);
+    p.track={x,p.rows[1].y+0.2*p.rows[1].height,w,0.5*p.rows[1].height};
+    const double gap=4*p.unit,step=(w-9*gap)/10;
+    for(std::size_t i=0;i<p.steps.size();++i) {
+        p.steps[i]=p.lit[i]={x+static_cast<double>(i)*(step+gap),p.track.y,step,p.track.height};
+        p.lit[i].width*=std::clamp(10*view.brightness-static_cast<double>(i),0.0,1.0);
+    }
+    p.notice={left+band.x*eye,box.y+NoticeTop*h,band.width*eye,NoticeHeight*h};
+    const auto& row=p.rows[0];const double word=0.32*row.height,between=3*p.unit;
+    p.refusedTitle={x,row.y,w,word};
+    p.refused={x,row.y+word+between,w,row.height-word-between};
     return p;
 }
 // A game controller as the two keys (the iPhone's way, see above): its Menu button held, with the directional pad's up or

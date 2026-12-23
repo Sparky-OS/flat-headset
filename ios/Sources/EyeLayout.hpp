@@ -32,8 +32,9 @@ inline EyeRect eyePlace(EyeElement element) {
         // these; its height is its text's (continuation 14, settled point 9: bandInBothEyes below), this share only the room
         // five lines of 12 points take on the iPhone 8 Plus.
         case EyeElement::PoseBand:return {0.03,0.825,0.94,0.175};
-        // In the middle of each eye's picture, above the band (round 7; our placement).
-        case EyeElement::Menu:return {0.20,0.27,0.60,0.42};
+        // In the middle of each eye's picture, above the band. As wide as the look approved on 2026-12-22 draws it (280 of the iPhone 8
+        // Plus's 368 points); its height leaves the menu and its notice room over a band of eleven lines (osd-menu-test).
+        case EyeElement::Menu:return {0.12,0.21,0.76,0.445};
         // Under the end text (Status), above the hand-worked Go back button (handPlace below); one line at 15 points (our
         // placement; eye-layout-test judges it against both rectangles).
         case EyeElement::EndKeys:return {0.06,0.73,0.88,0.08};
@@ -58,6 +59,12 @@ inline std::array<EyeRect,2> inBothEyes(EyeElement element,double width,double h
 // longer language would have lost its last lines): TEXTHEIGHT is the text laid out at the band's width, and the band stands
 // on the panel's bottom edge, BandPadding over and under the text, the same in both eyes; at most the whole panel.
 inline constexpr double BandPadding=3; // Points (ours).
+// The text inside an element's rounded card (continuation 19, the look; points, ours): BandRail is the coloured edge at the band's left.
+inline constexpr double CardInset=10,BandRail=4;
+inline EyeRect cardText(EyeElement element,const EyeRect& card) {
+    if(element==EyeElement::PoseBand)return {card.x+BandRail+CardInset,card.y+BandPadding,card.width-BandRail-2*CardInset,card.height-2*BandPadding};
+    return {card.x+CardInset,card.y,card.width-2*CardInset,card.height};
+}
 inline std::array<EyeRect,2> bandInBothEyes(double width,double height,double textHeight) {
     auto eyes=inBothEyes(EyeElement::PoseBand,width,height);
     const double h=textHeight+2*BandPadding<height?textHeight+2*BandPadding:height;

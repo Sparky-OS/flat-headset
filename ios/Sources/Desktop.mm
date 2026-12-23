@@ -5,6 +5,8 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <MetalKit/MetalKit.h>
 #import "Text.h"
+#import "Theme.h"
+#include "EyeCard.hpp"
 #include "EyeLayout.hpp"
 #include "OsdMenu.hpp"
 #include "PoseBand.hpp"
@@ -67,11 +69,26 @@ NSString* noticeText(osd::Notice notice) {
 }
 }
 
-// One element for the person in the viewer: the same text in both eyes' halves, at the same place (EyeLayout.hpp).
+static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
+// A card in its place; one lower than its corners are round is a pill.
+static void placeCard(UIView* card,const EyeRect& r){card.frame=frameOf(r);card.layer.cornerRadius=std::min<CGFloat>(look::Radius,r.height/2);}
+static UIColor* toneColor(EyeTone tone){return FHViewerColor(tone==EyeTone::Plain?look::Accent:tone==EyeTone::Warning?look::Warning:look::Error);}
+// Nothing here is a control: each part is drawn in both eyes, and none takes a touch.
+static UILabel* eyeLabel(CGFloat points,CGFloat floor,NSInteger lines) {
+    UILabel* label=[[UILabel alloc] init];label.numberOfLines=lines;label.font=[UIFont systemFontOfSize:points];
+    label.adjustsFontSizeToFitWidth=YES;label.minimumScaleFactor=floor/points;label.textColor=FHViewerColor(look::Text);return label;
+}
+static UIImageView* eyeSymbol(UIImage* image,UIColor* tint) {
+    UIImageView* view=[[UIImageView alloc] initWithImage:image];view.contentMode=UIViewContentModeScaleAspectFit;view.tintColor=tint;return view;
+}
+// One element for the person in the viewer: the same text in both eyes' halves, at the same place (EyeLayout.hpp), on a rounded card.
 @interface FHEyePair : UIView
 - (instancetype)initWithElement:(EyeElement)element covering:(BOOL)covering;
 @property(nonatomic) EyeElement element;
 @property(nonatomic,copy) NSString* text;
+@property(nonatomic) EyeTone tone; // The card's edge.
+// The pose band: its first lines, what matters, over the rest.
+- (void)showTitle:(NSString*)title rest:(NSString*)rest;
 // Nothing drawn, the element kept: the pose band while tracking works (row 1090). Nothing takes a touch (round 8: the
 // band's tap to recenter went once the volume buttons opened the menu, which recenters).
 @property(nonatomic) BOOL quiet;
@@ -81,82 +98,91 @@ NSString* noticeText(osd::Notice notice) {
 @property(nonatomic,copy) void (^onBand)(void);
 @end
 @implementation FHEyePair {
+    UIView* _card[2];
+    UIView* _rail[2];
     UILabel* _eyes[2];
 }
 - (instancetype)initWithElement:(EyeElement)element covering:(BOOL)covering {
     self=[super initWithFrame:CGRectZero];if(!self)return nil;
     _element=element;self.backgroundColor=covering?UIColor.blackColor:UIColor.clearColor;self.userInteractionEnabled=NO;
+    const BOOL band=element==EyeElement::PoseBand;
     for(int eye=0;eye<2;++eye) {
-        UILabel* label=[[UILabel alloc] init];label.tag=100+eye;label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;
-        label.textColor=UIColor.whiteColor;label.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];
-        // Round 11 (settled point 7): the band's text is never drawn under 12 points, the smallest the place pages allow;
-        // its sentences are written to fit (the rig's menu pages check them at 12).
-        label.font=[UIFont systemFontOfSize:element==EyeElement::PoseBand?12:15];label.adjustsFontSizeToFitWidth=YES;
-        // Continuation 12: the end screen's line keeps the same floor (12 of 15 points).
-        label.minimumScaleFactor=element==EyeElement::PoseBand?1.0:element==EyeElement::EndKeys?12.0/15.0:0.5;
-        _eyes[eye]=label;[self addSubview:label];
+        _card[eye]=[[UIView alloc] init];[self addSubview:_card[eye]];
+        _rail[eye]=[[UIView alloc] init];_rail[eye].hidden=!band;[_card[eye] addSubview:_rail[eye]];
+        // Round 11 (settled point 7): the band's text is never drawn under 12 points, the smallest the place pages allow; its sentences
+        // are written to fit (the rig's menu pages check them at 12). Continuation 12: the end screen's line keeps the same floor.
+        _eyes[eye]=eyeLabel(band?12:15,element==EyeElement::PoseBand || element==EyeElement::EndKeys?12:7.5,0);
+        _eyes[eye].textAlignment=band?NSTextAlignmentNatural:NSTextAlignmentCenter;[self addSubview:_eyes[eye]];
     }
+    self.tone=EyeTone::Plain;
     return self;
 }
 - (void)setElement:(EyeElement)element {_element=element;[self setNeedsLayout];}
+- (void)setTone:(EyeTone)tone {_tone=tone;for(int eye=0;eye<2;++eye){FHRound(_card[eye],FHViewerColor(look::Card,0.95),toneColor(tone),1.5);_rail[eye].backgroundColor=toneColor(tone);}}
 - (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;[self bandChanged];}
-- (void)setQuiet:(BOOL)quiet {_quiet=quiet;_eyes[0].hidden=quiet;_eyes[1].hidden=quiet;[self bandChanged];}
+- (void)showTitle:(NSString*)title rest:(NSString*)rest {
+    NSMutableAttributedString* all=[[NSMutableAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]}];
+    if(rest.length)[all appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:rest] attributes:@{NSForegroundColorAttributeName:FHViewerColor(look::Second)}]];
+    _eyes[0].attributedText=all;_eyes[1].attributedText=all;[self bandChanged];
+}
+- (void)setQuiet:(BOOL)quiet {_quiet=quiet;for(int eye=0;eye<2;++eye)_card[eye].hidden=_eyes[eye].hidden=quiet;[self bandChanged];}
 - (void)bandChanged {if(_element!=EyeElement::PoseBand)return;[self setNeedsLayout];if(self.onBand)self.onBand();}
 // Continuation 14, settled point 9: the band's rectangles from its own text laid out at the band's width (Apple's sizeThatFits),
 // so no line is cut in any language.
 - (std::array<EyeRect,2>)bandEyes {
     const CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
-    const CGFloat across=inBothEyes(EyeElement::PoseBand,w,h)[0].width;
+    const CGFloat across=cardText(EyeElement::PoseBand,inBothEyes(EyeElement::PoseBand,w,h)[0]).width;
     return bandInBothEyes(w,h,std::ceil([_eyes[0] sizeThatFits:CGSizeMake(across,CGFLOAT_MAX)].height));
 }
 - (CGFloat)bandTop {return _quiet || self.hidden?self.bounds.size.height:[self bandEyes][0].y;}
 - (void)layoutSubviews {
     [super layoutSubviews];
     const auto eyes=_element==EyeElement::PoseBand?[self bandEyes]:inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
-    for(int eye=0;eye<2;++eye)_eyes[eye].frame=CGRectMake(eyes[eye].x,eyes[eye].y,eyes[eye].width,eyes[eye].height);
+    for(int eye=0;eye<2;++eye) {
+        placeCard(_card[eye],eyes[eye]);_eyes[eye].frame=frameOf(cardText(_element,eyes[eye]));
+        _rail[eye].frame=CGRectMake(0,0,BandRail,eyes[eye].height);
+    }
 }
 @end
 
 // iStereoVR's on-screen menu (round 7), drawn once in each eye at the same place (row 1078) and only while it is open: a
-// box with its two rows, the marked one lit, or the brightness line over its bar (osd::parts); under the box, the notice
-// of what the volume buttons cannot press there (round 8; round 9: the button at an end, a hold near it). Nothing takes a
-// touch.
+// card with the mode's badge, its two rows, the marked one lit, or the brightness line over its ten steps, and what each volume
+// button does (osd::parts); under the card, the notice of what the volume buttons cannot press there (round 8; round 9: the button
+// at an end, a hold near it). Nothing takes a touch, and nothing looks as if it did.
 @interface FHMenuPair : UIView
 - (void)showView:(const osd::View&)view;
 // The pose band, which the menu stands above when its text is high (osd::menuAbove).
 @property(nonatomic,weak) FHEyePair* band;
 @end
 @implementation FHMenuPair {
-    UIView* _box[2];
-    UILabel* _rows[2][2];
-    UIView* _track[2];
-    UIView* _fill[2];
-    UILabel* _notice[2];
-    UIView* _lit[2];
-    UILabel* _refused[2];
+    struct Eye {
+        UIView *box,*badge,*notice,*reason;UIImageView *mark,*cue,*noticeIcon,*reasonIcon;UILabel *name,*noticeText,*reasonText;
+        std::array<UIView*,2> rows;std::array<UIImageView*,2> icons;std::array<UILabel*,2> words;std::array<UIView*,10> steps,lit;
+    } _eyes[2];
     osd::View _view;
 }
-static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
+- (UIView*)card:(unsigned)fill edge:(UIColor*)edge {UIView* v=[[UIView alloc] init];FHRound(v,FHViewerColor(fill,0.95),edge,1.5);[self addSubview:v];return v;}
 - (instancetype)initWithFrame:(CGRect)frame {
     self=[super initWithFrame:frame];if(!self)return nil;
     self.userInteractionEnabled=NO;self.hidden=YES;self.backgroundColor=UIColor.clearColor;
-    for(int eye=0;eye<2;++eye) {
-        _box[eye]=[[UIView alloc] init];_box[eye].backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];[self addSubview:_box[eye]];
-        _lit[eye]=[[UIView alloc] init];_lit[eye].backgroundColor=[UIColor colorWithWhite:1 alpha:0.9];[self addSubview:_lit[eye]];
+    UIColor* accent=FHViewerColor(look::Accent);
+    for(Eye& e:_eyes) {
+        const auto add=[&](auto* view){[self addSubview:view];return view;};
+        e.box=[self card:look::Card edge:accent];
+        e.badge=[self card:look::Row edge:accent];e.mark=add(eyeSymbol([UIImage imageNamed:@"OrbitMark"],accent));
+        e.name=add(eyeLabel(13,12,1));e.name.text=@"iStereoVR";e.name.textColor=accent; // Written the same in every language.
         for(int i=0;i<2;++i) {
-            UILabel* row=[[UILabel alloc] init];row.textAlignment=NSTextAlignmentCenter;row.font=[UIFont systemFontOfSize:20];
-            row.adjustsFontSizeToFitWidth=YES;row.minimumScaleFactor=0.6;_rows[eye][i]=row;[self addSubview:row];
+            e.rows[i]=[self card:look::Row edge:FHViewerColor(look::Line)];
+            e.icons[i]=add(eyeSymbol(FHSymbol(osd::Entries[i]==osd::Entry::Recenter?@"scope":@"sun.max.fill"),accent));
+            e.words[i]=add(eyeLabel(20,12,1));
         }
-        _track[eye]=[[UIView alloc] init];_track[eye].backgroundColor=[UIColor colorWithWhite:0.35 alpha:1];[self addSubview:_track[eye]];
-        _fill[eye]=[[UIView alloc] init];_fill[eye].backgroundColor=UIColor.whiteColor;[self addSubview:_fill[eye]];
+        for(auto& s:e.steps){s=add([[UIView alloc] init]);s.backgroundColor=FHViewerColor(look::Empty);s.layer.cornerRadius=4;}
+        for(auto& s:e.lit){s=add([[UIView alloc] init]);s.backgroundColor=accent;s.layer.cornerRadius=4;}
+        e.cue=add([[UIImageView alloc] init]);e.cue.contentMode=UIViewContentModeScaleAspectFit;
         // Round 11 (settled point 7): 15 points, never under 12.
-        UILabel* notice=[[UILabel alloc] init];notice.textAlignment=NSTextAlignmentCenter;notice.numberOfLines=3;notice.font=[UIFont systemFontOfSize:15];
-        notice.adjustsFontSizeToFitWidth=YES;notice.minimumScaleFactor=0.8;notice.textColor=UIColor.whiteColor;
-        notice.backgroundColor=[UIColor colorWithWhite:0 alpha:0.8];_notice[eye]=notice;[self addSubview:notice];
-        // Continuation 13, settled point 1: Recenter refused, the band's own first line for the state under Recenter, in its
-        // marked row (_lit, which holds both), 15 points, never under 12.
-        UILabel* refused=[[UILabel alloc] init];refused.textAlignment=NSTextAlignmentCenter;refused.numberOfLines=3;refused.font=[UIFont systemFontOfSize:15];
-        refused.adjustsFontSizeToFitWidth=YES;refused.minimumScaleFactor=0.8;refused.textColor=UIColor.blackColor;_refused[eye]=refused;[self addSubview:refused];
+        e.notice=[self card:look::WarningCard edge:FHViewerColor(look::Warning)];e.noticeIcon=add(eyeSymbol(FHSymbol(@"speaker.wave.2.fill"),FHViewerColor(look::Warning)));e.noticeText=add(eyeLabel(15,12,4));
+        // Continuation 13, settled point 1: Recenter refused, the band's own first line for the state under Recenter, in its row.
+        e.reason=[self card:look::ErrorCard edge:FHViewerColor(look::Error)];e.reasonIcon=add(eyeSymbol(FHSymbol(@"xmark.octagon.fill"),FHViewerColor(look::Error)));e.reasonText=add(eyeLabel(15,12,3));
     }
     return self;
 }
@@ -165,28 +191,32 @@ static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.heig
     [super layoutSubviews];
     const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
     const CGFloat bandTop=self.band?self.band.bandTop:self.bounds.size.height;
-    const bool bar=_view.page==osd::Page::Brightness;
-    const bool refused=_view.refused;
+    const bool bar=_view.page==osd::Page::Brightness,refused=_view.refused,notice=_view.notice!=osd::Notice::None;
     NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
     for(int eye=0;eye<2;++eye) {
+        Eye& e=_eyes[eye];
         const auto box=osd::menuAbove(_view,eyes[eye],bandTop);
         const auto parts=osd::parts(_view,box);
-        _box[eye].frame=frameOf(box);
+        const auto place=[&](const EyeRect& r,double icon,UIImageView* symbol,UILabel* label){const auto in=parts.labelled(r,icon);symbol.frame=frameOf(in.icon);label.frame=frameOf(in.text);};
+        placeCard(e.box,box);
+        placeCard(e.badge,parts.badge);place(parts.badge,17,e.mark,e.name);
+        e.cue.frame=frameOf(parts.cue);e.cue.image=[UIImage imageNamed:bar?@"CueBrightness":@"CueMain"];
         for(int i=0;i<2;++i) {
-            const bool reason=refused && osd::Entries[i]==osd::Entry::Recenter;
-            UILabel* row=_rows[eye][i];row.frame=frameOf(reason?parts.refusedTitle:parts.rows[i]);
-            const bool marked=!bar && osd::Entries[i]==_view.marked;
-            row.text=bar?level:(osd::Entries[i]==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
-            row.backgroundColor=marked && !reason?[UIColor colorWithWhite:1 alpha:0.9]:UIColor.clearColor;
-            row.textColor=marked?UIColor.blackColor:UIColor.whiteColor;
-            row.hidden=bar && i==1;
+            const osd::Entry entry=osd::Entries[bar?1:i];
+            const bool reason=refused && entry==osd::Entry::Recenter,marked=!bar && entry==_view.marked;
+            const EyeRect& row=reason?parts.refusedTitle:parts.rows[i];
+            placeCard(e.rows[i],row);place(row,24,e.icons[i],e.words[i]);
+            e.rows[i].hidden=bar;e.icons[i].hidden=e.words[i].hidden=bar && i==1;
+            if(i==0)e.icons[i].image=FHSymbol(bar?@"sun.max.fill":@"scope");
+            e.words[i].text=bar?level:(entry==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
+            e.rows[i].backgroundColor=FHViewerColor(marked?look::Accent:look::Row);
+            e.words[i].textColor=FHViewerColor(marked?look::OnAccent:look::Text);e.icons[i].tintColor=FHViewerColor(marked?look::OnAccent:look::Accent);
         }
-        _track[eye].frame=frameOf(parts.track);_fill[eye].frame=frameOf(parts.fill);
-        _track[eye].hidden=!bar;_fill[eye].hidden=!bar;
-        _notice[eye].frame=frameOf(parts.notice);_notice[eye].hidden=_view.notice==osd::Notice::None;
-        _notice[eye].text=noticeText(_view.notice);
-        _lit[eye].frame=frameOf(parts.rows[0]);_lit[eye].hidden=!refused;
-        _refused[eye].frame=frameOf(parts.refused);_refused[eye].hidden=!refused;_refused[eye].text=poseText(static_cast<pose::StatusText>(_view.line));
+        for(std::size_t i=0;i<e.steps.size();++i){e.steps[i].frame=frameOf(parts.steps[i]);e.lit[i].frame=frameOf(parts.lit[i]);e.steps[i].hidden=e.lit[i].hidden=!bar;}
+        placeCard(e.notice,parts.notice);place(parts.notice,20,e.noticeIcon,e.noticeText);
+        e.notice.hidden=e.noticeIcon.hidden=e.noticeText.hidden=!notice;e.noticeText.text=noticeText(_view.notice);
+        placeCard(e.reason,parts.refused);place(parts.refused,20,e.reasonIcon,e.reasonText);
+        e.reason.hidden=e.reasonIcon.hidden=e.reasonText.hidden=!refused;e.reasonText.text=poseText(static_cast<pose::StatusText>(_view.line));
     }
 }
 @end
@@ -247,14 +277,15 @@ private:
     // tracking back, for the ends where something does), the source, the volume line unless the open menu says it; first a
     // cancelled recenter's reason (point 10), alone while head tracking works.
     void draw() {
-        if(cancelled_ && alone_){pair_.text=poseText(pose::StatusText::PcMissing);return;}
+        pair_.tone=cancelled_?EyeTone::Failure:toneOf(text_);
+        if(cancelled_ && alone_){[pair_ showTitle:poseText(pose::StatusText::PcMissing) rest:nil];return;}
         NSString* state=poseText(text_);
         if(recovery_==pose::Recovery::NewSession)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
         if(recovery_==pose::Recovery::Update)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_update")];
         if(cancelled_)state=[NSString stringWithFormat:@"%@\n%@",poseText(pose::StatusText::PcMissing),state];
-        NSString* band=[NSString stringWithFormat:@"%@\n%@",state,poseSource(source_,rate_)];
-        if(says_)band=[NSString stringWithFormat:@"%@\n%@",band,volumeLine()];
-        pair_.text=band;
+        NSString* rest=poseSource(source_,rate_);
+        if(says_)rest=[NSString stringWithFormat:@"%@\n%@",rest,volumeLine()];
+        [pair_ showTitle:state rest:rest];
     }
     __weak FHEyePair* pair_;
     pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,kept_=false,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;

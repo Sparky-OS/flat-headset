@@ -43,6 +43,11 @@ int main() {
         check(std::fabs(left.y+left.height-height)<1e-9 && left.y>=0,name+": on the bottom edge, inside the panel");
         check(std::fabs(right.x-left.x-width/2)<1e-9 && right.y==left.y && right.width==left.width && right.height==left.height && left.x>=0 && left.x+left.width<=width/2,name+": the same place in both eyes");
     }
+    // Continuation 19, the look: the text stands inside its card, whatever the element; the band's beside its rail.
+    for(const auto element:EyeElements)for(const auto& card:inBothEyes(element,736,414)) {
+        const auto in=cardText(element,card);
+        check(in.x>=card.x+CardInset && in.x+in.width<=card.x+card.width-CardInset+1e-9 && in.y>=card.y && in.y+in.height<=card.y+card.height && (element!=EyeElement::PoseBand || in.x>card.x+BandRail),std::string(names[static_cast<int>(element)])+": its text inside its card");
+    }
     if(failures){std::fprintf(stderr,"%d checks failed\n",failures);return 1;}
     std::puts("eye layout: every element in both eyes at the same place");
     return 0;

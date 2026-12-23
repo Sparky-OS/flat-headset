@@ -132,7 +132,18 @@ int main() {
         bool inside=true;
         for(const auto& r:left.rows)inside=inside && r.x>=eyes[0].x && r.y>=eyes[0].y && r.x+r.width<=eyes[0].x+eyes[0].width+1e-9 && r.y+r.height<=eyes[0].y+eyes[0].height+1e-9;
         check(inside && left.rows[0].y+left.rows[0].height<left.rows[1].y,"both rows inside the box, one under the other");
-        check(near(right.fill.x-left.fill.x,368) && near(right.fill.y,left.fill.y) && near(left.fill.width,0.6*left.track.width),"the bar filled to 60%, at the same place in both eyes");
+        const auto lit=[](const Parts& p){double w=0;for(const auto& s:p.lit)w+=s.width;return w/p.lit[0].width;};
+        bool same=true;for(std::size_t i=0;i<left.steps.size();++i)same=same && near(right.steps[i].x-left.steps[i].x,368) && near(right.lit[i].x-left.lit[i].x,368) && near(right.lit[i].width,left.lit[i].width);
+        check(same && near(lit(left),6) && left.lit[6].width==0,"the bar of ten steps, six lit at 60%, at the same place in both eyes");
+        v.brightness=0.47;check(near(lit(parts(v,eyes[0])),4.7),"   and 4.7 at a brightness of his own of 47%");v.brightness=0.01;const auto dark=parts(v,eyes[0]);check(near(dark.lit[0].width,0.1*dark.steps[0].width) && dark.lit[1].width==0,"   a tenth of the first at 1%");
+        // The look (continuation 19): the badge, the rows and the cue one under the other inside the box, on every page.
+        for(const bool no:{false,true}) {
+            View m;m.page=Page::Main;m.refused=no;const auto p=parts(m,eyes[0]);const auto& b=eyes[0];
+            check(p.badge.y>b.y && p.badge.y+p.badge.height<=p.rows[0].y && p.rows[0].y+p.rows[0].height<p.rows[1].y && p.rows[1].y+p.rows[1].height<=p.cue.y && p.cue.y+p.cue.height<=b.y+b.height && p.rows[1].height>=44,
+                  std::string("badge, two rows, cue: one under the other inside the box")+(no?", Recenter refused":""));
+            for(const auto& row:{p.rows[1],p.badge,p.notice,p.refusedTitle,p.refused}){const auto in=p.labelled(row,17);check(in.icon.x>row.x && in.icon.x+in.icon.width<in.text.x && in.text.x+in.text.width<row.x+row.width && in.icon.y>=row.y-1e-9 && in.icon.y+in.icon.height<=row.y+row.height+1e-9,"   a symbol and the text beside it, inside their row");}
+        }
+        check(left.steps.back().x+left.steps.back().width<=left.track.x+left.track.width+1e-9 && left.track.y+left.track.height<=left.cue.y,"   the ten steps inside the bar's place, above the cue");
         check(left.rows[0].height>=44,"each row at least 44 points high on the iPhone 8 Plus ("+std::to_string(left.rows[0].height)+")");
         // Continuation 8: the notice's strip under the box, above the band, the same in both eyes; round 11 (settled point 7,
         // the 12-point floor): as wide as the band, no longer as the box.
@@ -154,11 +165,12 @@ int main() {
             && near(right.notice.x-left.notice.x,368) && near(right.notice.y,left.notice.y),"the notice's strip under the box, above the band, as wide as the band, at the same place in both eyes");
         // Continuation 13, settled point 1: the refused recenter's reason under the word, both inside the Recenter row, with
         // room for three lines of 12 points (14.4 each) under it.
-        const auto& row=left.rows[0];
-        check(near(left.refusedTitle.y,row.y) && near(left.refusedTitle.x,row.x) && near(left.refusedTitle.width,row.width)
-              && left.refused.y>=left.refusedTitle.y+left.refusedTitle.height-1e-9 && near(left.refused.x,row.x) && near(left.refused.width,row.width)
-              && left.refused.y+left.refused.height<=row.y+row.height+1e-9 && left.refused.height>=3*14.4 && near(right.refused.x-left.refused.x,368),
-              "a refused recenter's reason: under the word, inside the Recenter row, three lines of 12 points high ("+std::to_string(left.refused.height)+")");
+        View no;no.page=Page::Main;no.refused=true;const auto noLeft=parts(no,eyes[0]),noRight=parts(no,eyes[1]);
+        const auto& row=noLeft.rows[0];
+        check(near(noLeft.refusedTitle.y,row.y) && near(noLeft.refusedTitle.x,row.x) && near(noLeft.refusedTitle.width,row.width)
+              && noLeft.refused.y>=noLeft.refusedTitle.y+noLeft.refusedTitle.height-1e-9 && near(noLeft.refused.x,row.x) && near(noLeft.refused.width,row.width)
+              && noLeft.refused.y+noLeft.refused.height<=row.y+row.height+1e-9 && noLeft.refused.height>=3*14.4 && near(noRight.refused.x-noLeft.refused.x,368),
+              "a refused recenter's reason: under the word, inside the Recenter row, three lines of 12 points high ("+std::to_string(noLeft.refused.height)+")");
     }
     // 10. Continuation 8: a press and a hold told apart by the key's source (the volume buttons), the notice, and a key
     // cancelled when its channel ended.

@@ -643,6 +643,34 @@ enum { UIActivityIndicatorViewStyleMedium = 100 };
 @interface UIControl : UIView
 - (void)addTarget:(id)target action:(SEL)selector forControlEvents:(NSUInteger)events;
 @end
+// Continuation 19, step 3: the menu and the cards in the viewer.
+constexpr CGFloat UIFontWeightSemibold = 0.3;
+@interface UIFont (FHViewerSyntax)
++ (UIFont*)systemFontOfSize:(CGFloat)size weight:(CGFloat)weight;
+@end
+@interface NSString (FHViewerSyntax)
+- (NSString*)stringByAppendingString:(NSString*)more;
+@end
+enum { UIViewContentModeScaleAspectFit = 1, NSTextAlignmentNatural = 4 };
+@interface UIView (FHViewerSyntax)
+@property NSInteger contentMode;
+@end
+@interface UIImageView : UIView
+- (instancetype)initWithImage:(UIImage*)image;
+@property(strong) UIImage* image;
+@end
+using NSAttributedStringKey = NSString*;
+extern NSAttributedStringKey const NSFontAttributeName;
+extern NSAttributedStringKey const NSForegroundColorAttributeName;
+@interface NSAttributedString : NSObject
+- (instancetype)initWithString:(NSString*)text attributes:(NSDictionary*)attributes;
+@end
+@interface NSMutableAttributedString : NSAttributedString
+- (void)appendAttributedString:(NSAttributedString*)more;
+@end
+@interface UILabel (FHViewerSyntax)
+@property(copy) NSAttributedString* attributedText;
+@end
 @interface UISegmentedControl : UIControl
 - (instancetype)initWithItems:(NSArray*)items;
 @property NSInteger selectedSegmentIndex;
