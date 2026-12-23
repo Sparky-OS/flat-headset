@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -351,6 +352,14 @@ def profile_bundle(profile):
     return next((named[len(p) + 1:] for p in profile.get('ApplicationIdentifierPrefix', []) if named.startswith(p + '.')), '')
 
 
+MOVED = []  # The folder the profiles were moved to and the one they came from, until apps signed with new ones are verified.
+
+
+def put_back(folder, cache):
+    """One command for the Mac's shell; a profile Xcode fetched since under the same name stays."""
+    return f'mv -n {shlex.quote(str(folder))}/*.mobileprovision {shlex.quote(str(cache))}/'
+
+
 def move_profiles(cache, root, now):
     """Moves the cached profiles of our three apps, and no other, into a new dated folder of ROOT, so that Xcode fetches new
     ones. Nothing is deleted. Returns the end each app's newest moved profile had."""
@@ -377,6 +386,7 @@ def move_profiles(cache, root, now):
             break
         except FileExistsError:
             number += 1
+    MOVED.append((folder, cache))
     for path, bundle, end in ours:
         shutil.move(path, folder / path.name)
         print(f'{bundle}: profile until {end.isoformat() if end else "an unknown time"} UTC moved.')
@@ -510,6 +520,7 @@ def main():
     prefixes = [verify_signed(app, 'org.sparkyos.' + suffix, args.team, uid) for _, suffix, app in built]
     if len(set(prefixes)) != 1:
         raise Stop('The three profiles use different application prefixes; stop and review the signing team.')
+    MOVED.clear()
     if args.fresh_profiles:
         tell_ends(built, before)
     for title, suffix, app in built:
@@ -518,12 +529,24 @@ def main():
         print(f'{title}: installed; open it on the phone to check its first screen.')
 
 
-if __name__ == '__main__':
+def session():
+    """main(), told in plain sentences; the exit status. Whatever ended a build after its profiles were moved, the last lines say
+    how to have them back."""
+    MOVED.clear()
     try:
         main()
+        return 0
     except Stop as error:
         print('STOP:', error, file=sys.stderr)
-        sys.exit(1)
+        return 1
     except (OSError, ValueError, KeyError, tarfile.TarError):
         print('STOP: A session file or tool response could not be read or written; check directory permissions, the reviewed source manifest and the private build logs before retrying.', file=sys.stderr)
-        sys.exit(1)
+        return 1
+    finally:
+        for folder, cache in MOVED:
+            print(f'\nThe new build did not finish. The signing profiles moved for it are in {folder}. Nothing is deleted, and the apps on the phone work as before.\n'
+                  f'To put the profiles back, run:\n{put_back(folder, cache)}', file=sys.stderr)
+
+
+if __name__ == '__main__':
+    sys.exit(session())

@@ -148,6 +148,38 @@ class SessionTests(unittest.TestCase):
                 m.main()
                 self.assertEqual(order,['check_phone','move_profiles','build_apps','verify_signed','tell_ends','run'] if fresh else ['check_phone','build_apps','verify_signed','run'])
 
+    def test_a_build_that_fails_says_how_to_put_the_moved_profiles_back(self):
+        import datetime, plistlib
+        def profile(path):
+            return plistlib.loads(Path(path).read_bytes())
+        apps=[('Flat Headset','flatheadset',Path('/fixture/flat.app'))]
+        # How it ends: the build stops, a tool cannot be started, a person stops it, the new profile is refused; then the good end.
+        for at, error in [('build_apps',m.Stop('The core did not build.')),('build_apps',FileNotFoundError('xcodebuild')),('build_apps',KeyboardInterrupt()),('verify_signed',m.Stop('refused profile')),(None,None)]:
+            with self.subTest(at=at,error=error), tempfile.TemporaryDirectory(prefix='fh mac ') as tmp, ExitStack() as stack:
+                cache=Path(tmp)/'Xcode/UserData/Provisioning Profiles';cache.mkdir(parents=True);work=Path(tmp)/'work'
+                end=datetime.datetime(2026,12,30,12)
+                for n, bundle in enumerate(m.BUNDLES+('org.example.other',)):
+                    (cache/f'{n}.mobileprovision').write_bytes(plistlib.dumps({'ExpirationDate':end,'ApplicationIdentifierPrefix':['P1'],'Entitlements':{'application-identifier':'P1.'+bundle}}))
+                stack.enter_context(patch.object(m.sys,'argv',['session.py','--work',str(work),'--team','TESTTEAM01','--fresh-profiles']))
+                stack.enter_context(patch.object(m,'PROFILES',cache));stack.enter_context(patch.object(m,'profile_at',side_effect=profile))
+                for name,value in [('host_check',None),('fetch_repository',Path('/fixture/source')),('build_installer',Path('/fixture/installer')),('check_phone','fixture-device'),('build_apps',apps),('verify_signed','P1.'),('tell_ends',None),('run','')]:
+                    stack.enter_context(patch.object(m,name,side_effect=error) if name==at else patch.object(m,name,return_value=value))
+                heard=stack.enter_context(patch.object(m.sys,'stderr',new=io.StringIO()));stack.enter_context(patch.object(m.sys,'stdout',new=heard))
+                if isinstance(error,KeyboardInterrupt):
+                    with self.assertRaises(KeyboardInterrupt): m.session()
+                else: self.assertEqual(m.session(),1 if error else 0)
+                lines=heard.getvalue().rstrip().split('\n')
+                self.assertEqual([p.name for p in sorted(cache.iterdir())],['3.mobileprovision'])
+                if not error:
+                    self.assertNotIn('put the profiles back',heard.getvalue());continue
+                self.assertIn('The new build did not finish.',lines[-3]);self.assertEqual(lines[-2],'To put the profiles back, run:')
+                (moved,)=(work.glob('profiles-moved-*'));self.assertIn(str(moved),lines[-3])
+                # The line as it stands, in a shell: all four are where Xcode looks for them again, and one fetched meanwhile stays.
+                (cache/'1.mobileprovision').write_bytes(b'fetched since')
+                subprocess.run(['sh','-c',lines[-1]]) # Its status for a file it leaves alone is the shell tool's own; what it did is read below.
+                self.assertEqual([p.name for p in sorted(cache.iterdir())],['0.mobileprovision','1.mobileprovision','2.mobileprovision','3.mobileprovision'])
+                self.assertEqual((cache/'1.mobileprovision').read_bytes(),b'fetched since')
+
     def test_unsigned_path_never_accesses_phone_or_signing(self):
         import plistlib
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
