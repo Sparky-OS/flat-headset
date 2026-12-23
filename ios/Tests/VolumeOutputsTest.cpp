@@ -13,10 +13,12 @@ using namespace flatheadset::osd;
 #if __has_include("../Sources/VolumeMemory.hpp")
 #define MEMORY(m) ,&(m)
 #define RAISED(w) (w).raised()
+#define SINCE21 override
 #else // The same rows on the code before continuation 21, where they are red.
 namespace {struct VolumeMemory { double step=0;VolumeMemory()=default;VolumeMemory(const std::string&,std::function<void(const std::string&)>){} void look(const std::string&,double,const VolumeKeys::Log&){} };}
 #define MEMORY(m)
 #define RAISED(w) 0.0
+#define SINCE21
 #endif
 namespace {
 int failures=0;
@@ -54,11 +56,11 @@ struct Phone : VolumeHands, VolumeEars {
         return true;
     }
     double read() override {return still>=0?still:volume[in];}
-    std::string output(){return names==Never?std::string():(names==WithTheVolume?in:told)==Speaker?"Speaker|s":"Headphones|h";}
+    std::string output() SINCE21 {return names==Never?std::string():(names==WithTheVolume?in:told)==Speaker?"Speaker|s":"Headphones|h";}
     std::string listen() override {hears=true;return {};}
     void ignore() override {hears=false;}
     void readable(bool) override {}
-    void lookLater(double seconds){later.push_back({now+seconds,2,0,0});}
+    void lookLater(double seconds) SINCE21 {later.push_back({now+seconds,2,0,0});}
     void become(double v){v=std::clamp(v,0.0,1.0);if(std::fabs(v-volume[in])<1e-9)return;volume[in]=v;later.push_back({now+way.delivery,1,v,now+way.delivery});}
     void run(double seconds) {
         const double end=now+seconds;
