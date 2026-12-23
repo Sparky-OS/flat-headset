@@ -4,13 +4,14 @@
 #import "ViewerSettings.h"
 #import "MotionSensor.h"
 #import "Text.h"
+#import "Look.h"
 #import <Security/Security.h>
 #include "../Pairing/Pairing.hpp"
 #include "../Session/RdpSession.hpp"
 #include "../Session/SessionLog.hpp"
 #include "../Session/PoseLink.hpp"
 #include "CatchSettings.hpp"
-#include "LastComputer.hpp"
+#include "ComputersPage.hpp"
 #include "OsdMenu.hpp"
 #include <netdb.h>
 #include <algorithm>
@@ -144,20 +145,26 @@ NSString* failureText(RdpSession::Failure failure) {
     return NSLocalizedString(@"session_failed",nil);
 }
 // A failure is told with its reason, the technical name the log carries, and where the log is while it is being kept.
+// NOTE: the last two, for the page's card. MESSAGE: all three, for the desktop's page.
+NSString* failureNote(const std::string& code) {
+    NSString* where=SessionLog::shared().kept()?NSLocalizedString(@"session_log_note",nil):nil;
+    if(code.empty())return where;
+    return where?[NSString stringWithFormat:@"%@\n%@",text(code),where]:text(code);
+}
 NSString* failureMessage(NSString* sentence,const std::string& code) {
-    NSString* message=code.empty()?sentence:[NSString stringWithFormat:@"%@ [%@]",sentence,text(code)];
-    return SessionLog::shared().kept()?[NSString stringWithFormat:@"%@\n\n%@",message,NSLocalizedString(@"session_log_note",nil)]:message;
+    NSString* message=code.empty()?sentence:[NSString stringWithFormat:@"%@ [%@]",sentence,text(code)];NSString* where=failureNote({});
+    return where?[NSString stringWithFormat:@"%@\n\n%@",message,where]:message;
 }
 NSString* documentsFile(NSString* name) {
     NSString* folder=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
     return folder.length?[folder stringByAppendingPathComponent:name]:nil;
 }
 // Inside a catch: the viewer was refused. A Custom viewer says what failed and what to do, as its sentence (round 4); any other
-// fault has one sentence, and its reason is in the log.
+// fault has one sentence. The reason is in the log.
 NSString* viewerRefused(const std::string& act) {
     try {throw;}
     catch(const FHViewerRefusal& refusal){SessionLog::shared().write(act+refusal.what());return @(refusal.what()) ?: NSLocalizedString(@"viewer_invalid",nil);}
-    catch(const std::exception& error){SessionLog::shared().write(act+"the viewer cannot be used: "+error.what());return failureMessage(NSLocalizedString(@"viewer_invalid",nil),{});}
+    catch(const std::exception& error){SessionLog::shared().write(act+"the viewer cannot be used: "+error.what());return NSLocalizedString(@"viewer_invalid",nil);}
     catch(...){return NSLocalizedString(@"viewer_invalid",nil);}
 }
 // The computer last linked, looked for and linked again by itself: LastComputer.hpp, which decides; this file reports what
@@ -183,13 +190,15 @@ double seconds(){return std::chrono::duration<double>(std::chrono::steady_clock:
 int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();}
 }
 
-@interface FHComputersController () <NSNetServiceBrowserDelegate,NSNetServiceDelegate>
+@interface FHComputersController () <NSNetServiceBrowserDelegate,NSNetServiceDelegate,UITableViewDataSource,UITableViewDelegate>
+- (void)draw;
 - (void)sayAbout:(Say)what computer:(const LastComputer&)computer listed:(BOOL)listed;
 - (void)tickIn:(double)delay;
 - (void)readIdentity;
 - (void)discover;
 - (void)link:(const LastComputer&)computer at:(const std::vector<std::string>&)addresses;
 - (BOOL)catchNow;
+- (void)stopSession;
 - (void)leftLinkClosed;
 - (void)disconnect;
 - (void)closeQuestions;
@@ -204,9 +213,10 @@ public:
     void tickIn(double delay) override {[owner_ tickIn:delay];}
     void readIdentity() override {[owner_ readIdentity];}
     void search() override {[owner_ discover];}
-    void listChanged() override {[owner_.tableView reloadData];}
+    void changed() override {[owner_ draw];}
     void link(const LastComputer& computer,const std::vector<std::string>& addresses) override {[owner_ link:computer at:addresses];}
     bool catchDesktop() override {return [owner_ catchNow];}
+    void stopDesktop() override {[owner_ stopSession];}
     void leftLinkClosed() override {[owner_ leftLinkClosed];}
     void closeQuestions() override {[owner_ closeQuestions];}
     void disconnect() override {[owner_ disconnect];}
@@ -218,13 +228,15 @@ private:
 @implementation FHComputersController {
     NSNetServiceBrowser* _browser;
     NSMutableArray<NSNetService*>* _services;
-    UILabel* _status;
     __weak FHDesktopController* _desktop;
     std::string _identityId;
     std::shared_ptr<Run> _run;
     NSUInteger _generation;
-    UIBarButtonItem* _viewerButton;
-    UIBarButtonItem* _codecButton;
+    // How things stand (ComputersPage.hpp): its line, the sentence, the error's technical name; and the page as it is drawn.
+    StatusLine _line;NSString* _sentence;std::string _code;
+    ComputersPage _page;
+    UIBarButtonItem* _disconnectButton;
+    UIButton* _foot;
     NSString* _codecNotice;
     BOOL _tracked;
     LastComputerSettings _settings;
@@ -236,30 +248,49 @@ private:
     pose::State _poseState;pose::Reason _poseReason;uint16_t _poseSource,_poseRate;
 }
 - (instancetype)initTracked:(BOOL)tracked {
-    self=[super initWithStyle:UITableViewStylePlain];
+    self=[super initWithNibName:nil bundle:nil];
     if(self){_tracked=tracked;_hands=std::make_unique<Hands>(self);_screen=std::make_unique<ComputersScreen>(_settings,*_hands);_leaving=UIBackgroundTaskInvalid;_poseState=pose::State::Pending;_poseReason=pose::Reason::None;_poseSource=pose::GameRotationVector;_poseRate=60;}
     return self;
 }
-- (instancetype)initWithStyle:(UITableViewStyle)style {return [self initTracked:NO];}
 - (BOOL)tracked {return _tracked;}
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskAllButUpsideDown;}
 - (void)viewDidLoad {
-    // iStereoVR is written the same in every language.
-    [super viewDidLoad];self.title=_tracked?@"iStereoVR":NSLocalizedString(@"computers",nil);
-    self.navigationItem.leftBarButtonItem=[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(closeComputers)];
+    // The two modes' names are the same in every language.
+    [super viewDidLoad];self.title=_tracked?@"iStereoVR":@"Flat Headset";
+    self.view.backgroundColor=UIColor.systemGroupedBackgroundColor;
     _services=[NSMutableArray array];
-    _status=[[UILabel alloc] initWithFrame:CGRectMake(0,0,500,90)];_status.numberOfLines=0;_status.textAlignment=NSTextAlignmentCenter;
-    _status.text=NSLocalizedString(@"finding_computers",nil);self.tableView.tableHeaderView=_status;_screen->opened(seconds());
-    _viewerButton=[[UIBarButtonItem alloc] initWithTitle:[FHViewerSettings name] style:UIBarButtonItemStylePlain target:self action:@selector(viewerPressed)];
-    _codecButton=[[UIBarButtonItem alloc] initWithTitle:[FHViewerSettings codecName] style:UIBarButtonItemStylePlain target:self action:@selector(chooseCodec)];
-    self.navigationItem.rightBarButtonItems=@[_viewerButton,_codecButton,
-      [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"disconnect",nil) style:UIBarButtonItemStylePlain target:self action:@selector(disconnectPressed)],
-      [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"catch_desktop",nil) style:UIBarButtonItemStylePlain target:self action:@selector(catchDesktop)],
-      [[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"stop_session",nil) style:UIBarButtonItemStylePlain target:self action:@selector(stopSession)]];
+    _tableView=[[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStyleInsetGrouped];_tableView.dataSource=self;_tableView.delegate=self;[self.view addSubview:_tableView];
+    UISegmentedControl* modes=[[UISegmentedControl alloc] initWithItems:@[@"Flat Headset",@"iStereoVR"]];modes.selectedSegmentIndex=_tracked;
+    modes.frame=CGRectMake(20,8,280,34);modes.autoresizingMask=UIViewAutoresizingFlexibleWidth;[modes addTarget:self action:@selector(modeChosen:) forControlEvents:UIControlEventValueChanged];
+    UIView* top=[[UIView alloc] initWithFrame:CGRectMake(0,0,320,50)];[top addSubview:modes];_tableView.tableHeaderView=top;
+    _tableView.refreshControl=[UIRefreshControl new];[_tableView.refreshControl addTarget:self action:@selector(pulled) forControlEvents:UIControlEventValueChanged];
+    _foot=[UIButton buttonWithType:UIButtonTypeSystem];[_foot addTarget:self action:@selector(footPressed) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_foot];
+    _disconnectButton=[[UIBarButtonItem alloc] initWithTitle:NSLocalizedString(@"disconnect",nil) style:UIBarButtonItemStylePlain target:self action:@selector(disconnectPressed)];
+    [self tell:lineOf(Say::Choose,false) text:NSLocalizedString(@"finding_computers",nil) code:{}];_screen->opened(seconds());
     // The Home button cannot be read by an app; pressing it leaves the app, which Apple tells through
     // didEnterBackgroundNotification (applicationDidEnterBackground(_:)): the session stops cleanly there.
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(leftApp) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
 }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];const CGSize size=self.view.bounds.size;const UIEdgeInsets edge=self.view.safeAreaInsets;
+    const auto across=footPlace(size.width,size.height,edge.left,edge.right,edge.bottom,0).width; // Its text wraps in this width.
+    const auto place=footPlace(size.width,size.height,edge.left,edge.right,edge.bottom,[_foot sizeThatFits:CGSizeMake(across,CGFLOAT_MAX)].height);
+    _foot.frame=CGRectMake(place.x,place.y,place.width,place.height);_tableView.frame=CGRectMake(0,0,size.width,size.height-place.covered);
+}
+// How things stand, and the page drawn for it.
+- (void)tell:(StatusLine)line text:(NSString*)sentence code:(const std::string&)code {_line=line;_sentence=sentence;_code=code;[self draw];}
+- (void)draw {
+    _page=pageOf(_line,_screen->state());
+    self.navigationItem.rightBarButtonItem=_page.disconnect?_disconnectButton:nil;
+    UIImage* mark=_page.stop?FHSymbol(@"stop.fill"):_tracked?[UIImage imageNamed:@"OrbitMark"]:FHSymbol(@"play.fill");
+    _foot.configuration=FHFootButton(_page.stop?NSLocalizedString(@"stop_session",nil):NSLocalizedString(@"catch_desktop",nil),mark,_page.stop);
+    [_tableView reloadData];[self.view setNeedsLayout];
+}
+- (void)modeChosen:(UISegmentedControl*)modes {if(_onMode)_onMode(modes.selectedSegmentIndex==1);}
+- (void)pulled {[_tableView.refreshControl endRefreshing];_screen->refreshed();}
+- (void)footPressed {SessionLog::shared().write(_page.stop?"Stop pressed":"Catch pressed");_screen->mainPressed(seconds());}
+- (void)viewerChanged {[self draw];}
 // KDE Connect owns the identity and trust; the receiver only reads them, each time ComputersScreen asks (continuation 18, settled
 // point 1: the person can pair there while this screen waits).
 - (void)readIdentity {
@@ -276,14 +307,13 @@ private:
         }
     });
 }
-- (void)viewerPressed {_screen->viewerPressed();}
 - (void)openViewerMenu {
     __weak FHComputersController* weak=self;
-    [FHViewerSettings chooseFrom:self changed:^{FHComputersController* strong=weak;if(strong)strong->_viewerButton.title=[FHViewerSettings name];}];
+    [FHViewerSettings chooseFrom:self changed:^{[weak draw];}];
 }
 - (void)chooseCodec {
     __weak FHComputersController* weak=self;
-    [FHViewerSettings chooseCodecFrom:self changed:^{FHComputersController* strong=weak;if(strong)strong->_codecButton.title=[FHViewerSettings codecName];}];
+    [FHViewerSettings chooseCodecFrom:self changed:^{[weak draw];}];
 }
 // After going back from an HEVC failure or a missing offer, as the Android arm does: the reason, with "Use H.264".
 - (void)offerCodecNotice {
@@ -292,41 +322,42 @@ private:
     UIAlertController* alert=[UIAlertController alertControllerWithTitle:nil message:notice preferredStyle:UIAlertControllerStyleAlert];
     __weak FHComputersController* weak=self;
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"headset_use_h264",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
-        [FHViewerSettings useH264];FHComputersController* strong=weak;if(strong)strong->_codecButton.title=[FHViewerSettings codecName];
+        [FHViewerSettings useH264];[weak draw];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
-// What ComputersScreen has the status say. A failed link is told by its kind, in the person's language; the reason in the
-// program's words is in the log (continuation 18, settled point 5).
+// What ComputersScreen has the page say. A failed link is told by its kind, in the person's language; the reason in the program's words
+// is in the log (continuation 18, settled point 5).
 - (void)sayAbout:(Say)what computer:(const LastComputer&)computer listed:(BOOL)listed {
-    NSString* choose=listed?NSLocalizedString(@"choose_computer",nil):NSLocalizedString(@"finding_computers",nil);
+    NSString* sentence=nil;NSString* choose=listed?NSLocalizedString(@"choose_computer",nil):NSLocalizedString(@"finding_computers",nil);
+    const auto named=[&](NSString* format){return [NSString stringWithFormat:format,text(computer.name)];};
     switch(what) {
         case Say::Looking:
             SessionLog::shared().write("looking for the computer last linked, to link it again");
-            _status.text=[NSString stringWithFormat:FHText(@"last_computer_looking"),text(computer.name)];break;
+            sentence=named(FHText(@"last_computer_looking"));break;
         case Say::NotFound:
             SessionLog::shared().write("the computer last linked was not found");
-            _status.text=[NSString stringWithFormat:@"%@\n%@",[NSString stringWithFormat:FHText(@"last_computer_not_found"),text(computer.name)],choose];break;
-        case Say::Choose:_status.text=choose;break;
-        case Say::Connecting:_status.text=NSLocalizedString(@"connecting",nil);break;
-        case Say::PairFirst:_status.text=sessionText(SessionStatus::Untrusted);break;
-        case Say::PairInKdeConnect:_status.text=NSLocalizedString(@"pair_in_kdeconnect",nil);break;
-        case Say::NoAnswer:_status.text=failureMessage(FHText(@"link_no_answer"),{});break;
-        case Say::BrokeOff:_status.text=failureMessage([NSString stringWithFormat:FHText(@"link_not_completed"),text(computer.name)],{});break;
-        case Say::SearchRefused:_status.text=failureMessage(FHText(@"search_refused"),{});break;
-        case Say::SeveralIdentities:_status.text=failureMessage(FHText(@"link_several_identities"),{});break;
-        case Say::Keychain:_status.text=failureMessage(FHText(@"link_keychain"),{});break;
-        case Say::LinkEnded:_status.text=failureMessage([NSString stringWithFormat:FHText(@"link_ended"),text(computer.name)],{});break;
-        case Say::CatchRefused:_status.text=_catchReason;break;
-        case Say::NoSearch:_status.text=failureMessage(FHText(@"search_failed"),{});break;
-        case Say::OtherIdentity:_status.text=failureMessage([NSString stringWithFormat:FHText(@"link_other_identity"),text(computer.name)],{});break;
-        case Say::PairingChanged:_status.text=failureMessage(FHText(@"link_pairing_changed"),{});break;
-        case Say::Unreadable:_status.text=failureMessage(FHText(@"link_unreadable"),{});break;
-        case Say::Session:_status.text=failureMessage(sessionText(SessionStatus::Failed),{});break;
-        case Say::Viewer:_status.text=_viewerReason;break;
-        case Say::ViewerLocked:_status.text=NSLocalizedString(@"viewer_disconnect",nil);break;
+            sentence=[NSString stringWithFormat:@"%@\n%@",named(FHText(@"last_computer_not_found")),choose];break;
+        case Say::Choose:sentence=choose;break;
+        case Say::Connecting:sentence=NSLocalizedString(@"connecting",nil);break;
+        case Say::PairFirst:sentence=sessionText(SessionStatus::Untrusted);break;
+        case Say::PairInKdeConnect:sentence=NSLocalizedString(@"pair_in_kdeconnect",nil);break;
+        case Say::NoAnswer:sentence=FHText(@"link_no_answer");break;
+        case Say::BrokeOff:sentence=named(FHText(@"link_not_completed"));break;
+        case Say::SearchRefused:sentence=FHText(@"search_refused");break;
+        case Say::SeveralIdentities:sentence=FHText(@"link_several_identities");break;
+        case Say::Keychain:sentence=FHText(@"link_keychain");break;
+        case Say::LinkEnded:sentence=named(FHText(@"link_ended"));break;
+        case Say::CatchRefused:sentence=_catchReason;break;
+        case Say::NoSearch:sentence=FHText(@"search_failed");break;
+        case Say::OtherIdentity:sentence=named(FHText(@"link_other_identity"));break;
+        case Say::PairingChanged:sentence=FHText(@"link_pairing_changed");break;
+        case Say::Unreadable:sentence=FHText(@"link_unreadable");break;
+        case Say::Session:sentence=sessionText(SessionStatus::Failed);break;
+        case Say::Viewer:sentence=_viewerReason;break;
     }
+    [self tell:lineOf(what,listed) text:sentence code:{}];
 }
 // The block tells whatever is on top of this screen by then (continuation 17, settled point 2).
 - (void)tickIn:(double)delay {
@@ -336,7 +367,7 @@ private:
     });
 }
 - (void)disconnectPressed {_screen->disconnected();[self disconnect];}
-- (void)closeComputers {[self disconnectPressed];[self dismissViewControllerAnimated:YES completion:nil];}
+- (void)closeComputers {[self disconnectPressed];} // The other mode opens in its place.
 // Back from the Home Screen, or only from Control Centre or an alert, which never left the app: ComputersScreen knows which.
 - (void)becameActive {SessionLog::shared().write("the app is active");_screen->active(seconds());}
 // Row 1078: the Home button leaves the app, and the session stops cleanly: the computer is told (KDE Connect's stop
@@ -384,14 +415,13 @@ private:
     ++_generation;if(_run)_run->stop();_run.reset();[_browser stop];
     for(NSNetService* service in _services){service.delegate=nil;[service stop];}
     [_services removeAllObjects];_screen->closed();
-    _status.text=NSLocalizedString(@"disconnected",nil);
+    [self tell:lineOf(SessionStatus::Stopped) text:NSLocalizedString(@"disconnected",nil) code:{}];
 }
 // Round 8, R6-2: only this screen's own questions go (ComputersScreen asks for it only without a page above); a question of a page above
 // it (the Custom viewer's name for Save profile, its replace question) stays with what the person typed. With none open UIKit would hand
 // the call to whoever presented this screen, and close it.
 - (void)closeQuestions {if(self.presentedViewController)[self dismissViewControllerAnimated:NO completion:nil];}
 // Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
-- (void)catchDesktop {SessionLog::shared().write("Catch pressed");_screen->catchPressed(seconds());}
 // There is a link, or one is being made (the link's loop takes the act once the computer is trusted).
 // NO: it was refused, and _catchReason says why.
 - (BOOL)catchNow {
@@ -402,7 +432,7 @@ private:
     try {settings=settingsAtCatch(path && [NSFileManager.defaultManager fileExistsAtPath:path],contents,[FHViewerSettings builtInFitForScreen:self.view.window.screen]);}
     catch(const std::exception& error) {
         SessionLog::shared().write(std::string("Catch refused: the hidden Catch settings are faulty: ")+error.what());
-        _catchReason=failureMessage([NSString stringWithFormat:NSLocalizedString(@"catch_settings_invalid",nil),text(error.what())],std::string());return NO;
+        _catchReason=[NSString stringWithFormat:NSLocalizedString(@"catch_settings_invalid",nil),text(error.what())];return NO;
     }
     try {viewer=[FHViewerSettings viewerForWindow:self.view.window];}
     catch(...){_catchReason=viewerRefused("Catch refused: ");return NO;}
@@ -432,12 +462,50 @@ private:
     std::vector<std::string> addresses;for(NSData* address in service.addresses)addresses.emplace_back(static_cast<const char*>(address.bytes),address.length);
     if(const auto computer=announced(bytes(peerId ?: @""),bytes(version ?: @""),bytes(peerName ?: @""),addresses.size(),service.port,_identityId))_screen->found(bytes(service.name),*computer,addresses);
 }
-- (NSInteger)tableView:(UITableView*)view numberOfRowsInSection:(NSInteger)section {return _screen->computers().size();}
-- (UITableViewCell*)tableView:(UITableView*)view cellForRowAtIndexPath:(NSIndexPath*)path {
-    UITableViewCell* cell=[[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];cell.textLabel.text=text(_screen->computers()[path.row].name);
-    cell.detailTextLabel.text=NSLocalizedString(@"pair_in_kdeconnect",nil);return cell;
+// The page's sections and rows, as pageOf() gave them; each kind of row has one drawing.
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)view {return _page.sections.size();}
+- (NSInteger)tableView:(UITableView*)view numberOfRowsInSection:(NSInteger)section {return _page.sections[section].rows.size();}
+- (UIView*)tableView:(UITableView*)view viewForHeaderInSection:(NSInteger)section {
+    switch(_page.sections[section].heading) {
+        case PageSection::Heading::Computers:return FHHeading(NSLocalizedString(@"computers",nil),NO);
+        case PageSection::Heading::Setup:return FHHeading(FHText(@"setup_heading"),NO);
+        case PageSection::Heading::None:break;
+    }
+    return nil;
 }
-- (void)tableView:(UITableView*)view didSelectRowAtIndexPath:(NSIndexPath*)path {_screen->tapped(_screen->computers()[path.row].id);}
+- (UIView*)tableView:(UITableView*)view viewForFooterInSection:(NSInteger)section {
+    return _page.viewerLocked && _page.sections[section].heading==PageSection::Heading::Setup?FHHeading(NSLocalizedString(@"viewer_disconnect",nil),YES):nil;
+}
+- (UITableViewCell*)tableView:(UITableView*)view cellForRowAtIndexPath:(NSIndexPath*)path {
+    const PageRow& row=_page.sections[path.section].rows[path.row];UITableViewCell* cell=nil;
+    UIColor* accent=FHColor(@"AccentColor");
+    switch(row.kind) {
+        case PageRow::Kind::Mode:return FHModeCell(_tracked,self.title,_tracked?FHText(@"mode_vr_line"):FHText(@"mode_flat_line"));
+        case PageRow::Kind::Pairing:return FHCard([UIImage imageNamed:@"Emblem"],accent,FHText(@"pairing_required"),_sentence,NO);
+        case PageRow::Kind::Failure:return FHCard(FHSymbol(@"xmark.octagon.fill"),FHColor(@"ErrorText"),_sentence,failureNote(_code),YES);
+        case PageRow::Kind::Status:cell=FHCell(nil,accent,nil,_sentence);cell.selectionStyle=UITableViewCellSelectionStyleNone;break;
+        case PageRow::Kind::Computer:
+            cell=FHCell(FHSymbol(row.linked?@"checkmark.circle.fill":@"desktopcomputer"),row.linked?FHColor(@"LinkedMark"):accent,text(row.computer.name),row.says?_sentence:row.ready?sessionText(SessionStatus::Idle):nil);
+            cell.accessoryType=row.linked?UITableViewCellAccessoryCheckmark:UITableViewCellAccessoryDisclosureIndicator;break;
+        case PageRow::Kind::Viewer:
+            cell=FHCell(FHSymbol(@"eyeglasses"),_page.viewerLocked?FHColor(@"SecondaryText"):accent,NSLocalizedString(@"viewer_title",nil),[FHViewerSettings name]);
+            cell.accessoryType=_page.viewerLocked?UITableViewCellAccessoryNone:UITableViewCellAccessoryDisclosureIndicator;break;
+        case PageRow::Kind::Codec:cell=FHCell(FHSymbol(@"film"),accent,FHText(@"codec_title"),[FHViewerSettings codecName]);cell.accessoryType=UITableViewCellAccessoryDisclosureIndicator;break;
+    }
+    if(row.done>=0)FHBar(cell,row.done);
+    if(row.busy)FHBusy(cell);
+    return cell;
+}
+- (void)tableView:(UITableView*)view didSelectRowAtIndexPath:(NSIndexPath*)path {
+    [view deselectRowAtIndexPath:path animated:YES];
+    const PageRow row=_page.sections[path.section].rows[path.row]; // A copy: what is done here draws the page again.
+    switch(row.kind) {
+        case PageRow::Kind::Computer:_screen->tapped(row.computer.id);break;
+        case PageRow::Kind::Viewer:_screen->viewerPressed();break;
+        case PageRow::Kind::Codec:[self chooseCodec];break;
+        case PageRow::Kind::Mode: case PageRow::Kind::Pairing: case PageRow::Kind::Failure: case PageRow::Kind::Status:break;
+    }
+}
 - (void)link:(const LastComputer&)computer at:(const std::vector<std::string>&)addresses {
     SessionLog::shared().write("linking a computer of the list: "+std::to_string(addresses.size())+" address(es)");
     const std::string peerId=computer.id;std::string pin;Identity identity;NSString* group;
@@ -454,9 +522,7 @@ private:
     const CGRect bounds=screen.nativeBounds;
     PanelSize panel{static_cast<int>(std::max(bounds.size.width,bounds.size.height)),static_cast<int>(std::min(bounds.size.width,bounds.size.height)),static_cast<int>(screen.maximumFramesPerSecond*1000),viewer->profileId()};
     panel.tracked=_tracked;const BOOL tracked=_tracked;
-    // HELLO's display rotation: Apple's landscapeLeft has the Home button on the left (Android's ROTATION_270, 3);
-    // landscapeRight on the right (ROTATION_90, 1).
-    const std::uint16_t rotation=self.view.window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeLeft?3:1;
+    const std::uint16_t rotation=displayRotation([FHViewerSettings turnedOf:self.view.window]);
     __weak FHComputersController* weak=self;
     std::thread([run,identity,peerId,pin,addresses,weak,generation,panel,viewer,group,tracked,rotation]{@autoreleasepool {
         LinkFailure otherwise=LinkFailure::Network; // What an error without a kind of its own is: until the computer proved itself, and after.
@@ -500,16 +566,16 @@ private:
                 dispatch_async(dispatch_get_main_queue(), ^{
                     FHComputersController* strong=recipient;if(!strong || strong->_generation!=epoch || task->canceled)return;
                     const SessionView view=strong->_screen->sessionChanged(status,why==RdpSession::Failure::Codec,frames && frames->active(),strong->_desktop!=nil,strong.navigationController.topViewController==strong);
-                    NSString* message=sessionText(status);
+                    NSString* sentence=sessionText(status);std::string code;
                     switch(view.text) {
                         case SessionView::Text::Status:break;
-                        case SessionView::Text::Failure:message=failureMessage(failureText(why),whyName);break;
+                        case SessionView::Text::Failure:sentence=failureText(why);code=whyName;break;
                         // HEVC that could not be used ends the session with its reason, and "Use H.264" is offered after going back.
                         case SessionView::Text::Hevc:
                             strong->_codecNotice=[NSString stringWithFormat:NSLocalizedString(@"headset_hevc_failed",nil),text(whyCodec)];
-                            message=failureMessage(strong->_codecNotice,whyName);break;
+                            sentence=strong->_codecNotice;code=whyName;break;
                     }
-                    if(view.say)strong->_status.text=message;
+                    if(view.say)[strong tell:lineOf(status) text:sentence code:code];
                     if(view.open) {
                         FHDesktopController* desktop=[[FHDesktopController alloc] initWithFrames:frames decoderChoice:choice viewer:viewer headset:headset catchSettings:settings];
                         desktop.onStop=^{task->stopRdp();task->action=5;};strong->_desktop=desktop;
@@ -518,7 +584,7 @@ private:
                         desktop.onCodecNotice=^(NSString* notice){FHComputersController* o=owner;if(o)o->_codecNotice=notice;};
                         [strong.navigationController pushViewController:desktop animated:NO];
                     }
-                    [strong->_desktop showSessionStatus:message terminal:view.ends];
+                    [strong->_desktop showSessionStatus:view.text==SessionView::Text::Status?sentence:failureMessage(sentence,code) terminal:view.ends];
                     [strong offerCodecNotice];
                 });
             };
@@ -625,7 +691,7 @@ private:
             // A desktop's page is open only over a link that was made: it says what the status line does, and ends.
             dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch && !task->canceled){
                 strong->_screen->linkFailed(peerId,refusal.kind,refusal.strangers);
-                [strong->_desktop showSessionStatus:strong->_status.text terminal:YES];}});}
+                [strong->_desktop showSessionStatus:failureMessage(strong->_sentence,strong->_code) terminal:YES];}});}
     }}).detach();
     _screen->linkBegan(peerId);
 }

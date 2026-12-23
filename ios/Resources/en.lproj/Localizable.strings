@@ -166,3 +166,9 @@
 "osd_bar_up_not_seen" = "At full volume, volume up is not seen. Hold volume down for a second, then open Brightness. Controllers work.";
 "osd_make_room" = "Too little room for volume up on the bar. Presses of volume down clear this notice; then open Brightness.";
 "osd_bar_down_not_seen" = "At zero volume, volume down is not seen. Volume up raises the bar and makes room. Controllers work.";
+"pairing_required" = "Pairing required";
+"mode_flat_line" = "Fixed stereo screen";
+"mode_vr_line" = "Head-tracked VR";
+"setup_heading" = "Setup";
+"codec_title" = "Codec";
+"test_pattern" = "Test pattern";

@@ -74,7 +74,7 @@ int main() {
             Phone p(0.45,w);p.open();for(int i=0;i<12;++i)p.press(i%3?1:-1);
             check(p.presses("up")==8 && p.presses("down")==4,"twelve presses, twelve seen: up "+std::to_string(p.presses("up"))+", down "+std::to_string(p.presses("down"))+on);
             check(p.near(0.45),"   the volume stands where it was"+on);
-            p.press(1);const int sets=p.sets;p.keeper.giveBack("the desktop screen was left");p.run(0.5);
+            p.press(1);const int sets=p.sets;p.keeper.giveBack("the desktop screen was left");p.keeper.pause("the app is not active");check(p.sets<=sets+1,"he leaves, told twice before it took hold: given back once"+on);p.run(0.5);
             check(std::fabs(p.value-0.45)<1e-9 && p.sets<=sets+1,"he leaves: his own volume, exactly"+on);
             p.keeper.giveBack("again");p.keeper.pause("again");check(p.sets<=sets+1,"   once"+on);
         }
@@ -140,8 +140,8 @@ int main() {
     {   // Changes that come together: the setting and the press after it as one.
         Kind w;w.lag=0.05;w.delivery=0.08;Phone p(0.45,w);p.together=true;p.open();
         for(const int d:{1,1,-1,-1,1}){p.button(d);p.run(0.06);p.run(0.5);}
-        p.button(1);p.run(0.14);p.button(1);p.run(1.0);
-        check(p.presses("up")==5 && p.presses("down")==2,"a setting delivered with the press after it: the press is seen (up "+std::to_string(p.presses("up"))+", down "+std::to_string(p.presses("down"))+")");
+        for(int i=0;i<8;++i){p.button(1);p.run(0.14);p.button(1);p.run(1.0);} // Eight in turn: every mark an asking can carry.
+        check(p.presses("up")==19 && p.presses("down")==2,"a setting delivered with the press after it: the press is seen (up "+std::to_string(p.presses("up"))+", down "+std::to_string(p.presses("down"))+")");
     }
     {   // Told by the mark: the other button within the setting's own delay lands where the asking will.
         Kind w;w.lag=0.099;w.delivery=0.001;Phone p(0.45,w);p.open();p.button(1);p.run(0.05);p.button(-1);p.run(1.2);

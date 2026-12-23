@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #include "../Viewer/Viewer.hpp"
 #include "../Viewer/FitProfiles.hpp"
+#include "../Viewer/Turned.hpp"
 #include "../Session/HeadsetVideo.hpp"
 #include <stdexcept>
 // A Custom viewer refused at a Catch: what() is the sentence for the person, in their language when it has one.
@@ -11,13 +12,14 @@ struct FHViewerRefusal : std::runtime_error { using std::runtime_error::runtime_
 // The fitted viewer's values for this phone's screen (FitProfiles.hpp), before the hidden Catch settings change any.
 + (FHFit)builtInFitForScreen:(UIScreen*)screen;
 + (NSString*)name;
-+ (void)importLink:(NSString*)link from:(UIViewController*)parent;
++ (void)importLink:(NSString*)link from:(UIViewController*)parent changed:(void (^)(void))changed;
 + (void)chooseFrom:(UIViewController*)parent changed:(void (^)(void))changed;
 // The Custom viewer (row 1106): profiles kept per viewer and phone in Documents/viewer-profiles.json, the person's own
 // data, written only by "Save profile" and never over a file that cannot be read. PHONEMODEL is uname's machine
 // (iPhone10,5); the panel is the screen's native size, landscape.
 + (NSString*)phoneModel;
-// The landscape the window's scene is in, as a Custom profile records it.
+// Which way round WINDOW's scene is, and the landscape a Custom profile made there records.
++ (flatheadset::Turned)turnedOf:(UIWindow*)window;
 + (flatheadset::custom::Orientation)orientationOf:(UIWindow*)window;
 // The profiles file. ERROR is the sentence when the whole file cannot be read (what failed, why, what to do); a profile
 // the reader cannot take is in the result's skipped list, kept, and named by skippedSentence.

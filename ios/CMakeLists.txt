@@ -28,6 +28,10 @@ add_executable(last-computer-test Tests/LastComputerTest.cpp)
 target_compile_features(last-computer-test PRIVATE cxx_std_17)
 target_compile_options(last-computer-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME last-computer COMMAND last-computer-test)
+add_executable(computers-page-test Tests/ComputersPageTest.cpp)
+target_compile_features(computers-page-test PRIVATE cxx_std_17)
+target_compile_options(computers-page-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME computers-page COMMAND computers-page-test)
 
 # Row 1079: the hidden Catch settings (the fit's curve and the picture's size in each eye) and the test picture.
 add_executable(catch-settings-test Sources/CatchSettings.cpp Tests/CatchSettingsTest.cpp)

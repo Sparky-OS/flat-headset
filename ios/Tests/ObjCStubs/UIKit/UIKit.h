@@ -140,7 +140,7 @@ struct NSFastEnumerationState;
 enum { UIViewAutoresizingFlexibleWidth=1, UIViewAutoresizingFlexibleHeight=2,
     NSTextAlignmentCenter, UIButtonTypeSystem, UIControlStateNormal, UIControlEventTouchUpInside,
     UIBarButtonSystemItemDone, UIBarButtonItemStylePlain, UIApplicationStateActive,
-    UITableViewRowActionStyleDestructive, UITableViewCellStyleSubtitle,
+    UITableViewRowActionStyleDestructive, UITableViewCellStyleSubtitle, UITableViewCellStyleDefault,
     UIAlertControllerStyleAlert, UIAlertActionStyleCancel, UIAlertActionStyleDefault };
 using UIInterfaceOrientationMask = NSUInteger;
 constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskLandscape = 1;
@@ -551,3 +551,146 @@ extern NSString* const NSNetServicesErrorCode;
 @property BOOL clipsToBounds;
 @property(strong) UIColor* tintColor;
 @end
+// Continuation 19, step 2: the Computers page and the app's root (SDK names). Values carry no promise.
+struct UIEdgeInsets { CGFloat top, left, bottom, right; };
+CGPoint CGPointMake(CGFloat, CGFloat);
+typedef struct CGColor* CGColorRef;
+enum { UIControlEventValueChanged = 4096, UIViewAutoresizingFlexibleTopMargin = 8 };
+constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskAllButUpsideDown = 26;
+using UITableViewCellAccessoryType = NSInteger;
+enum { UITableViewCellAccessoryNone, UITableViewCellAccessoryDisclosureIndicator, UITableViewCellAccessoryCheckmark = 3 };
+enum { UITableViewCellSelectionStyleNone };
+constexpr UITableViewStyle UITableViewStyleInsetGrouped = 2;
+@class UITraitCollection;
+@interface UITraitCollection : NSObject @end
+@interface UIColor (FHPageSyntax)
+@property(class,readonly) UIColor* systemGroupedBackgroundColor;
+@property(class,readonly) UIColor* secondarySystemGroupedBackgroundColor;
+- (UIColor*)resolvedColorWithTraitCollection:(UITraitCollection*)traits;
+@end
+using UIFontTextStyle = NSString*;
+extern UIFontTextStyle const UIFontTextStyleHeadline;
+extern UIFontTextStyle const UIFontTextStyleSubheadline;
+@interface UIFont (FHPageSyntax)
++ (UIFont*)preferredFontForTextStyle:(UIFontTextStyle)style;
+@end
+@interface UIView (FHPageSyntax)
+@property(readonly) UIEdgeInsets safeAreaInsets;
+@property(readonly) UITraitCollection* traitCollection;
+@property(readonly,copy) NSArray<UIView*>* subviews;
+- (CGSize)sizeThatFits:(CGSize)size;
+- (void)traitCollectionDidChange:(UITraitCollection*)before;
+@end
+@interface CALayer (FHPageSyntax)
+@property CGRect frame;
++ (instancetype)layer;
+- (void)insertSublayer:(CALayer*)layer atIndex:(unsigned)index;
+@end
+@interface CAGradientLayer : CALayer
+@property(copy) NSArray* colors;
+@property CGPoint startPoint;
+@property CGPoint endPoint;
+@end
+@protocol UIContentConfiguration <NSObject> @end
+using UIListContentTextTransform = NSInteger;
+enum { UIListContentTextTransformNone };
+@interface UIListContentTextProperties : NSObject
+@property(strong) UIFont* font;
+@property(strong) UIColor* color;
+@property UIListContentTextTransform transform;
+@end
+@interface UIListContentImageProperties : NSObject
+@property(strong) UIColor* tintColor;
+@end
+@interface UIListContentConfiguration : NSObject <UIContentConfiguration>
++ (instancetype)subtitleCellConfiguration;
++ (instancetype)groupedHeaderConfiguration;
++ (instancetype)groupedFooterConfiguration;
+@property(strong) UIImage* image;
+@property(copy) NSString* text;
+@property(copy) NSString* secondaryText;
+@property(readonly) UIListContentTextProperties* textProperties;
+@property(readonly) UIListContentTextProperties* secondaryTextProperties;
+@property(readonly) UIListContentImageProperties* imageProperties;
+@end
+@interface UIBackgroundConfiguration : NSObject
++ (instancetype)listGroupedCellConfiguration;
+@property(strong) UIView* customView;
+@property CGFloat cornerRadius;
+@property(strong) UIColor* backgroundColor;
+@property(strong) UIColor* strokeColor;
+@property CGFloat strokeWidth;
+@end
+@interface UITableViewCell (FHPageSyntax)
+@property(copy) id<UIContentConfiguration> contentConfiguration;
+@property(copy) UIBackgroundConfiguration* backgroundConfiguration;
+@property UITableViewCellAccessoryType accessoryType;
+@property(strong) UIView* accessoryView;
+@property NSInteger selectionStyle;
+@end
+@interface UITableViewHeaderFooterView : UIView
+- (instancetype)initWithReuseIdentifier:(NSString*)identifier;
+@property(copy) id<UIContentConfiguration> contentConfiguration;
+@end
+@interface UIActivityIndicatorView : UIView
+- (instancetype)initWithActivityIndicatorStyle:(NSInteger)style;
+- (void)startAnimating;
+@end
+enum { UIActivityIndicatorViewStyleMedium = 100 };
+@interface UIProgressView : UIView
+@property float progress;
+@end
+@interface UIControl : UIView
+- (void)addTarget:(id)target action:(SEL)selector forControlEvents:(NSUInteger)events;
+@end
+@interface UISegmentedControl : UIControl
+- (instancetype)initWithItems:(NSArray*)items;
+@property NSInteger selectedSegmentIndex;
+@end
+@interface UIRefreshControl : UIControl
+- (void)endRefreshing;
+@end
+using UIButtonConfigurationCornerStyle = NSInteger;
+enum { UIButtonConfigurationCornerStyleLarge = 3 };
+@interface UIButtonConfiguration : NSObject
++ (instancetype)filledButtonConfiguration;
++ (instancetype)grayButtonConfiguration;
+@property(copy) NSString* title;
+@property(strong) UIImage* image;
+@property CGFloat imagePadding;
+@property UIButtonConfigurationCornerStyle cornerStyle;
+@property(strong) UIColor* baseBackgroundColor;
+@property(strong) UIColor* baseForegroundColor;
+@end
+@interface UIButton (FHPageSyntax)
+@property(copy) UIButtonConfiguration* configuration;
+@end
+@protocol UITableViewDataSource @end
+@protocol UITableViewDelegate @end
+@interface UITableView (FHPageSyntax)
+- (instancetype)initWithFrame:(CGRect)frame style:(UITableViewStyle)style;
+@property(weak) id<UITableViewDataSource> dataSource;
+@property(weak) id<UITableViewDelegate> delegate;
+@property(strong) UIRefreshControl* refreshControl;
+- (void)deselectRowAtIndexPath:(NSIndexPath*)path animated:(BOOL)animated;
+@end
+@interface NSIndexPath (FHPageSyntax)
+@property(readonly) NSInteger section;
+@end
+@interface UINavigationItem (FHPageSyntax)
+@property(strong) UIBarButtonItem* rightBarButtonItem;
+@end
+@interface UINavigationBar : UIView
+@property BOOL prefersLargeTitles;
+@end
+@interface UINavigationController (FHPageSyntax)
+@property(readonly) UINavigationBar* navigationBar;
+@end
+@interface UIWindowSceneGeometryPreferences : NSObject @end
+@interface UIWindowSceneGeometryPreferencesIOS : UIWindowSceneGeometryPreferences
+- (instancetype)initWithInterfaceOrientations:(UIInterfaceOrientationMask)orientations;
+@end
+@interface UIWindowScene (FHPageSyntax)
+- (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)preferences errorHandler:(void (^)(NSError*))handler;
+@end
+extern NSString* UIApplicationLaunchOptionsURLKey;

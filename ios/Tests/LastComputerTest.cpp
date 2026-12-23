@@ -33,7 +33,7 @@ enum class Pin { Held, None, Unreadable };
 struct App : ComputersHands {
     ComputersScreen screen;double now=0;
     std::map<std::string,Pin> pins{{Desk.id,Pin::Held},{Other.id,Pin::Held}};Pin identity=Pin::Held; // IDENTITY: KDE Connect's own.
-    std::string status="finding",linked,linking;int caught=0,links=0,reads=0,searches=0,menus=0;bool action=false,window=false,searching=false,reading=false;
+    std::string status="finding",linked,linking;int caught=0,links=0,reads=0,searches=0,menus=0,drawn=0,stops=0;bool action=false,window=false,searching=false,reading=false;
     std::vector<LastComputer> network;std::vector<double> timers; // NETWORK: what is there.
     std::vector<std::string> said,tried; // TRIED: the addresses of the link begun last.
     explicit App(Settings& s):screen(s,*this){}
@@ -56,7 +56,6 @@ struct App : ComputersHands {
             case Say::Unreadable:show("keychain");break;
             case Say::Session:show("session failed");break;
             case Say::Viewer:show("viewer");break;
-            case Say::ViewerLocked:show("disconnect first");break;
             case Say::BrokeOff:show("not completed by "+c.name);break;
             case Say::SearchRefused:show("search refused");break;
             case Say::SeveralIdentities:show("several identities");break;
@@ -68,7 +67,8 @@ struct App : ComputersHands {
     void tickIn(double seconds) override {timers.push_back(now+seconds);}
     void readIdentity() override {++reads;reading=true;} // Another thread reads it; answered a moment later (find()).
     void search() override {++searches;searching=true;} // What is there is found a moment later (find()).
-    void listChanged() override {}
+    void changed() override {++drawn;}
+    void stopDesktop() override {++stops;} // The link's loop ends it and reports sessionChanged().
     void openViewerMenu() override {++menus;}
     void disconnect() override {close();}
     void link(const LastComputer& computer,const std::vector<std::string>& addresses) override {
@@ -336,7 +336,7 @@ int main() {
         app.screen.viewerPressed();check(app.menus==1 && app.status=="Choose","   the Viewer menu opens, and the sentence went with that act (got "+std::to_string(app.menus)+" menus, \""+app.status+"\")");
         App missing(settings);missing.open();missing.wait(11);missing.found(Other);check(missing.status==Missing+" Choose","\"was not found\" stays, now with a list to choose from (got \""+missing.status+"\")");
         App tap(settings);tap.open();tap.found(Desk);tap.ended(Desk.id,LinkFailure::Network);tap.found(Other);tap.tap(Other);check(tap.status=="Connecting","a tap: the sentence goes when the link begins");
-        tap.screen.viewerPressed();check(tap.menus==0 && tap.status=="disconnect first","   a link is being made: the Viewer menu stays shut and says why");
+        tap.screen.viewerPressed();check(tap.menus==0 && tap.screen.state().link,"   a link is being made: the Viewer menu stays shut, and the page is told that a link lives");
         App control(settings);control.open();control.found(Desk);control.ended(Desk.id,LinkFailure::Network);const int before=control.searches;control.network.clear();control.comeBack();control.found(Other);
         check(control.status=="no answer","only an alert or Control Centre went: the sentence stays");check(control.searches==before+1,"   and the search begins again (iOS's question about the local network was answered)");
     }
@@ -441,6 +441,25 @@ int main() {
         check(name("Studio")=="Studio" && name("")=="id" && name(std::string(129,'x'))=="id" && name(std::string(128,'x'))!="id" && name("a\nb")=="id" && name("a\xC2\x85")=="id" && name("Est\xC3\xBA" "dio")=="Est\xC3\xBA" "dio","a service's name, or its identity when it cannot be shown");
         check(!announced("","8","a",1,1716,me) && !announced(me,"8","a",1,1716,me) && !announced("id","7","a",1,1716,me) && !announced("id","","a",1,1716,me) && !announced("id","8","a",0,1716,me) && !announced("id","8","a",1,1715,me) && !announced("id","8","a",1,1765,me) && announced("id","8","a",1,1764,me),"not listed: no identity, the phone itself, another version of the protocol, no address, another port");
         check(failureLog(LinkFailure::Network,"why")=="the link to the computer failed: why" && failureLog(LinkFailure::PairingGone,"why")=="pairing is missing: why" && failureLog(LinkFailure::Session,"why")=="the link that was made ended by an error: why","the log's line of a failure holds its reason");
+    }
+    {   // Continuation 19, the look: what the page is told, and the button at its foot.
+        Settings own;own.save(Desk);App app(own);app.open();auto s=app.screen.state();
+        check(s.looking && !s.link && !s.underWay && s.computers.empty(),"the last computer is looked for: the page can offer Disconnect");
+        app.wait(12);check(app.screen.state().looking,"   not found in time: it would still be linked by itself, so Disconnect stays");
+        const int drawn=app.drawn;app.found(Desk);s=app.screen.state();check(s.link && !s.made && s.linked.id==Desk.id && app.drawn>drawn,"found: a link is being made, with it");
+        app.answered(Desk);s=app.screen.state();check(s.made && !s.underWay,"   made: Catch is offered");
+        const int before=app.drawn;app.screen.mainPressed(app.now);check(app.caught==1 && app.stops==0 && app.screen.state().underWay && app.drawn>before,"Catch: the page is drawn again with Stop at once");
+        app.session(SessionStatus::Connected);app.screen.mainPressed(app.now);check(app.stops==1 && app.caught==1,"   pressed again: Stop, no second Catch");
+        app.session(SessionStatus::Stopped);check(!app.screen.state().underWay,"   stopped: Catch again");
+        app.ended(Desk.id,LinkFailure::Network);s=app.screen.state();check(!s.link && s.looking,"the link failed: a new address would link it by itself, so Disconnect stays");
+        app.disconnect_();s=app.screen.state();check(!s.link && !s.looking,"   Disconnect: nothing left that it would end");
+        App early(own);early.open();early.screen.mainPressed(early.now);check(!early.screen.state().underWay,"Catch with no link: it waits, and the button stays Catch");
+        early.found(Desk);check(early.screen.state().underWay && early.action,"   found: the Catch goes on, and Stop is offered");
+        early.screen.mainPressed(early.now);check(early.stops==1 && !early.screen.state().underWay,"   Stop before the link is made: nothing is under way");
+        Settings none;App pull(none);pull.open();pull.found(Desk);const int searches=pull.searches;pull.said.clear();pull.screen.refreshed();check(pull.searches==searches+1 && pull.said.size()==1,"the list is pulled down: looked again, and said");pull.find();
+        App away(own);away.open();away.found(Desk);away.answered(Desk);away.disconnect_();away.screen.refreshed();away.find();check(away.linking.empty() && !away.list().empty(),"   after Disconnect: listed again, no link by itself");
+        App held(own);held.open();held.found(Desk);held.answered(Desk);held.said.clear();held.screen.refreshed();held.find();check(held.said.empty() && held.linked==Desk.id,"   with a link: what is said stays");
+        App bare(own);bare.identity=Pin::None;bare.open();const int reads=bare.reads;bare.identity=Pin::Held;bare.screen.refreshed();bare.find();check(bare.reads==reads+1 && bare.linking.empty() && bare.status==Looking,"   with no identity: it is read again, and the last computer looked for (got \""+bare.status+"\")");
     }
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"last computer: all checks passed");
     return failures?1:0;

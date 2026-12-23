@@ -11,6 +11,8 @@ objc=(-x objective-c++ -fobjc-runtime=gnustep-1.9 -fobjc-arc -fblocks -DFH_OBJC_
 pids=(); objects=()
 build(){ local name=$1; shift; objects+=("$out/$name.o"); "${cxx[@]}" "${ssl[@]}" "$@" -c -o "$out/$name.o" & pids+=($!); }
 build Computers "${objc[@]}" -Werror "${COMPUTERS:-$root/Sources/Computers.mm}"
+build Look "${objc[@]}" -Werror "$root/Sources/Look.mm"
+build Root "${objc[@]}" -Werror "$root/Sources/Root.mm"
 build Test "${objc[@]}" "$root/Tests/ComputersGlueTest.mm"
 build Kit "${objc[@]}" "-DFH_STRINGS=\"$root/Resources/en.lproj/Localizable.strings\"" "$root/Tests/ObjCRun/Kit.mm"
 build Runtime "$root/Tests/ObjCRun/Runtime.cpp"

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "ViewerSettings.h"
 #import "CustomViewerPage.h"
+#import "PatternPage.h"
 #import "Text.h"
 #include "../Session/SessionLog.hpp"
 #include <sys/utsname.h>
@@ -63,11 +64,11 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
 }
 }
 @implementation FHViewerSettings
-+ (void)importLink:(NSString*)link from:(UIViewController*)parent {
++ (void)importLink:(NSString*)link from:(UIViewController*)parent changed:(void (^)(void))changed {
     try {prepare(2,link,parent.view.window.screen);}
     catch(...){showFailure(parent);return;}
     UIAlertController* alert=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_title",nil) message:NSLocalizedString(@"viewer_scanned_confirm",nil) preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){save(parent,2,link,nil);}]];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){save(parent,2,link,changed);}]];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:alert animated:YES completion:nil];
 }
@@ -83,15 +84,22 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],screen);
 }
 + (std::shared_ptr<const Viewer>)viewerForWindow:(UIWindow*)window {
-    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;const auto now=[self orientationOf:window];
-    return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],window.screen,&now);
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;const auto side=sideOf([self turnedOf:window]);
+    return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],window.screen,side?&*side:nullptr);
 }
 + (NSString*)phoneModel {
     struct utsname system{};
     return uname(&system)==0?@(system.machine):@"";
 }
++ (Turned)turnedOf:(UIWindow*)window {
+    switch(window.windowScene.interfaceOrientation) {
+        case UIInterfaceOrientationLandscapeLeft:return Turned::HomeLeft;
+        case UIInterfaceOrientationLandscapeRight:return Turned::HomeRight;
+        default:return Turned::Upright;
+    }
+}
 + (custom::Orientation)orientationOf:(UIWindow*)window {
-    return window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeLeft?custom::Orientation::LandscapeLeft:custom::Orientation::LandscapeRight;
+    return sideOf([self turnedOf:window]).value_or(custom::Orientation::LandscapeRight);
 }
 // Each reason's words (round 4, findings 2, 8 and 20): what failed, said so the person can act; never a path or a token.
 + (NSString*)sentenceForReason:(custom::Reason)reason {
@@ -270,6 +278,7 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
         FHCustomViewerController* page=[[FHCustomViewerController alloc] initWithGeometry:start name:current saved:^(NSString* name){[self useCustom:name];if(changed)changed();}];
         [parent.navigationController pushViewController:page animated:YES];
     }]];
+    [menu addAction:[UIAlertAction actionWithTitle:FHText(@"test_pattern") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[parent.navigationController pushViewController:[FHPatternController new] animated:YES];}]];
     NSString* skipped=[self skippedSentence:file];
     if(unreadable || skipped)menu.message=[NSString stringWithFormat:@"%@\n\n%@",menu.message ?: @"",unreadable ?: skipped];
     [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];

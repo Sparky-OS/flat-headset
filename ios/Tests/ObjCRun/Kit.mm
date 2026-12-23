@@ -135,8 +135,11 @@ struct NSFastEnumerationState { unsigned long state;id __unsafe_unretained* item
 @implementation NSMutableDictionary
 - (void)addEntriesFromDictionary:(NSDictionary*)o {for(auto& p:o->_p)_p.push_back(p);}
 @end
-@implementation NSIndexPath {@public NSInteger _row;}
+@interface NSIndexPath () {@public NSInteger _row,_section;}
+@end
+@implementation NSIndexPath
 - (NSInteger)row {return _row;}
+- (NSInteger)section {return _section;}
 @end
 // The clock, the queues.
 static double ahead=0;
@@ -250,11 +253,98 @@ NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger,NSUInteger,BO
 @end
 // UIKit.
 CGRect CGRectMake(CGFloat x,CGFloat y,CGFloat w,CGFloat h){return {{x,y},{w,h}};}
-@interface UIView ()
+CGPoint CGPointMake(CGFloat x,CGFloat y){return {x,y};}
+CGSize CGSizeMake(CGFloat w,CGFloat h){return {w,h};}
+const CGRect CGRectZero{};
+@interface UIView () {@public NSMutableArray* _in;__weak id _target;SEL _action;}
 @property(readwrite,strong) UIWindow* window;
+@property BOOL clipsToBounds;
+@property(strong) UIColor* tintColor;
 @end
-@implementation UIView
-- (instancetype)initWithFrame:(CGRect)f {self.frame=f;return self;}
+@implementation UIView {CALayer* _layer;}
+- (instancetype)initWithFrame:(CGRect)f {self.frame=f;self.bounds=CGRectMake(0,0,f.size.width,f.size.height);return self;}
+- (void)addSubview:(UIView*)v {if(!_in)_in=[NSMutableArray new];[_in addObject:v];}
+- (NSArray*)subviews {return _in;}
+- (void)setNeedsLayout {}
+- (void)layoutSubviews {}
+- (CALayer*)layer {if(!_layer)_layer=[CALayer new];return _layer;}
+- (UIEdgeInsets)safeAreaInsets {return {};}
+- (CGSize)sizeThatFits:(CGSize)s {return CGSizeMake(s.width,50);}
+- (UITraitCollection*)traitCollection {return nil;}
+@end
+@implementation CALayer
++ (instancetype)layer {return [self new];}
+- (void)insertSublayer:(CALayer*)l atIndex:(unsigned)i {}
+@end
+@interface CAGradientLayer ()
+@property CGRect frame;
+@end
+@implementation CAGradientLayer
+@end
+@interface UIColor () {@public std::string _name;}
+@end
+@implementation UIColor
++ (UIColor*)colorNamed:(NSString*)n {UIColor* c=[UIColor new];c->_name=str(n);return c;}
++ (UIColor*)labelColor {return [self colorNamed:@"label"];}
++ (UIColor*)whiteColor {return [self colorNamed:@"white"];}
++ (UIColor*)systemGroupedBackgroundColor {return [self colorNamed:@"page"];}
++ (UIColor*)secondarySystemGroupedBackgroundColor {return [self colorNamed:@"cell"];}
++ (UIColor*)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {return [self colorNamed:@"mixed"];}
+- (void*)CGColor {return nullptr;}
+@end
+UIFontTextStyle const UIFontTextStyleHeadline=@"headline";UIFontTextStyle const UIFontTextStyleSubheadline=@"subheadline";
+@implementation UIFont
++ (UIFont*)preferredFontForTextStyle:(UIFontTextStyle)s {return [UIFont new];}
+@end
+@interface UIImage () {@public std::string _name;}
+@end
+@implementation UIImage
++ (UIImage*)imageNamed:(NSString*)n {UIImage* i=[UIImage new];i->_name=str(n);return i;}
++ (UIImage*)systemImageNamed:(NSString*)n {return [self imageNamed:n];}
+@end
+// The configurations a cell, a heading and a button are drawn by. Each is a copy, as UIKit's are: a change shows only once it is set again.
+@implementation UIListContentTextProperties
+@end
+@implementation UIListContentImageProperties
+@end
+@implementation UIListContentConfiguration {UIListContentTextProperties *_one,*_two;UIListContentImageProperties* _picture;}
+- (instancetype)init {_one=[UIListContentTextProperties new];_two=[UIListContentTextProperties new];_picture=[UIListContentImageProperties new];return self;}
++ (instancetype)subtitleCellConfiguration {return [self new];}
++ (instancetype)groupedHeaderConfiguration {return [self new];}
++ (instancetype)groupedFooterConfiguration {return [self new];}
+- (UIListContentTextProperties*)textProperties {return _one;}
+- (UIListContentTextProperties*)secondaryTextProperties {return _two;}
+- (UIListContentImageProperties*)imageProperties {return _picture;}
+- (id)copy {UIListContentConfiguration* c=[UIListContentConfiguration new];c.image=self.image;c.text=self.text;c.secondaryText=self.secondaryText;c->_one=_one;c->_two=_two;c->_picture=_picture;return c;}
+@end
+@implementation UIBackgroundConfiguration
++ (instancetype)listGroupedCellConfiguration {return [self new];}
+@end
+@implementation UIActivityIndicatorView
+- (instancetype)initWithActivityIndicatorStyle:(NSInteger)s {return self;}
+- (void)startAnimating {}
+@end
+@implementation UIProgressView
+@end
+@implementation UIControl
+- (void)addTarget:(id)t action:(SEL)a forControlEvents:(NSUInteger)e {_target=t;_action=a;}
+@end
+@implementation UISegmentedControl
+- (instancetype)initWithItems:(NSArray*)i {return self;}
+@end
+@implementation UIRefreshControl
+- (void)endRefreshing {}
+@end
+@implementation UIButtonConfiguration
++ (instancetype)filledButtonConfiguration {return [self new];}
++ (instancetype)grayButtonConfiguration {return [self new];}
+@end
+@interface UIButton ()
+@property(copy) UIButtonConfiguration* configuration;
+@end
+@implementation UIButton
++ (instancetype)buttonWithType:(NSInteger)t {return [self new];}
+- (void)addTarget:(id)t action:(SEL)a forControlEvents:(NSUInteger)e {_target=t;_action=a;}
 @end
 @implementation UILabel
 @end
@@ -263,8 +353,15 @@ CGRect CGRectMake(CGFloat x,CGFloat y,CGFloat w,CGFloat h){return {{x,y},{w,h}};
 - (CGRect)nativeBounds {return CGRectMake(0,0,1080,1920);}
 - (NSInteger)maximumFramesPerSecond {return 60;}
 @end
+static UIInterfaceOrientation heldTurned=UIInterfaceOrientationLandscapeRight;
+@implementation UIWindowSceneGeometryPreferences
+@end
+@implementation UIWindowSceneGeometryPreferencesIOS
+- (instancetype)initWithInterfaceOrientations:(UIInterfaceOrientationMask)o {return self;}
+@end
 @implementation UIWindowScene
-- (UIInterfaceOrientation)interfaceOrientation {return UIInterfaceOrientationLandscapeRight;}
+- (UIInterfaceOrientation)interfaceOrientation {return heldTurned;}
+- (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)p errorHandler:(void (^)(NSError*))h {}
 @end
 @implementation UIWindow
 - (UIScreen*)screen {return UIScreen.mainScreen;}
@@ -278,6 +375,9 @@ static bool applicationIsActive=true;
 - (void)endBackgroundTask:(UIBackgroundTaskIdentifier)i {}
 @end
 const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
+@interface UINavigationItem ()
+@property(strong) UIBarButtonItem* rightBarButtonItem;
+@end
 @implementation UINavigationItem
 @end
 @interface UIBarButtonItem () {@public __weak id _target;SEL _action;}
@@ -292,32 +392,54 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 @property(readwrite) BOOL isBeingDismissed;
 @end
 @implementation UIViewController {UIView* _v;UINavigationItem* _item;}
+- (instancetype)initWithNibName:(NSString*)n bundle:(id)b {return self;}
 - (void)setView:(UIView*)v {_v=v;}
+- (void)viewDidLayoutSubviews {}
+- (void)setNeedsUpdateOfSupportedInterfaceOrientations {}
 - (UIView*)view {if(!_v){_v=[UIView new];[self viewDidLoad];}return _v;}
 - (UINavigationItem*)navigationItem {if(!_item)_item=[UINavigationItem new];return _item;}
 - (void)viewDidLoad {}
 - (void)viewDidAppear:(BOOL)a {}
 - (void)viewWillDisappear:(BOOL)a {}
 - (BOOL)isMovingFromParentViewController {return NO;}
-- (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=nil;}
+- (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=nil;if(c)c();}
 - (void)presentViewController:(UIViewController*)v animated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=v;}
 @end
-@implementation UINavigationController {NSMutableArray* _stack;}
+@implementation UINavigationBar
+@end
+@interface UINavigationController ()
+@property(weak) id<UINavigationControllerDelegate> delegate;
+@end
+@implementation UINavigationController {NSMutableArray* _stack;UINavigationBar* _bar;}
+- (UINavigationBar*)navigationBar {if(!_bar)_bar=[UINavigationBar new];return _bar;}
+- (void)setViewControllers:(NSArray<UIViewController*>*)all {_stack=[NSMutableArray new];for(UIViewController* c in all)[self pushViewController:c animated:NO];}
 - (NSArray<UIViewController*>*)viewControllers {return _stack;}
 - (UIViewController*)topViewController {return _stack.lastObject;}
 - (void)pushViewController:(UIViewController*)c animated:(BOOL)a {if(!_stack)_stack=[NSMutableArray new];c.navigationController=self;[_stack addObject:c];}
 - (NSArray*)popToViewController:(UIViewController*)c animated:(BOOL)a {while(_stack.count && _stack.lastObject!=c)[_stack removeObject:_stack.lastObject];return @[];}
 @end
+@interface UITableView ()
+@property(weak) id<UITableViewDataSource> dataSource;
+@property(weak) id<UITableViewDelegate> delegate;
+@property(strong) UIRefreshControl* refreshControl;
+@end
 @implementation UITableView
+- (instancetype)initWithFrame:(CGRect)f style:(UITableViewStyle)s {return [self initWithFrame:f];}
 - (void)reloadData {}
+- (void)deselectRowAtIndexPath:(NSIndexPath*)p animated:(BOOL)a {}
 @end
-@implementation UITableViewController
-- (instancetype)initWithStyle:(UITableViewStyle)s {self.tableView=[UITableView new];return self;}
+@interface UITableViewCell ()
+@property(copy) id<UIContentConfiguration> contentConfiguration;
+@property(copy) UIBackgroundConfiguration* backgroundConfiguration;
+@property UITableViewCellAccessoryType accessoryType;
+@property(strong) UIView* accessoryView;
+@property NSInteger selectionStyle;
 @end
-@implementation UITableViewCell {UILabel *_one,*_two;}
-- (instancetype)initWithStyle:(NSInteger)s reuseIdentifier:(NSString*)i {_one=[UILabel new];_two=[UILabel new];return self;}
-- (UILabel*)textLabel {return _one;}
-- (UILabel*)detailTextLabel {return _two;}
+@implementation UITableViewCell
+- (instancetype)initWithStyle:(NSInteger)s reuseIdentifier:(NSString*)i {return self;}
+@end
+@implementation UITableViewHeaderFooterView
+- (instancetype)initWithReuseIdentifier:(NSString*)i {return self;}
 @end
 @implementation UIAlertAction
 + (instancetype)actionWithTitle:(NSString*)t style:(NSInteger)s handler:(void (^)(UIAlertAction*))h {return [UIAlertAction new];}
@@ -352,6 +474,20 @@ Keychain& keychain(){static Keychain k;return k;}
 Network& network(){static Network n;return n;}
 void notify(NSString* name){const auto all=observers;for(const auto& o:all)if(o.name==str(name)){@autoreleasepool {send(o.who,o.what,nil);}}turn();}
 void act(UIBarButtonItem* b){@autoreleasepool {send(b->_target,b->_action,b);}turn();}
+void press(UIView* v){@autoreleasepool {send(v->_target,v->_action,v);}turn();}
+UIView* find(UIView* in,Class kind){for(UIView* v in in.subviews){if([v isKindOfClass:kind])return v;if(UIView* deeper=find(v,kind))return deeper;}return nil;}
+NSIndexPath* path(int section,int row){NSIndexPath* p=[NSIndexPath new];p->_section=section;p->_row=row;return p;}
+Cell read(UIView* v) {
+    Cell c;if(!v)return c;
+    UITableViewCell* cell=[v isKindOfClass:UITableViewCell.class]?(UITableViewCell*)v:nil;
+    UIListContentConfiguration* has=(UIListContentConfiguration*)(cell?cell.contentConfiguration:((UITableViewHeaderFooterView*)v).contentConfiguration);
+    c.title=str(has.text);c.text=str(has.secondaryText);if(has.image)c.image=has.image->_name;
+    if(!cell)return c;
+    c.busy=[cell.accessoryView isKindOfClass:UIActivityIndicatorView.class];c.check=cell.accessoryType==UITableViewCellAccessoryCheckmark;c.more=cell.accessoryType==UITableViewCellAccessoryDisclosureIndicator;
+    c.bar=find(cell.backgroundConfiguration.customView,UIProgressView.class)!=nil;return c;
+}
+std::string nameOf(UIImage* i){return i?i->_name:"";}
+void hold(UIInterfaceOrientation t){heldTurned=t;}
 NSNetService* service(const std::string& name,const std::string& id,const std::string& peerName,const std::vector<std::string>& addresses) {
     NSNetService* s=[NSNetService new];s->_name=name;s->_id=id;s->_peer=peerName;s->_protocol=network().protocol;s->_resolving=false;NSMutableArray* a=[NSMutableArray new];
     for(const auto& x:addresses)[a addObject:blob(x)];

@@ -11,6 +11,13 @@ void sleep(double seconds);             // The clock goes on; what was due is ru
 double now();
 void notify(NSString* name);            // NSNotificationCenter.
 void act(UIBarButtonItem* button);      // The person presses it.
+void press(UIView* control);            // A button, a switch, the list pulled down.
+UIView* find(UIView* in,Class kind);    // The first subview of that kind.
+NSIndexPath* path(int section,int row);
+struct Cell { std::string title,text,image;bool busy=false,bar=false,check=false,more=false; }; // MORE: an arrow. TITLE, TEXT: its two lines.
+Cell read(UIView* cellOrHeading);
+std::string nameOf(UIImage* image);
+void hold(UIInterfaceOrientation turned);
 std::string str(NSString* s);
 NSString* ns(const std::string& s);
 // The keychain: the answer to each question. IDENTITY, PIN: errSecSuccess, or the error it gives.

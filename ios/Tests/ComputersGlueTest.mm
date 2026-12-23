@@ -2,10 +2,11 @@
 // Sources/Computers.mm itself, run on Linux (row 762i, continuation 18, settled point 4): the file the phone runs, with the app's
 // own pairing, session control and log, on Tests/ObjCRun's stand-in for Foundation, UIKit, the keychain and Bonjour. The
 // computers are real TLS peers on this machine with certificates of their own. A row says a rule and reads what the person
-// would: the status line, the list, the Viewer menu; and what the computer got. Not here: when iOS sends its events, Apple's keychain and
+// would: the page's cards, rows and buttons, the Viewer menu; and what the computer got. Not here: when iOS sends its events, Apple's keychain and
 // Bonjour, the desktop's own page and FreeRDP.
 #include "ObjCRun/Kit.h"
 #import "../Sources/Computers.h"
+#import "../Sources/Root.h"
 #import "../Sources/Desktop.h"
 #import "../Sources/ViewerSettings.h"
 #import "../Sources/MotionSensor.h"
@@ -48,7 +49,7 @@ std::uint64_t motionClock(){return 0;}
 const char* Viewer::profileId() const {return "none";} // The viewers have their own tests.
 }
 static void fails(RdpSession::Failure f){endsBy=f;if(auto* s=running.load())s->headsetFailed();}
-static int viewerMenus=0;static std::string viewerRefusal;
+static int viewerMenus=0,codecMenus=0;static std::string viewerName="Viewer";static void (^viewerTold)(void)=nil;static std::string viewerRefusal;
 @implementation FHViewerSettings
 + (std::shared_ptr<const Viewer>)viewerForWindow:(UIWindow*)w {
     if(!viewerRefusal.empty())throw FHViewerRefusal(viewerRefusal);
@@ -56,12 +57,13 @@ static int viewerMenus=0;static std::string viewerRefusal;
     auto v=std::make_shared<Viewer>();v->mode=LensMode::None;v->width=1920;v->height=1080;return v;
 }
 + (FHFit)builtInFitForScreen:(UIScreen*)s {return FHFit{};}
-+ (NSString*)name {return @"Viewer";}
-+ (void)chooseFrom:(UIViewController*)p changed:(void (^)(void))c {++viewerMenus;}
++ (flatheadset::Turned)turnedOf:(UIWindow*)w {return Turned::HomeRight;}
++ (NSString*)name {return kit::ns(viewerName);}
++ (void)chooseFrom:(UIViewController*)p changed:(void (^)(void))c {++viewerMenus;viewerTold=c;}
 + (HeadsetVideo::Codec)codec {return HeadsetVideo::Codec::Automatic;}
 + (NSString*)codecName {return @"Automatic";}
 + (void)useH264 {}
-+ (void)chooseCodecFrom:(UIViewController*)p changed:(void (^)(void))c {}
++ (void)chooseCodecFrom:(UIViewController*)p changed:(void (^)(void))c {++codecMenus;}
 @end
 // The desktop's page: what it was told.
 struct Page { int opened=0,left=0;std::string says;bool ended=false; };static Page desktopPage;
@@ -75,8 +77,13 @@ struct Page { int opened=0,left=0;std::string says;bool ended=false; };static Pa
 @end
 @interface UIViewController (FHGlueTest)
 - (void)setNavigationController:(UINavigationController*)n;
+- (void)viewDidLayoutSubviews;
+- (UIInterfaceOrientationMask)navigationControllerSupportedInterfaceOrientations:(UINavigationController*)n;
 @end
 @interface NSObject (FHGlueTest)
+- (NSInteger)numberOfSectionsInTableView:(UITableView*)v;
+- (UIView*)tableView:(UITableView*)v viewForHeaderInSection:(NSInteger)s;
+- (UIView*)tableView:(UITableView*)v viewForFooterInSection:(NSInteger)s;
 - (NSInteger)tableView:(UITableView*)v numberOfRowsInSection:(NSInteger)s;
 - (UITableViewCell*)tableView:(UITableView*)v cellForRowAtIndexPath:(NSIndexPath*)p;
 - (void)tableView:(UITableView*)v didSelectRowAtIndexPath:(NSIndexPath*)p;
@@ -163,24 +170,53 @@ bool until(const std::function<bool()>& what,double seconds=6) {
 void settle(){for(int i=0;i<60;++i){kit::turn();usleep(5000);}} // What was not to happen had its time.
 // The phone with the Computers screen, worked by a person.
 struct Phone {
-    UIWindow* window=[UIWindow new];UINavigationController* pages=[UINavigationController new];FHComputersController* screen=nil;UIViewController* page=nil;
-    Phone(){kit::applicationActive(true);open();}
+    UIWindow* window=[UIWindow new];FHRootController* pages=nil;FHComputersController* screen=nil;UIViewController* page=nil;
+    explicit Phone(LaunchTarget target=LaunchTarget::IStereoVR){kit::applicationActive(true);open(target);}
     ~Phone(){@autoreleasepool {close();}kit::turn();settle();}
-    void open(){@autoreleasepool {screen=[[FHComputersController alloc] initTracked:YES];kit::onTop(pages,screen);kit::show(screen,window);[screen viewDidAppear:NO];}kit::turn();}
+    void open(LaunchTarget target){@autoreleasepool {pages=[[FHRootController alloc] initWithTarget:target];shown();}kit::turn();}
+    void shown(){screen=static_cast<FHComputersController*>(pages.viewControllers.firstObject);kit::show(screen,window);[screen viewDidAppear:NO];} // The first page comes into view.
     void cover(){@autoreleasepool {[screen viewWillDisappear:NO];kit::show(screen,nil);page=[UIViewController new];kit::onTop(pages,page);}kit::turn();} // The Custom viewer's page.
     void uncover(){@autoreleasepool {[pages popToViewController:screen animated:NO];kit::show(screen,window);[screen viewDidAppear:NO];}kit::turn();}
     void leave(){kit::applicationActive(false);kit::notify(UIApplicationDidEnterBackgroundNotification);}
     void comeBack(){kit::applicationActive(true);kit::notify(UIApplicationDidBecomeActiveNotification);}
     void close(){if(!screen)return;kit::going(screen,true);[screen viewWillDisappear:NO];[screen setNavigationController:nil];screen=nil;}
-    std::string status(){@autoreleasepool {return kit::str(static_cast<UILabel*>(screen.tableView.tableHeaderView).text);}}
-    int listed(){@autoreleasepool {return static_cast<int>([(id)screen tableView:screen.tableView numberOfRowsInSection:0]);}}
-    void press(NSUInteger button){UIBarButtonItem* b=nil;@autoreleasepool {b=screen.navigationItem.rightBarButtonItems[button];}kit::act(b);}
-    void viewer(){press(0);}
-    void disconnect(){press(2);}
-    void pressCatch(){press(3);}
-    void stop(){press(4);}
-    std::string row(){@autoreleasepool {return kit::str(((UITableViewCell*)[(id)screen tableView:screen.tableView cellForRowAtIndexPath:[NSIndexPath new]]).textLabel.text);}}
-    void tap(){@autoreleasepool {[(id)screen tableView:screen.tableView didSelectRowAtIndexPath:[NSIndexPath new]];}kit::turn();}
+    // The page as it is drawn, read by what each row shows.
+    struct Seen { kit::Cell cell;NSIndexPath* at;std::string kind; };
+    std::vector<Seen> seen() {
+        std::vector<Seen> all;
+        @autoreleasepool {
+            id page=screen;UITableView* list=screen.tableView;const int sections=static_cast<int>([page numberOfSectionsInTableView:list]);
+            for(int s=0;s<sections;++s)for(int i=0;i<static_cast<int>([page tableView:list numberOfRowsInSection:s]);++i) {
+                NSIndexPath* at=kit::path(s,i);const auto c=kit::read([page tableView:list cellForRowAtIndexPath:at]);
+                all.push_back({c,at,c.image=="Emblem"?"pairing":c.image=="xmark.octagon.fill"?"failure":c.image=="OrbitMark" || c.image=="FlatMark"?"mode":c.image=="eyeglasses"?"viewer":c.image=="film"?"codec":c.title.empty()?"status":"computer"});
+            }
+        }
+        return all;
+    }
+    std::string heading(bool footer,int section){@autoreleasepool {id page=screen;return kit::read(footer?[page tableView:screen.tableView viewForFooterInSection:section]:[page tableView:screen.tableView viewForHeaderInSection:section]).title;}}
+    std::string footer(){std::string all;for(int s=0;s<static_cast<int>([(id)screen numberOfSectionsInTableView:screen.tableView]);++s)all+=heading(true,s);return all;}
+    // How things stand, wherever the page says it; a failure with its card's note.
+    std::string status() {
+        std::string card,line,row;
+        for(const auto& s:seen()){if(s.kind=="pairing")card=s.cell.text;if(s.kind=="failure")card=s.cell.title+"\n\n"+s.cell.text;if(s.kind=="status")line=s.cell.text;if(s.kind=="computer" && !s.cell.text.empty())row=s.cell.text;}
+        return !card.empty()?card:!line.empty()?line:row;
+    }
+    Seen the(const std::string& kind){for(const auto& s:seen())if(s.kind==kind)return s;return {};}
+    int listed(){int n=0;for(const auto& s:seen())n+=s.kind=="computer";return n;}
+    void touch(NSIndexPath* at){@autoreleasepool {[(id)screen tableView:screen.tableView didSelectRowAtIndexPath:at];}kit::turn();}
+    UIView* part(Class kind){UIView* v=kit::find(screen.view,kind);if(!v)v=kit::find(screen.tableView.tableHeaderView,kind);return v;}
+    std::string foot(){@autoreleasepool {UIButton* b=static_cast<UIButton*>(part(UIButton.class));const auto image=kit::nameOf(b.configuration.image);return kit::str(b.configuration.title)+" ("+image+")";}}
+    void press(){kit::press(part(UIButton.class));}      // The button at the foot.
+    void viewer(){touch(the("viewer").at);}
+    bool canDisconnect(){return screen.navigationItem.rightBarButtonItem!=nil;}
+    void disconnect(){kit::act(screen.navigationItem.rightBarButtonItem);}
+    void pressCatch(){press();}
+    void stop(){press();}
+    void pull(){kit::press(screen.tableView.refreshControl);}
+    void choose(int mode){UISegmentedControl* s=static_cast<UISegmentedControl*>(part(UISegmentedControl.class));s.selectedSegmentIndex=mode;kit::press(s);}
+    int mode(){return static_cast<int>(static_cast<UISegmentedControl*>(part(UISegmentedControl.class)).selectedSegmentIndex);}
+    std::string row(){return the("computer").cell.title;}
+    void tap(){touch(the("computer").at);}
     bool desktop(){@autoreleasepool {return [pages.topViewController isKindOfClass:FHDesktopController.class];}}
     bool alone(){@autoreleasepool {return pages.topViewController==screen;}}
     void notSearched(NSNumber* code){@autoreleasepool {[(id)screen netServiceBrowser:kit::network().browser didNotSearch:@{NSNetServicesErrorCode:code}];}kit::turn();}
@@ -220,9 +256,11 @@ int main() {
         check(until([&]{return computer.links==1;}),"it is found: linked without a tap"+got(p));
         check(until([&]{return computer.desktops>0;}),"the Catch that waited for it is done: the computer is asked for its desktop");
         settle();check(computer.desktops==1,"   once");
-        p.viewer();check(viewerMenus==0 && has(p.status(),"Disconnect before changing the viewer."),"a link lives: the Viewer menu stays shut and says why"+got(p));
-        p.disconnect();check(until([&]{return !computer.linked;}) && p.status()=="Disconnected","Disconnect: the computer sees the link end");
+        check(has(p.footer(),"Disconnect before changing the viewer.") && !p.the("viewer").cell.more,"a link lives: the page says that the viewer waits for Disconnect");const std::string stands=p.status();
+        p.viewer();check(viewerMenus==0 && p.status()==stands,"   the Viewer row touched: its menu stays shut, and how things stand is still said"+got(p));
+        check(p.canDisconnect(),"   Disconnect is offered");p.disconnect();check(until([&]{return !computer.linked;}) && p.status()=="Disconnected" && !p.canDisconnect() && p.footer().empty(),"Disconnect: the computer sees the link end, and nothing is left to disconnect"+got(p));
         p.viewer();check(viewerMenus==1,"no link: the Viewer menu opens");
+        viewerName="Cardboard v1";viewerTold();check(p.the("viewer").cell.text=="Cardboard v1","   another viewer is chosen: its row names it");viewerName="Viewer";p.touch(p.the("codec").at);check(codecMenus==1 && p.the("codec").cell.text=="Automatic","the Codec row names the codec in use and opens its choice");
     }
     {   // What the clock says is told whatever is on top.
         Phone p;p.cover();kit::sleep(12);
@@ -272,7 +310,7 @@ int main() {
         check(until([&]{return kept().empty();}) && has(again.status(),PairThere),"the computer asks to pair: the same"+got(again));remember();
     }
     {   // Settled points 5 and 7: each failure in its own words, which stay; the Viewer menu opens after it.
-        const auto reason=[&](Phone& p){return has(p.status(),"[") || has(p.status(),"Pairing failed");};
+        const auto reason=[&](Phone& p){const auto s=p.status();const auto at=s.find("\n\n");return has(s,"[") || has(s,"Pairing failed") || (at!=std::string::npos && s.substr(at+2)!="The log is in the Files app, in the Flat Headset folder.");};
         Phone p;p.found("a",deskId,"Studio",nowhere);until([&]{return !has(p.status(),"Connecting") && !has(p.status(),"Looking");});
         check(has(p.status(),"did not answer") && !reason(p),"nothing answers at its address: that is what is said, with no reason in the program's words"+got(p));
         const std::string said=p.status();p.found("b",otherId,"Laptop",nowhere);check(p.status()==said,"another computer is found: the sentence stays"+got(p));
@@ -281,7 +319,7 @@ int main() {
         check(has(q.status(),"another identity") && !reason(q) && kept()==deskId,"another device answers under its name: said so, not forgotten"+got(q));
         Computer computer(desk);Phone s;s.found("a",deskId,"Studio",{computer.address});until([&]{return has(s.status(),"Paired");});computer.drop();
         until([&]{return !has(s.status(),"Paired");});check(has(s.status(),"The link to Studio ended.") && !has(s.status(),"desktop") && !reason(s),"a link that lived is cut, no desktop asked for: told as the link's end"+got(s));
-        Phone v;viewerRefusal="This viewer cannot be used.";v.found("a",deskId,"Studio",{computer.address});check(v.status()=="This viewer cannot be used.","the viewer is refused: its own sentence"+got(v));viewerRefusal.clear();
+        Phone v;viewerRefusal="This viewer cannot be used.";v.found("a",deskId,"Studio",{computer.address});check(v.the("failure").cell.title=="This viewer cannot be used.","the viewer is refused: its own sentence"+got(v));viewerRefusal.clear();
         Phone n;n.notSearched(@(-72008));check(has(n.status(),"could not start.") && !has(n.status(),"access") && !reason(n),"the search does not start: only that is said"+got(n));
         Phone d;d.notSearched(@(-65570));check(has(d.status(),"local network access") && !reason(d),"   iOS's policy denied it: its access in Settings is what is said"+got(d));
         Phone k;k.found("a",deskId,"Studio",{computer.address});until([&]{return has(k.status(),"Paired");});keys.pin=-25308;
@@ -340,7 +378,7 @@ int main() {
         check(computer.links==1 && has(p.status(),"Catch did not start") && computer.desktops==0,"a waiting Catch, the settings file is faulty: linked, and the reason stays"+got(p));
         check(has(logged(),"Catch refused: the hidden Catch settings are faulty: "),"   it is in the log too");
         unlink(settingsFile.c_str());p.pressCatch();check(until([&]{return computer.desktops==1;}) && !has(p.status(),"did not start"),"   the file is gone: the next Catch asks for the desktop"+got(p));
-        viewerRefusal="This viewer cannot be used.";p.pressCatch();settle();check(p.status()=="This viewer cannot be used." && computer.desktops==1,"the viewer is refused at Catch: its sentence, nothing asked"+got(p));viewerRefusal.clear();
+        p.stop();until([&]{return has(p.foot(),"Catch");});viewerRefusal="This viewer cannot be used.";p.pressCatch();settle();check(p.the("failure").cell.title=="This viewer cannot be used." && computer.desktops==1,"the viewer is refused at Catch: its sentence, nothing asked"+got(p));viewerRefusal.clear();
     }
     {   // Point 4: the reason in the program's words is in the log, and nowhere else.
         Phone p;p.found("a",deskId,"Studio",nowhere);over(p);check(has(logged(),"the link to the computer failed: No address of the computer answered"),"a link that failed: its reason is logged");
@@ -373,7 +411,39 @@ int main() {
         p.pressCatch();until([&]{return p.desktop();});fails(RdpSession::Failure::Unreachable);
         check(until([&]{return desktopPage.ended && has(desktopPage.says,"could not open the connection") && has(desktopPage.says,"[ERRCONNECT_TEST]");}),"the desktop's service cannot be reached: its own sentence, with the name of the error (got \""+desktopPage.says+"\")");
         p.uncover();p.pressCatch();until([&]{return p.desktop() && !desktopPage.ended;});computer.drop();
-        check(until([&]{return desktopPage.ended;}) && has(desktopPage.says,"The desktop connection failed.") && p.status()==desktopPage.says,"the link is cut under a desktop: the desktop's failure, on the page and in the list (got \""+desktopPage.says+"\")");
+        check(until([&]{return desktopPage.ended;}) && has(desktopPage.says,"The desktop connection failed.") && p.the("failure").cell.title==desktopPage.says.substr(0,p.the("failure").cell.title.size()) && has(p.status(),"The desktop connection failed."),"the link is cut under a desktop: the desktop's failure, on the page and in the list (got \""+desktopPage.says+"\")");
+    }
+    {   // The look's Computers page: the switch at its top, in Flat Headset and back.
+        remember();Computer computer(desk);Phone p(LaunchTarget::None);
+        check(!p.screen.tracked && p.mode()==0 && kit::str(p.screen.title)=="Flat Headset" && p.the("mode").cell.text=="Fixed stereo screen" && has(logged(),"opened the Computers screen"),"the app is opened from its icon: the Computers page of Flat Headset, and its card says what that is");
+        check(p.foot()=="Catch (play.fill)" && p.heading(false,1)=="Computers" && p.heading(false,2)=="Setup","   Catch with the play mark; the headings");
+        p.found("a",deskId,"Studio",{computer.address});until([&]{return computer.linked.load();});
+        check(until([&]{return p.the("computer").cell.check;}) && p.the("computer").cell.image=="checkmark.circle.fill" && p.status()=="Paired. Tap Catch to request the desktop.","   linked: its row is marked, and says what to do"+got(p));
+        p.choose(1);p.shown();check(p.screen.tracked && p.mode()==1 && kit::str(p.screen.title)=="iStereoVR" && p.the("mode").cell.text=="Head-tracked VR" && p.foot()=="Catch (OrbitMark)" && p.pages.viewControllers.count==1,"iStereoVR is chosen: its page in the other's place, Catch with the orbit mark");
+        check(until([&]{return !computer.linked;}),"   the first page's link ended with it");
+        p.found("a",deskId,"Studio",{computer.address});check(until([&]{return computer.links==2;}),"   and this one links again"+got(p));
+        FHComputersController* same=p.screen;p.choose(1);@autoreleasepool {[p.pages showTarget:LaunchTarget::IStereoVR];}check(p.pages.viewControllers.firstObject==same && computer.linked,"the mode it is in, chosen again or asked for from the Home Screen: nothing changes");
+        @autoreleasepool {[p.pages showTarget:LaunchTarget::None];}check(p.pages.viewControllers.firstObject==same,"   nothing asked for: the same");
+        @autoreleasepool {[p.screen presentViewController:[UIViewController new] animated:NO completion:nil];[p.pages presentViewController:[UIViewController new] animated:NO completion:nil];[p.pages showTarget:LaunchTarget::Computers];}p.shown();
+        check(!p.screen.tracked && !p.pages.presentedViewController,"the Catch link, from iStereoVR with a sheet open: the sheet goes, Flat Headset's page opens");
+        viewerName="Shinecon";@autoreleasepool {[p.pages viewerChanged];}viewerName="Viewer";
+        p.cover();check([(id)p.pages navigationControllerSupportedInterfaceOrientations:p.pages]==p.page.supportedInterfaceOrientations && p.screen.supportedInterfaceOrientations==UIInterfaceOrientationMaskAllButUpsideDown,"the Computers page may be held upright; a page above it has its own sides");
+    }
+    {   // What stands where while things go on.
+        Computer computer(desk);Phone p;auto s=p.the("status").cell;check(s.busy && p.canDisconnect(),"the last computer is looked for: the first line, busy, and Disconnect ends it"+got(p));
+        const int before=net.searches;p.pull();check(net.searches==before+1 && p.status()=="Looking for Studio…","the list is pulled down: searched again"+got(p));
+        Computer slow(desk,Manners::Silent);p.found("a",deskId,"Studio",{slow.address});s=p.the("computer").cell;check(s.busy && !s.check && s.text=="Connecting…","a link is being made: its row says so, busy"+got(p));p.disconnect();
+        Phone q;q.found("b",otherId,"Laptop",nowhere);q.found("a",deskId,"Studio",{computer.address});q.pressCatch();until([&]{return computer.desktops==1;});
+        check(q.foot()=="Stop (stop.fill)" && !q.the("status").at,"a desktop is asked for: the button is Stop, and no line of its own"+got(q));
+        int says=0,plain=0;for(const auto& c:q.seen())if(c.kind=="computer"){says+=c.cell.busy && c.cell.bar && !c.cell.text.empty();plain+=c.cell.text.empty() && c.cell.more && !c.cell.busy;}
+        check(says==1 && plain==1,"   the linked computer's row has the bar and says it; the other says nothing, and not that it must be paired");
+        q.stop();check(until([&]{return q.foot()=="Catch (OrbitMark)";}),"   stopped before it came: Catch again"+got(q));
+        q.pressCatch();until([&]{return computer.desktops==2;});q.disconnect();
+        computer.grants=true;Phone f;f.pressCatch();f.found("a",deskId,"Studio",{computer.address});until([&]{return f.desktop();});fails(RdpSession::Failure::Unreachable);until([&]{return desktopPage.ended;});f.uncover();
+        const auto card=f.the("failure").cell;check(has(card.title,"could not open the connection") && has(card.text,"ERRCONNECT_TEST") && has(card.text,"The log is in the Files app"),"a desktop failed: the card has the sentence, the error's name and where the log is");
+        check(f.the("computer").cell.text=="Paired. Tap Catch to request the desktop." && f.the("computer").cell.check && f.foot()=="Catch (OrbitMark)","   the link lives: its row says that Catch asks again");
+        keys.identity=errSecItemNotFound;Phone none;const auto pairing=none.the("pairing").cell;check(pairing.title=="Pairing required" && has(pairing.text,PairThere) && !none.canDisconnect() && none.listed()==0,"no pairing: its card, with what to do");pair();
+        @autoreleasepool {[none.screen viewDidLayoutSubviews];}
     }
     unlink(logFile.c_str());rmdir(folder);
     std::printf("%s\n",failures?(std::to_string(failures)+" checks failed").c_str():"computers glue: all checks passed");

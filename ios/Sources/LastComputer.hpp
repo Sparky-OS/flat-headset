@@ -140,6 +140,7 @@ public:
         if(!wanted_ || said_)return {};
         return store_.load();
     }
+    bool wanted() const {return wanted_;} // It would be linked by itself, said or not.
     // At T: the computer that was not found in time, told once. A Catch that waited for it ends with that sentence.
     std::optional<LastComputer> notFound(double t) {
         if(!wanted_ || said_ || t<until_-1e-9)return {};
@@ -176,7 +177,7 @@ private:
 };
 // What the screen's status says. Viewer, CatchRefused: the viewer's or the Catch's own sentence, which the glue has. The others have
 // one sentence each.
-enum class Say { Looking, NotFound, Choose, Connecting, PairFirst, PairInKdeConnect, NoAnswer, BrokeOff, NoSearch, SearchRefused, OtherIdentity, PairingChanged, Unreadable, SeveralIdentities, Keychain, LinkEnded, Session, Viewer, ViewerLocked, CatchRefused };
+enum class Say { Looking, NotFound, Choose, Connecting, PairFirst, PairInKdeConnect, NoAnswer, BrokeOff, NoSearch, SearchRefused, OtherIdentity, PairingChanged, Unreadable, SeveralIdentities, Keychain, LinkEnded, Session, Viewer, CatchRefused };
 inline Say sayOf(LinkFailure kind) {
     switch(kind) {
         case LinkFailure::PairingGone: case LinkFailure::NoIdentity:return Say::PairInKdeConnect;
@@ -206,6 +207,9 @@ inline bool desktopUnderWay(SessionStatus s) {
 // could not be used, which is offered again as a question. SAY: it becomes the status line. OPEN: the desktop's page opens. ENDS: on
 // that page the status is its last.
 struct SessionView { enum class Text { Status, Failure, Hevc } text=Text::Status;bool say=true,open=false,ends=true; };
+// How the screen stands, for what it draws (ComputersPage.hpp). LINK: one lives, with LINKED; MADE: that computer proved itself. LOOKING:
+// the last computer is looked for, or would be linked by itself. UNDERWAY: a desktop is asked for or shown.
+struct ComputersState { std::vector<LastComputer> computers;LastComputer linked;bool link=false,made=false,looking=false,underWay=false; };
 // What the Computers screen does when it is told to (Computers.mm; the test's stand-in).
 struct ComputersHands {
     virtual ~ComputersHands()=default;
@@ -214,9 +218,10 @@ struct ComputersHands {
     virtual void tickIn(double seconds)=0; // Report tick() that much later, whatever is on top by then.
     virtual void readIdentity()=0;         // Read KDE Connect's identity and report identityHeld() or noIdentity().
     virtual void search()=0;               // Look for services on the network (again).
-    virtual void listChanged()=0;          // Draw computers() again.
+    virtual void changed()=0;              // Draw state() again.
     virtual void link(const LastComputer& computer,const std::vector<std::string>& addresses)=0; // Try them in this order.
     virtual bool catchDesktop()=0;         // Ask the link that lives for the desktop. False: refused, its reason is what CatchRefused says.
+    virtual void stopDesktop()=0;          // End the desktop asked for or shown; the link lives on.
     virtual void leftLinkClosed()=0;       // The link the app was left with is over: end it here, and report stopped().
     virtual void disconnect()=0;           // End the link and report closed().
     virtual void closeQuestions()=0;       // Those this screen itself has open; a page above it keeps its own.
@@ -227,6 +232,11 @@ public:
     ComputersScreen(LastComputerStore& store,ComputersHands& hands):relink_(store),hands_(hands){}
     // The list, in the order the computers were found.
     std::vector<LastComputer> computers() const {std::vector<LastComputer> all;for(const auto& c:list_)all.push_back(c.computer);return all;}
+    ComputersState state() const {
+        ComputersState s;s.computers=computers();s.link=live();s.made=s.link && made_;s.looking=relink_.wanted() || !retry_.empty();s.underWay=s.link && desktop_;
+        if(s.link)s.linked=calledInList(linking_);
+        return s;
+    }
     // The screen opened (its view is loaded and not shown yet).
     void opened(double t){look(t);opening_=true;readIdentity();}
     // Its view is in the window with no page on top: it opened, or the page over it closed.
@@ -250,7 +260,7 @@ public:
         if(back){readIdentity();lookAgain(t);}else search();
     }
     // The link is over and the list is empty (the services are looked for anew).
-    void closed(){linked_=stopping_=newer_=desktop_=refused_=false;stands_.reset();list_.clear();hands_.listChanged();if(!covered_)hands_.closeQuestions();}
+    void closed(){linked_=stopping_=newer_=desktop_=refused_=false;stands_.reset();list_.clear();hands_.changed();if(!covered_)hands_.closeQuestions();}
     // The session left behind ended and the computer was told: only now is there no link.
     void stopped(double t){if(inView())lookAgain(t);}
     // The person's Disconnect, or Done.
@@ -288,7 +298,7 @@ public:
         c->computer=relink_.called(computer);
         auto& seen=c->seen;seen.erase(std::remove_if(seen.begin(),seen.end(),[&](const Announcement& a){return a.search!=search_ || (a.service==service && a.addresses==addresses);}),seen.end());
         seen.insert(seen.begin(),{service,addresses,search_});
-        hands_.listChanged();
+        hands_.changed();
         if(linked_) { // An address the link being made does not know.
             if(!made_ && !stopping_ && computer.id==linking_)for(const auto& a:addresses)newer_=newer_ || std::find(tried_.begin(),tried_.end(),a)==tried_.end();
             return;
@@ -303,7 +313,7 @@ public:
     void lost(const std::string& service) {
         for(auto& c:list_)c.seen.erase(std::remove_if(c.seen.begin(),c.seen.end(),[&](const Announcement& a){return a.service==service;}),c.seen.end());
         list_.erase(std::remove_if(list_.begin(),list_.end(),[](const Listed& c){return c.seen.empty();}),list_.end());
-        hands_.listChanged();
+        hands_.changed();
     }
     void tapped(const std::string& id){stands_.reset();strangers_.clear();link(id);}
     // A link to computer ID began: its thread runs. A Catch that waited for it is done on it.
@@ -318,7 +328,7 @@ public:
     void linkMade(const LastComputer& computer) {
         made_=true;catchOnLink_=false;relink_.linked(computer);
         for(auto& c:list_)c.computer=relink_.called(c.computer);
-        hands_.listChanged();
+        hands_.changed();
     }
     // The desktop session's status. HEVC: it failed because HEVC could not be used. PICTURES: it has some to show. SHOWN: its page is
     // open. ONTOP: this screen is.
@@ -352,9 +362,22 @@ public:
         if(!look(t)){say(Say::PairFirst);return;}
         relink_.catchWaits();search();linkListed();
     }
-    // The viewer is the link's, so its menu opens only without one.
+    // The button at the foot: Stop while a desktop is asked for or shown, else Catch. Stopped before the link was made, nothing is under
+    // way any more.
+    void mainPressed(double t) {
+        if(!state().underWay){catchPressed(t);return;}
+        if(!made_){desktop_=catchOnLink_=false;hands_.changed();}
+        hands_.stopDesktop();
+    }
+    // The person pulled the list down: looked again on the network. No link begins by itself for it after Disconnect.
+    void refreshed() {
+        if(identity_==Held::No){readIdentity();return;}
+        if(!linked_ && !relink_.looking())say(Say::Choose);
+        search();
+    }
+    // The viewer is the link's, so its menu opens only without one; the page says so under the row.
     void viewerPressed() {
-        if(linked_){say(Say::ViewerLocked);return;}
+        if(linked_)return;
         if(stands_)say(Say::Choose);
         hands_.openViewerMenu();
     }
@@ -379,15 +402,19 @@ private:
     // ended. REFUSED: the last Catch on it was refused, and its reason stands.
     bool opening_=false,covered_=true,away_=false,linked_=false,made_=false,stopping_=false,reading_=false,newer_=false;
     bool catchAsked_=false,catchOnLink_=false,catchAgain_=false,desktop_=false,refused_=false;
+    LastComputer calledInList(const std::string& id) const {
+        for(const auto& c:list_)if(c.computer.id==id)return c.computer;
+        return relink_.called({id,id});
+    }
     static bool in(const std::vector<std::string>& all,const std::string& one){return std::find(all.begin(),all.end(),one)!=all.end();}
     bool inView() const {return !covered_ && !away_;}
     bool live() const {return linked_ && !stopping_;}
     void say(Say what,const LastComputer& computer={}) {
-        const bool failure=what!=Say::Looking && what!=Say::Choose && what!=Say::Connecting && what!=Say::ViewerLocked;
+        const bool failure=what!=Say::Looking && what!=Say::Choose && what!=Say::Connecting;
         stands_=failure?std::optional<Say>(what):std::nullopt;
         hands_.say(what,computer,!list_.empty());
     }
-    void catchNow(){refused_=!hands_.catchDesktop();if(refused_)say(Say::CatchRefused);else desktop_=true;}
+    void catchNow(){refused_=!hands_.catchDesktop();if(refused_)say(Say::CatchRefused);else{desktop_=true;hands_.changed();}}
     void readIdentity(){if(reading_)return;reading_=true;hands_.readIdentity();}
     void search(){if(identity_==Held::Yes && inView()){++search_;strangers_.clear();hands_.search();}}
     void stop(){relink_.stop();retry_.clear();catchAsked_=catchAgain_=false;}
@@ -416,11 +443,10 @@ private:
         hands_.link(computer,addresses);return true;
     }
     void failed(const std::string& id,Say what,LinkFailure kind) {
-        const auto c=std::find_if(list_.begin(),list_.end(),[&](const Listed& l){return l.computer.id==id;});
         const bool computers=kind==LinkFailure::Network || kind==LinkFailure::BrokeOff || kind==LinkFailure::OtherIdentity || kind==LinkFailure::PairingChanged || kind==LinkFailure::Session;
         relink_.stop();retry_=computers && relink_.isLast(id)?id:std::string();
         if(kind==LinkFailure::PairingGone)relink_.untrusted(id);
-        say(what,c==list_.end()?relink_.called({id,id}):c->computer);
+        say(what,calledInList(id));
     }
 };
 }

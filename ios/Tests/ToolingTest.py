@@ -21,7 +21,7 @@ spec.loader.exec_module(catalogs)
 # Row 762i, continuation 17, settled point 5: every decision about the computer last linked is ComputersScreen's, which
 # last-computer-test runs; Tools/run_glue_test.sh runs Computers.mm itself, where Clang is. This holds the shape: Computers.mm
 # reports each event once, from the method where it happens (a refused link from its two refusals: the keychain's and the
-# viewer's). Every report that is not so is said, not only the first.
+# viewer's); catchPressed is mainPressed's own, public for last-computer-test. Every report that is not so is said, not only the first.
 computers=(ROOT/'Sources/Computers.mm').read_text()
 methods={}
 for part in re.split(r'\n(?=- \()',computers[computers.index('\n@implementation FHComputersController'):]):
@@ -30,14 +30,14 @@ for part in re.split(r'\n(?=- \()',computers[computers.index('\n@implementation 
 events={'opened':'viewDidLoad','cameIntoView':'viewDidAppear:','covered':'viewWillDisappear:','left':'leftApp','active':'becameActive','closed':'disconnect',
         'stopped':'leftLinkClosed','disconnected':'disconnectPressed','identityHeld':'readIdentity','noIdentity':'readIdentity','searchFailed':'netServiceBrowser:didNotSearch:',
         'found':'netServiceDidResolveAddress:','lost':'netServiceBrowser:didRemoveService:moreComing:','tapped':'tableView:didSelectRowAtIndexPath:',
-        'linkBegan':'link:at:','linkMade':'link:at:','linkRefused':'link:at:','linkFailed':'link:at:','catchPressed':'catchDesktop','sessionChanged':'link:at:','viewerPressed':'viewerPressed','tick':'tickIn:'}
+        'linkBegan':'link:at:','linkMade':'link:at:','linkRefused':'link:at:','linkFailed':'link:at:','mainPressed':'footPressed','refreshed':'pulled','sessionChanged':'link:at:','viewerPressed':'tableView:didSelectRowAtIndexPath:','tick':'tickIn:'}
 wrong=[]
 for event,name in events.items():
     call='_screen->'+event+'(';times=computers.count(call);due=2 if event=='linkRefused' else 1
     if times!=due or call not in methods.get(name,''):
         wrong.append(event);print(f'FAIL: the Computers screen reports "{event}" {due} time(s), from "{name}": {times} times, '+(', '.join(n for n,m in methods.items() if call in m) or 'nowhere'))
 public=re.search(r'class ComputersScreen \{\npublic:\n(.*?)\nprivate:',(ROOT/'Sources/LastComputer.hpp').read_text(),re.S)
-unlisted=set(re.findall(r'^    (?:void|bool|SessionView) (\w+)\(',public.group(1),re.M))^set(events) if public else {'ComputersScreen'}
+unlisted=set(re.findall(r'^    (?:void|bool|SessionView) (\w+)\(',public.group(1),re.M))^set(events)^{'catchPressed'} if public else {'ComputersScreen'}
 if unlisted:wrong.append('events');print('FAIL: the events of ComputersScreen are the ones held here: '+', '.join(sorted(unlisted)))
 kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
 assert set(re.findall(r'"(computer[a-z.]*)"',kept))=={'computer.last.id','computer.last.name','computer.name.'},kept
@@ -73,7 +73,7 @@ def contrast(a,b):
     a,b=sorted((light(a),light(b)),reverse=True);return (a+0.05)/(b+0.05)
 cell,ground,white='FFFFFF/1C1C1E','F2F2F7/000000','FFFFFF/FFFFFF'
 pairs=[('AccentColor',cell),('AccentColor',ground),('AccentColor','AccentSurface'),('SecondaryText',cell),('SecondaryText',ground),('ErrorText','ErrorSurface'),('WarningText','WarningSurface'),
-       ('OnAccent','AccentColor'),(white,'VRHeroTop'),(white,'VRHeroBottom'),('000000/FFFFFF','ErrorSurface'),('SecondaryText','ErrorSurface')]
+       ('OnAccent','AccentColor'),(white,'VRHeroTop'),(white,'VRHeroBottom'),('000000/FFFFFF','ErrorSurface'),('SecondaryText','ErrorSurface'),('LinkedMark',cell)]
 theme=(ROOT/'Sources/Theme.h').read_text();inside={n:v for n,v in re.findall(r'(\w+)=0x([0-9A-F]{6})',theme)}
 pairs+=[(f'{inside[a]}/{inside[a]}',f'{inside[b]}/{inside[b]}') for a,b in (('Text','Card'),('Second','Card'),('Accent','Card'),('OnAccent','Accent'),('Text','Row'),('Error','ErrorCard'),('Text','ErrorCard'),('Warning','WarningCard'),('Text','WarningCard'))]
 low=[(a,b,round(contrast(x,y),2)) for a,b in pairs for x,y in zip(shade(a),shade(b)) if contrast(x,y)<4.5]
