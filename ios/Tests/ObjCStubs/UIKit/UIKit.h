@@ -531,3 +531,23 @@ extern NSString* const NSNetServicesErrorCode;
 @interface NSNumber (FHRound18Syntax)
 @property(readonly) int intValue;
 @end
+// Continuation 19, the look: colours and marks of the asset catalog, system symbols, a view's layer (SDK names).
+@interface UIColor (FHLookSyntax)
++ (UIColor*)colorNamed:(NSString*)name;
+@property(class,readonly) UIColor* labelColor;
+@property(readonly) void* CGColor;
+@end
+@interface UIImage : NSObject
++ (UIImage*)systemImageNamed:(NSString*)name;
++ (UIImage*)imageNamed:(NSString*)name;
+@end
+@interface CALayer : NSObject
+@property CGFloat cornerRadius;
+@property CGFloat borderWidth;
+@property void* borderColor;
+@end
+@interface UIView (FHLookSyntax)
+@property(readonly) CALayer* layer;
+@property BOOL clipsToBounds;
+@property(strong) UIColor* tintColor;
+@end

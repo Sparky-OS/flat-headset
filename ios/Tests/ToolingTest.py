@@ -59,6 +59,29 @@ for method,call in {'resignedActive':'pause','audioInterrupted:':'pause','appWas
     assert '_volumeKeeper->'+call+'(' in body,f'{method} does not {call} the volume'
     if method in ('appWasLeft','endMenu:'):assert body.index('giveBack(why)' if method=='endMenu:' else 'giveBack("the app was left")')<body.index('stopObservingVolume')
 print('PASS: the desktop screen hands every volume to VolumeKeeper, and gives his own back on each way out')
+# Continuation 19, the approved look: every text of it stands at 4.5:1 or more on what is under it, light and dark, from the asset
+# catalog itself (UIKit's own grounds: white and F2F2F7, 1C1C1E and black); and every colour, mark and in-viewer pair the sources
+# name is there.
+def shade(name):
+    if re.fullmatch('[0-9A-F]{6}/[0-9A-F]{6}',name):return name.split('/')
+    sets=json.loads((ROOT/f'Resources/Assets.xcassets/{name}.colorset/Contents.json').read_text())['colors']
+    assert len(sets)==2 and 'appearances' not in sets[0] and sets[1]['appearances'][0]['value']=='dark',name
+    return [''.join(s['color']['components'][c][2:] for c in ('red','green','blue')) for s in sets]
+def contrast(a,b):
+    def light(h):
+        v=[int(h[i:i+2],16)/255 for i in (0,2,4)];v=[c/12.92 if c<=0.03928 else ((c+0.055)/1.055)**2.4 for c in v];return 0.2126*v[0]+0.7152*v[1]+0.0722*v[2]
+    a,b=sorted((light(a),light(b)),reverse=True);return (a+0.05)/(b+0.05)
+cell,ground,white='FFFFFF/1C1C1E','F2F2F7/000000','FFFFFF/FFFFFF'
+pairs=[('AccentColor',cell),('AccentColor',ground),('AccentColor','AccentSurface'),('SecondaryText',cell),('SecondaryText',ground),('ErrorText','ErrorSurface'),('WarningText','WarningSurface'),
+       ('OnAccent','AccentColor'),(white,'VRHeroTop'),(white,'VRHeroBottom'),('000000/FFFFFF','ErrorSurface'),('SecondaryText','ErrorSurface')]
+theme=(ROOT/'Sources/Theme.h').read_text();inside={n:v for n,v in re.findall(r'(\w+)=0x([0-9A-F]{6})',theme)}
+pairs+=[(f'{inside[a]}/{inside[a]}',f'{inside[b]}/{inside[b]}') for a,b in (('Text','Card'),('Second','Card'),('Accent','Card'),('OnAccent','Accent'),('Text','Row'),('Error','ErrorCard'),('Text','ErrorCard'),('Warning','WarningCard'),('Text','WarningCard'))]
+low=[(a,b,round(contrast(x,y),2)) for a,b in pairs for x,y in zip(shade(a),shade(b)) if contrast(x,y)<4.5]
+assert not low,f'under 4.5:1: {low}'
+sources=''.join(p.read_text() for p in (ROOT/'Sources').glob('*') if p.suffix in ('.mm','.h'))
+for kind,name in {('colorset',n) for n in re.findall(r'FHColor\(@"(\w+)"\)',sources)}|{('imageset',n) for n in re.findall(r'imageNamed:@"(\w+)"',sources)}:
+    assert (ROOT/f'Resources/Assets.xcassets/{name}.{kind}/Contents.json').is_file(),f'{name}.{kind} is not in the catalog'
+print(f'PASS: {len(pairs)} pairs of text and ground of the look stand at 4.5:1 or more; every colour and mark the sources name is in the catalog')
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     shutil.copytree(ROOT / 'Resources', root / 'Resources')

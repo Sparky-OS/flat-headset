@@ -9,6 +9,7 @@
 #include <sys/utsname.h>
 #import "ViewerSettings.h"
 #import "Computers.h"
+#import "Theme.h"
 #include <vector>
 
 @interface FHViewController : UIViewController <MTKViewDelegate, UINavigationControllerDelegate>
@@ -201,6 +202,7 @@ static flatheadset::LaunchRouter launchRouter;
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     [self openLog];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.tintColor = FHColor(@"AccentColor");
     self.window.rootViewController = [[FHViewController alloc] init];
     [self.window makeKeyAndVisible];
     // Started by the iStereoVR quick action: handled here, so NO tells iOS not to call

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="56" height="56" viewBox="0 0 108 108">
+<defs>
+<linearGradient id="fhBg" x1="20%" y1="0%" x2="80%" y2="100%"><stop offset="0%" stop-color="#246A91"/><stop offset="50%" stop-color="#174C71"/><stop offset="100%" stop-color="#08263F"/></linearGradient>
+<linearGradient id="fhLens" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#D1F9FF"/><stop offset="40%" stop-color="#67D4F5"/><stop offset="70%" stop-color="#218DCD"/><stop offset="100%" stop-color="#164B87"/></linearGradient>
+</defs>
+<rect x="0" y="0" width="108" height="108" rx="24" fill="url(#fhBg)"/>
+<path d="M35 30 H73 Q78 30 78 35 V51 H30 V35 Q30 30 35 30 Z" fill="#8EA5B7" stroke="#122B41" stroke-width="1.4"/>
+<path d="M35 32 H73 Q75 32 75 35 V48 H33 V35 Q33 32 35 32 Z" fill="#101E31"/>
+<path d="M31 39 H77 Q83 39 83 45 L81 62 Q80 69 73 69 H63 L59 63 Q54 57 49 63 L45 69 H35 Q28 69 27 62 L25 45 Q25 39 31 39 Z" fill="#BDCFD9" stroke="#17334B" stroke-width="1.4"/>
+<path d="M34 43 H74 Q79 43 79 48 L78 59 Q77 64 72 64 H64 L60 59 Q54 53 48 59 L44 64 H36 Q31 64 30 59 L29 48 Q29 43 34 43 Z" fill="#12283C"/>
+<circle cx="40" cy="53" r="10" fill="#90B7CE"/>
+<circle cx="68" cy="53" r="10" fill="#90B7CE"/>
+<circle cx="40" cy="53" r="8.5" fill="url(#fhLens)"/>
+<circle cx="68" cy="53" r="8.5" fill="url(#fhLens)"/>
+<circle cx="40" cy="53" r="4.6" fill="#143C67" fill-opacity="0.78"/>
+<circle cx="68" cy="53" r="4.6" fill="#143C67" fill-opacity="0.78"/>
+<path d="M37 77 H59" fill="none" stroke="#8AD7ED" stroke-width="2.8" stroke-linecap="round"/>
+
+</svg>
