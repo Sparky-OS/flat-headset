@@ -5,7 +5,7 @@
 #import <MediaPlayer/MediaPlayer.h>
 #import <MetalKit/MetalKit.h>
 #import "Text.h"
-#import "Theme.h"
+#import "Look.h"
 #include "EyeCard.hpp"
 #include "EyeLayout.hpp"
 #include "OsdMenu.hpp"
@@ -87,6 +87,9 @@ static UIImageView* eyeSymbol(UIImage* image,UIColor* tint) {
 @property(nonatomic) EyeElement element;
 @property(nonatomic,copy) NSString* text;
 @property(nonatomic) EyeTone tone; // The card's edge.
+// The desktop's own cards: what it says and how that looks, and whose badge stands over it.
+- (void)say:(NSString*)text as:(Desk)what;
+@property(nonatomic) BOOL tracked;
 // The pose band: its first lines, what matters, over the rest.
 - (void)showTitle:(NSString*)title rest:(NSString*)rest;
 // Nothing drawn, the element kept: the pose band while tracking works (row 1090). Nothing takes a touch (round 8: the
@@ -101,6 +104,10 @@ static UIImageView* eyeSymbol(UIImage* image,UIColor* tint) {
     UIView* _card[2];
     UIView* _rail[2];
     UILabel* _eyes[2];
+    UIView* _badge[2];
+    UIImageView *_sign[2],*_mark[2];
+    UILabel* _name[2];
+    UIActivityIndicatorView* _busy[2];
 }
 - (instancetype)initWithElement:(EyeElement)element covering:(BOOL)covering {
     self=[super initWithFrame:CGRectZero];if(!self)return nil;
@@ -111,14 +118,27 @@ static UIImageView* eyeSymbol(UIImage* image,UIColor* tint) {
         _rail[eye]=[[UIView alloc] init];_rail[eye].hidden=!band;[_card[eye] addSubview:_rail[eye]];
         // Round 11 (settled point 7): the band's text is never drawn under 12 points, the smallest the place pages allow; its sentences
         // are written to fit (the rig's menu pages check them at 12). Continuation 12: the end screen's line keeps the same floor.
-        _eyes[eye]=eyeLabel(band?12:15,element==EyeElement::PoseBand || element==EyeElement::EndKeys?12:7.5,0);
+        _eyes[eye]=eyeLabel(band?12:15,12,0);
         _eyes[eye].textAlignment=band?NSTextAlignmentNatural:NSTextAlignmentCenter;[self addSubview:_eyes[eye]];
+        if(!headed(element))continue;
+        UIColor* accent=FHViewerColor(look::Accent);
+        _badge[eye]=[[UIView alloc] init];FHRound(_badge[eye],FHViewerColor(look::Row),accent,1.5);[self addSubview:_badge[eye]];
+        _sign[eye]=eyeSymbol(nil,accent);[self addSubview:_sign[eye]];_name[eye]=eyeLabel(13,10,1);_name[eye].textColor=accent;[self addSubview:_name[eye]];
+        _mark[eye]=eyeSymbol(nil,accent);[self addSubview:_mark[eye]];
+        _busy[eye]=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_busy[eye].color=accent;_busy[eye].hidesWhenStopped=YES;[self addSubview:_busy[eye]];
     }
+    if(headed(element))self.tracked=NO;
     self.tone=EyeTone::Plain;
     return self;
 }
 - (void)setElement:(EyeElement)element {_element=element;[self setNeedsLayout];}
 - (void)setTone:(EyeTone)tone {_tone=tone;for(int eye=0;eye<2;++eye){FHRound(_card[eye],FHViewerColor(look::Card,0.95),toneColor(tone),1.5);_rail[eye].backgroundColor=toneColor(tone);}}
+- (void)setTracked:(BOOL)tracked {_tracked=tracked;for(int eye=0;eye<2;++eye){_sign[eye].image=[UIImage imageNamed:tracked?@"OrbitMark":@"FlatMark"];_name[eye].text=tracked?@"iStereoVR":@"Flat Headset";}}
+- (void)say:(NSString*)text as:(Desk)what {
+    const auto card=cardOf(what);self.tone=card.tone;self.text=text;const bool busy=card.mark==EyeMark::Busy;
+    UIImage* mark=busy?nil:FHSymbol(card.mark==EyeMark::Stopped?@"stop.fill":card.mark==EyeMark::Warning?@"exclamationmark.triangle.fill":@"xmark.octagon.fill");
+    for(int eye=0;eye<2;++eye){_mark[eye].image=mark;_mark[eye].tintColor=toneColor(card.tone);if(busy)[_busy[eye] startAnimating];else [_busy[eye] stopAnimating];}
+}
 - (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;[self bandChanged];}
 - (void)showTitle:(NSString*)title rest:(NSString*)rest {
     NSMutableAttributedString* all=[[NSMutableAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]}];
@@ -141,6 +161,9 @@ static UIImageView* eyeSymbol(UIImage* image,UIColor* tint) {
     for(int eye=0;eye<2;++eye) {
         placeCard(_card[eye],eyes[eye]);_eyes[eye].frame=frameOf(cardText(_element,eyes[eye]));
         _rail[eye].frame=CGRectMake(0,0,BandRail,eyes[eye].height);
+        if(!headed(_element))continue;
+        const auto head=cardHead(eyes[eye]);
+        placeCard(_badge[eye],head.badge);_sign[eye].frame=frameOf(head.sign);_name[eye].frame=frameOf(head.name);_mark[eye].frame=_busy[eye].frame=frameOf(head.mark);
     }
 }
 @end
@@ -383,7 +406,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)tellCodec:(NSString*)notice stays:(BOOL)stays {
     if(_toldCodec)return;_toldCodec=YES;
     SessionLog::shared().write(std::string("told the person: ")+(notice.UTF8String ?: ""));
-    _notice=[[FHEyePair alloc] initWithElement:EyeElement::CodecNotice covering:NO];_notice.text=notice;_notice.frame=self.view.bounds;
+    _notice=[[FHEyePair alloc] initWithElement:EyeElement::CodecNotice covering:NO];_notice.tracked=_pose!=nullptr;[_notice say:notice as:Desk::Notice];_notice.frame=self.view.bounds;
     _notice.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.view insertSubview:_notice belowSubview:_status];
     if(stays){if(self.onCodecNotice)self.onCodecNotice(notice);return;}
@@ -413,7 +436,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _started=std::chrono::steady_clock::now();_slots=dispatch_semaphore_create(2);
     _status=[[FHEyePair alloc] initWithElement:EyeElement::Status covering:YES];_status.frame=self.view.bounds;
     _status.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    _status.text=NSLocalizedString(@"waiting_picture",nil);
+    _status.tracked=_pose!=nullptr;[_status say:NSLocalizedString(@"waiting_picture",nil) as:Desk::Waiting];
     id<MTLDevice> device=MTLCreateSystemDefaultDevice();
     _metal=[[MTKView alloc] initWithFrame:self.view.bounds device:device];_metal.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     _metal.colorPixelFormat=MTLPixelFormatBGRA8Unorm;_metal.autoResizeDrawable=NO;_metal.opaque=YES;
@@ -421,11 +444,10 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     [self.view addSubview:_metal];[self.view addSubview:_status];
     if(_pose)[self addBand];
     _software=[UIButton buttonWithType:UIButtonTypeSystem];_software.hidden=YES;
-    [_software setTitle:NSLocalizedString(@"continue_software",nil) forState:UIControlStateNormal];
-    _software.titleLabel.numberOfLines=0;_software.titleLabel.textAlignment=NSTextAlignmentCenter;
+    _software.configuration=FHViewerButton(NSLocalizedString(@"continue_software",nil),YES);
     [_software addTarget:self action:@selector(chooseSoftware) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_software];
     _back=[UIButton buttonWithType:UIButtonTypeSystem];_back.hidden=YES;
-    [_back setTitle:NSLocalizedString(@"decoder_go_back",nil) forState:UIControlStateNormal];
+    _back.configuration=FHViewerButton(NSLocalizedString(@"decoder_go_back",nil),NO);
     [_back addTarget:self action:@selector(stopDesktop) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_back];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activityChanged) name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activityChanged) name:UIApplicationDidBecomeActiveNotification object:nil];
@@ -582,7 +604,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     [self stopObservingVolume];_endByKey=NO;
 }
 - (void)usePose:(std::shared_ptr<PoseLink>)pose menuKeys:(std::shared_ptr<osd::MessageKeys>)menuKeys {
-    _pose=std::move(pose);_messageKeys=std::move(menuKeys);if(self.isViewLoaded)[self addBand];[self activityChanged];
+    _pose=std::move(pose);_messageKeys=std::move(menuKeys);_status.tracked=YES;if(self.isViewLoaded)[self addBand];[self activityChanged];
 }
 // Row 1090: no text over the picture while tracking works; every other state is said (PoseBand). The menu recenters
 // (round 8). Kept before the view loads. Continuation 12, settled point 1: no pose state turns the menu off; while the
@@ -627,13 +649,13 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     if(!_offeringSoftware){++_presentationEpoch;_offeringSoftware=YES;}
     _texture=nil;_metal.hidden=YES;_metal.paused=YES;[self releaseIdle];_band.hidden=YES;
     _menu.suspend(osd::Cause::Question,"a question holds the screen");
-    _status.element=EyeElement::DecoderQuestion;_status.hidden=NO;_status.text=NSLocalizedString(@"hardware_decode_failed",nil);
+    _status.element=EyeElement::DecoderQuestion;_status.hidden=NO;[_status say:NSLocalizedString(@"hardware_decode_failed",nil) as:Desk::Question];
     _software.hidden=NO;_back.hidden=NO;
 }
 - (void)chooseSoftware {
     if(!_choice->useSoftware())return;
     ++_presentationEpoch;_offeringSoftware=NO;_software.hidden=YES;_back.hidden=YES;_band.hidden=NO;_menu.resume(osd::Cause::Question,menuClock());
-    _status.element=EyeElement::Status;_status.text=NSLocalizedString(@"software_decoding",nil);_started=std::chrono::steady_clock::now();
+    _status.element=EyeElement::Status;[_status say:NSLocalizedString(@"software_decoding",nil) as:Desk::Waiting];_started=std::chrono::steady_clock::now();
     _showedFrame=NO;_metal.hidden=NO;_metal.paused=NO;
     if(!_holdingIdle){_oldIdleDisabled=UIApplication.sharedApplication.idleTimerDisabled;UIApplication.sharedApplication.idleTimerDisabled=YES;_holdingIdle=YES;}
 }
@@ -643,10 +665,10 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 // 12, settled point 2: in the tracked mode the screen stays (it is not dismissed) and adds one line in both eyes, "Press a
 // volume button to go back."; the volume is read again and a press of either button does what Go back does (the menu's
 // end key, OsdMenu.hpp). The Flat Headset mode is as before.
-- (void)ended:(NSString*)text {
+- (void)ended:(NSString*)text as:(Desk)what {
     _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;
     [self endMenu:"the tracked session ended"];_menuPair.hidden=YES;
-    _status.element=EyeElement::Status;_status.hidden=NO;_status.text=text;_back.hidden=NO;_frames->close();[self activityChanged];
+    _status.element=EyeElement::Status;_status.hidden=NO;[_status say:text as:what];_back.hidden=NO;_frames->close();[self activityChanged];
     if(_volumeKeys && !_leaving) {
         if(!_endKeys) {
             _endKeys=[[FHEyePair alloc] initWithElement:EyeElement::EndKeys covering:NO];_endKeys.frame=self.view.bounds;
@@ -658,12 +680,12 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     }
 }
 - (void)failWithKey:(NSString*)key {
-    if(_failed)return;[self ended:NSLocalizedString(key,nil)];if(self.onStop)self.onStop();
+    if(_failed)return;[self ended:NSLocalizedString(key,nil) as:Desk::Failed];if(self.onStop)self.onStop();
 }
-- (void)showSessionStatus:(NSString*)status terminal:(BOOL)terminal {
+- (void)showSessionStatus:(NSString*)status terminal:(BOOL)terminal failed:(BOOL)failed {
     if(_failed)return;
-    if(terminal)[self ended:status];
-    else if(!_showedFrame && _choice->state()==DecoderChoice::State::Hardware)_status.text=NSLocalizedString(@"waiting_picture",nil);
+    if(terminal)[self ended:status as:failed?Desk::Failed:Desk::Stopped];
+    else if(!_showedFrame && _choice->state()==DecoderChoice::State::Hardware)[_status say:NSLocalizedString(@"waiting_picture",nil) as:Desk::Waiting];
 }
 - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView*)view {

@@ -14,3 +14,5 @@ void FHBar(UITableViewCell* cell,double done);
 void FHBusy(UITableViewCell* cell);
 // The one button at a page's foot.
 UIButtonConfiguration* FHFootButton(NSString* title,UIImage* image,BOOL stop);
+// A button on a black page of the viewer, worked by hand with the phone out of it. MAIN: the way on.
+UIButtonConfiguration* FHViewerButton(NSString* title,BOOL main);

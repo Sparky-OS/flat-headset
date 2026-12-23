@@ -205,8 +205,8 @@ inline bool desktopUnderWay(SessionStatus s) {
 }
 // What the screen does with a new status of the desktop session. TEXT: the status's own sentence, the failure's by its kind, or why HEVC
 // could not be used, which is offered again as a question. SAY: it becomes the status line. OPEN: the desktop's page opens. ENDS: on
-// that page the status is its last.
-struct SessionView { enum class Text { Status, Failure, Hevc } text=Text::Status;bool say=true,open=false,ends=true; };
+// that page the status is its last; FAILED: and it ended otherwise than by a stop.
+struct SessionView { enum class Text { Status, Failure, Hevc } text=Text::Status;bool say=true,open=false,ends=true,failed=false; };
 // How the screen stands, for what it draws (ComputersPage.hpp). LINK: one lives, with LINKED; MADE: that computer proved itself. LOOKING:
 // the last computer is looked for, or would be linked by itself. UNDERWAY: a desktop is asked for or shown.
 struct ComputersState { std::vector<LastComputer> computers;LastComputer linked;bool link=false,made=false,looking=false,underWay=false; };
@@ -336,7 +336,7 @@ public:
         const bool running=status==SessionStatus::Connecting || status==SessionStatus::Connected;
         if(status!=SessionStatus::Idle)desktop_=desktopUnderWay(status);
         const auto text=status!=SessionStatus::Failed?SessionView::Text::Status:hevc?SessionView::Text::Hevc:SessionView::Text::Failure;
-        return {text,!(refused_ && status==SessionStatus::Idle),running && pictures && !shown && onTop,!running};
+        return {text,!(refused_ && status==SessionStatus::Idle),running && pictures && !shown && onTop,!running,!desktopUnderWay(status) && status!=SessionStatus::Idle && status!=SessionStatus::Stopped};
     }
     // It could not begin (another link, if there is one, lives on), or it ended.
     void linkRefused(const std::string& id,LinkFailure kind){catchAgain_=false;failed(id,sayOf(kind),kind);}

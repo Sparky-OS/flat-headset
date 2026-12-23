@@ -411,7 +411,7 @@ private:
 - (void)viewWillDisappear:(BOOL)animated {[super viewWillDisappear:animated];_screen->covered(self.isBeingDismissed || self.isMovingFromParentViewController || self.navigationController.isBeingDismissed);}
 - (void)dealloc {[[NSNotificationCenter defaultCenter] removeObserver:self];[_browser stop];if(_run)_run->stop();}
 - (void)disconnect {
-    [_desktop showSessionStatus:NSLocalizedString(@"disconnected",nil) terminal:YES];
+    [_desktop showSessionStatus:NSLocalizedString(@"disconnected",nil) terminal:YES failed:NO];
     ++_generation;if(_run)_run->stop();_run.reset();[_browser stop];
     for(NSNetService* service in _services){service.delegate=nil;[service stop];}
     [_services removeAllObjects];_screen->closed();
@@ -584,7 +584,7 @@ private:
                         desktop.onCodecNotice=^(NSString* notice){FHComputersController* o=owner;if(o)o->_codecNotice=notice;};
                         [strong.navigationController pushViewController:desktop animated:NO];
                     }
-                    [strong->_desktop showSessionStatus:view.text==SessionView::Text::Status?sentence:failureMessage(sentence,code) terminal:view.ends];
+                    [strong->_desktop showSessionStatus:view.text==SessionView::Text::Status?sentence:failureMessage(sentence,code) terminal:view.ends failed:view.failed];
                     [strong offerCodecNotice];
                 });
             };
@@ -691,7 +691,7 @@ private:
             // A desktop's page is open only over a link that was made: it says what the status line does, and ends.
             dispatch_async(dispatch_get_main_queue(), ^{FHComputersController* strong=recipient;if(strong && strong->_generation==epoch && !task->canceled){
                 strong->_screen->linkFailed(peerId,refusal.kind,refusal.strangers);
-                [strong->_desktop showSessionStatus:failureMessage(strong->_sentence,strong->_code) terminal:YES];}});}
+                [strong->_desktop showSessionStatus:failureMessage(strong->_sentence,strong->_code) terminal:YES failed:YES];}});}
     }}).detach();
     _screen->linkBegan(peerId);
 }

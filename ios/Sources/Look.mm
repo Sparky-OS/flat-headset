@@ -70,3 +70,9 @@ UIButtonConfiguration* FHFootButton(NSString* title,UIImage* image,BOOL stop) {
     look.baseBackgroundColor=FHColor(stop?@"ErrorSurface":@"AccentColor");look.baseForegroundColor=FHColor(stop?@"ErrorText":@"OnAccent");
     return look;
 }
+UIButtonConfiguration* FHViewerButton(NSString* title,BOOL main) {
+    UIButtonConfiguration* look=main?[UIButtonConfiguration filledButtonConfiguration]:[UIButtonConfiguration grayButtonConfiguration];
+    look.title=title;look.cornerStyle=UIButtonConfigurationCornerStyleLarge;
+    look.baseBackgroundColor=FHViewerColor(main?flatheadset::look::Accent:flatheadset::look::Row);look.baseForegroundColor=FHViewerColor(main?flatheadset::look::OnAccent:flatheadset::look::Text);
+    return look;
+}

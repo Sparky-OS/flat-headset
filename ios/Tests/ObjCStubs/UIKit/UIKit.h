@@ -761,3 +761,12 @@ enum { UITextFieldViewModeWhileEditing = 1 };
 @interface UINavigationController (FHSheetSyntax)
 - (instancetype)initWithRootViewController:(UIViewController*)page;
 @end
+// Continuation 19, step 5: the desktop's own cards.
+@interface UIActivityIndicatorView (FHCardSyntax)
+@property(strong) UIColor* color;
+@property BOOL hidesWhenStopped;
+- (void)stopAnimating;
+@end
+@interface UIButton (FHCardSyntax)
+- (void)setTitleColor:(UIColor*)color forState:(NSUInteger)state;
+@end

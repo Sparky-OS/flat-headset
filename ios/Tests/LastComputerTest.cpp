@@ -427,6 +427,10 @@ int main() {
         Settings own;own.save(Desk);App app(own);app.open();app.found(Desk);app.answered(Desk);
         using T=SessionView::Text;
         auto v=app.session(SessionStatus::Connected,false,true,false,true);check(v.open && !v.ends && v.text==T::Status,"connected, with pictures: the desktop's page opens");
+        using S=SessionStatus;bool plain=true,failed=true;
+        for(const auto s:{S::Idle,S::Asking,S::Waiting,S::Permission,S::Starting,S::Connecting,S::Connected,S::Stopped})plain=plain && !app.session(s).failed;
+        for(const auto s:{S::Refused,S::Invalid,S::Certificate,S::Failed,S::Timeout,S::NoAnswer,S::Unavailable,S::Untrusted})failed=failed && app.session(s).failed && app.session(s).ends;
+        check(plain && failed,"a stop, a wait and a picture are no failure; every other end is one");
         check(!app.session(SessionStatus::Connected,false,false,false,true).open && !app.session(SessionStatus::Connected,false,true,true,true).open && !app.session(SessionStatus::Connected,false,true,false,false).open && !app.session(SessionStatus::Starting,false,true,false,true).open,"   not without pictures, not twice, not under another page, not before");
         v=app.session(SessionStatus::Failed,true);check(v.text==T::Hevc && v.ends && !v.open,"HEVC could not be used: its reason, and that is the page's last word");
         check(app.session(SessionStatus::Failed).text==T::Failure && app.session(SessionStatus::Stopped,true).text==T::Status,"   another failure by its kind; a stop as a stop");

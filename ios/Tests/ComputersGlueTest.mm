@@ -66,10 +66,10 @@ static int viewerMenus=0,codecMenus=0;static std::string viewerName="Viewer";sta
 + (void)chooseCodecFrom:(UIViewController*)p changed:(void (^)(void))c {++codecMenus;}
 @end
 // The desktop's page: what it was told.
-struct Page { int opened=0,left=0;std::string says;bool ended=false; };static Page desktopPage;
+struct Page { int opened=0,left=0;std::string says;bool ended=false,failed=false; };static Page desktopPage;
 @implementation FHDesktopController
 - (instancetype)initWithFrames:(std::shared_ptr<Frames>)f decoderChoice:(std::shared_ptr<DecoderChoice>)c viewer:(std::shared_ptr<const Viewer>)v headset:(std::shared_ptr<HeadsetVideo>)h catchSettings:(const CatchSettings&)s {++desktopPage.opened;return self;}
-- (void)showSessionStatus:(NSString*)s terminal:(BOOL)t {desktopPage.says=kit::str(s);desktopPage.ended=t;}
+- (void)showSessionStatus:(NSString*)s terminal:(BOOL)t failed:(BOOL)f {desktopPage.says=kit::str(s);desktopPage.ended=t;desktopPage.failed=f;}
 - (void)usePose:(std::shared_ptr<PoseLink>)p menuKeys:(std::shared_ptr<osd::MessageKeys>)k {}
 - (void)recenterCancelled {}
 - (void)showPoseState:(pose::State)s reason:(pose::Reason)r source:(uint16_t)o rate:(uint16_t)a {}
@@ -399,7 +399,7 @@ int main() {
     {   // The desktop: its page, its end, the app left with it.
         Computer computer(desk);computer.grants=true;desktopPage={};Phone p;p.pressCatch();p.found("a",deskId,"Studio",{computer.address});
         check(until([&]{return p.desktop();}) && desktopPage.opened==1 && !desktopPage.ended,"the computer gives the desktop: its page opens");
-        p.stop();check(until([&]{return desktopPage.ended;}) && has(desktopPage.says,"Desktop session stopped.") && computer.stops>0,"Stop: the computer is told, the page says it (got \""+desktopPage.says+"\")");
+        p.stop();check(until([&]{return desktopPage.ended;}) && !desktopPage.failed && has(desktopPage.says,"Desktop session stopped.") && computer.stops>0,"Stop: the computer is told, the page says it (got \""+desktopPage.says+"\")");
         p.uncover();check(p.alone() && has(p.status(),"Desktop session stopped."),"   back in the list: the same sentence"+got(p));
         const int before=computer.stops;desktopPage={};p.pressCatch();until([&]{return p.desktop();});@autoreleasepool {[p.screen viewWillDisappear:NO];}
         p.leave();check(desktopPage.left==1 && p.alone(),"the app is left with a desktop: its page is told and goes");
@@ -415,9 +415,9 @@ int main() {
         check(until([&]{return desktopPage.ended && has(desktopPage.says,"no HEVC decoder");}) && kit::question().empty(),"HEVC cannot be used: the page says why, nothing is asked over it (got \""+desktopPage.says+"\")");
         p.uncover();check(has(kit::question(),"no HEVC decoder"),"   back in the list: H.264 is offered with the reason (got \""+kit::question()+"\")");
         p.pressCatch();until([&]{return p.desktop();});fails(RdpSession::Failure::Unreachable);
-        check(until([&]{return desktopPage.ended && has(desktopPage.says,"could not open the connection") && has(desktopPage.says,"[ERRCONNECT_TEST]");}),"the desktop's service cannot be reached: its own sentence, with the name of the error (got \""+desktopPage.says+"\")");
+        check(until([&]{return desktopPage.ended && has(desktopPage.says,"could not open the connection") && has(desktopPage.says,"[ERRCONNECT_TEST]") && desktopPage.failed;}),"the desktop's service cannot be reached: its own sentence, with the name of the error (got \""+desktopPage.says+"\")");
         p.uncover();p.pressCatch();until([&]{return p.desktop() && !desktopPage.ended;});computer.drop();
-        check(until([&]{return desktopPage.ended;}) && has(desktopPage.says,"The desktop connection failed.") && p.the("failure").cell.title==desktopPage.says.substr(0,p.the("failure").cell.title.size()) && has(p.status(),"The desktop connection failed."),"the link is cut under a desktop: the desktop's failure, on the page and in the list (got \""+desktopPage.says+"\")");
+        check(until([&]{return desktopPage.ended;}) && desktopPage.failed && has(desktopPage.says,"The desktop connection failed.") && p.the("failure").cell.title==desktopPage.says.substr(0,p.the("failure").cell.title.size()) && has(p.status(),"The desktop connection failed."),"the link is cut under a desktop: the desktop's failure, on the page and in the list (got \""+desktopPage.says+"\")");
     }
     {   // The look's Computers page: the switch at its top, in Flat Headset and back.
         remember();Computer computer(desk);Phone p(LaunchTarget::None);

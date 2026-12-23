@@ -15,4 +15,17 @@ inline EyeTone toneOf(pose::StatusText text) {
     }
     return EyeTone::Failure;
 }
+// The cards that say how the desktop itself stands (approved drawings 10 to 12 and 17): the mode's badge, a mark, the sentence.
+enum class EyeMark { Busy, Stopped, Warning, Failure }; // Something goes on; it ended as asked; H.264 instead of HEVC; it failed.
+struct EyeCard { EyeTone tone=EyeTone::Plain;EyeMark mark=EyeMark::Busy; };
+enum class Desk { Waiting, Notice, Question, Stopped, Failed };
+inline EyeCard cardOf(Desk what) {
+    switch(what) {
+        case Desk::Waiting:break;
+        case Desk::Notice:return {EyeTone::Warning,EyeMark::Warning};
+        case Desk::Question: case Desk::Failed:return {EyeTone::Failure,EyeMark::Failure};
+        case Desk::Stopped:return {EyeTone::Plain,EyeMark::Stopped};
+    }
+    return {};
+}
 }

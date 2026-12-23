@@ -12,7 +12,8 @@
 // with the phone out of the viewer and are not part of the eyes' picture.
 @interface FHDesktopController : UIViewController
 - (instancetype)initWithFrames:(std::shared_ptr<flatheadset::Frames>)frames decoderChoice:(std::shared_ptr<flatheadset::DecoderChoice>)choice viewer:(std::shared_ptr<const flatheadset::Viewer>)viewer headset:(std::shared_ptr<flatheadset::HeadsetVideo>)headset catchSettings:(const flatheadset::CatchSettings&)settings;
-- (void)showSessionStatus:(NSString*)status terminal:(BOOL)terminal;
+// TERMINAL: the session ended; FAILED: otherwise than by a stop.
+- (void)showSessionStatus:(NSString*)status terminal:(BOOL)terminal failed:(BOOL)failed;
 // iStereoVR: the pose channel's link and the menu keys its computer sends (MENU_KEY, round 8), and the link's latest
 // state. The menu recenters; the band only says the state.
 - (void)usePose:(std::shared_ptr<flatheadset::PoseLink>)pose menuKeys:(std::shared_ptr<flatheadset::osd::MessageKeys>)menuKeys;
