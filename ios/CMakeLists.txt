@@ -137,6 +137,11 @@ add_executable(volume-watch-test Tests/VolumeWatchTest.cpp)
 target_compile_features(volume-watch-test PRIVATE cxx_std_17)
 target_compile_options(volume-watch-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME volume-watch COMMAND volume-watch-test)
+# Row 762i, continuation 21: the volume of each audio output, across the app's screens and its end (Sources/VolumeMemory.hpp).
+add_executable(volume-outputs-test Tests/VolumeOutputsTest.cpp)
+target_compile_features(volume-outputs-test PRIVATE cxx_std_17)
+target_compile_options(volume-outputs-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-outputs COMMAND volume-outputs-test)
 # Round 9: the press-or-hold rule over a table of iOS repeat timings (first delay and cadence), clicks and holds.
 add_executable(volume-timing-test Tests/VolumeTimingTest.cpp)
 target_compile_features(volume-timing-test PRIVATE cxx_std_17)

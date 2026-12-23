@@ -7,6 +7,18 @@
 #include <memory>
 using namespace flatheadset;
 namespace {
+void logLine(const std::string& line){SessionLog::shared().write(line);}
+// The audio output in use, as Apple names it (AVAudioSession currentRoute: its outputs' portType and UID); empty: none is named.
+std::string outputName() {
+    AVAudioSessionPortDescription* port=AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+    return port?std::string(port.portType.UTF8String)+"|"+port.UID.UTF8String:std::string();
+}
+// What outlives the desktop's screen (row 762i, continuation 21): for as long as the app runs, and the volumes not given back in its settings.
+osd::VolumeMemory& memory() {
+    static osd::VolumeMemory kept([NSUserDefaults.standardUserDefaults stringForKey:@"volume.kept"].UTF8String ?: "",[](const std::string& text){
+        [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:text.c_str()] forKey:@"volume.kept"];});
+    return kept;
+}
 // The context of the output volume's key-value observation (Apple: "You can observe changes to the value of this
 // property by using Key-value observing").
 void* VolumeContext=&VolumeContext;
@@ -29,6 +41,7 @@ public:
         return slider!=nil;
     }
     double read() override {return AVAudioSession.sharedInstance.outputVolume;}
+    std::string output() override {return outputName();}
 private:
     MPVolumeView* view_;
 };
@@ -53,6 +66,10 @@ public:
         if(![audio setActive:NO error:&error])SessionLog::shared().write("menu: the audio session did not end: "+said(error,"unknown"));
     }
     void readable(bool heard) override {told_(heard);}
+    // The screen may be gone by then, so nothing of it is held.
+    void lookLater(double seconds) override {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,static_cast<int64_t>(seconds*NSEC_PER_SEC)),dispatch_get_main_queue(),^{memory().look(outputName(),AVAudioSession.sharedInstance.outputVolume,logLine);});
+    }
 private:
     __unsafe_unretained FHVolumeWatch* to_; // It holds these ears; its dealloc ends the observation.
     void (^told_)(BOOL);bool heard_=false;
@@ -67,7 +84,7 @@ private:
     self=[super init];
     if(self) {
         _hands=std::make_unique<SystemVolume>(screen);_ears=std::make_unique<SystemEars>(self,readable);
-        _watch=std::make_unique<osd::VolumeWatch>(*menu,*_hands,*_ears,[](const std::string& line){SessionLog::shared().write(line);});
+        _watch=std::make_unique<osd::VolumeWatch>(*menu,*_hands,*_ears,logLine,&memory());
         NSNotificationCenter* center=[NSNotificationCenter defaultCenter];
         [center addObserver:self selector:@selector(becameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
         [center addObserver:self selector:@selector(resignedActive) name:UIApplicationWillResignActiveNotification object:nil];
@@ -80,6 +97,7 @@ private:
 - (osd::Front)front {return {static_cast<bool>(self.visible),UIApplication.sharedApplication.applicationState==UIApplicationStateActive};}
 - (BOOL)listening {return _watch->listening();}
 - (BOOL)kept {return _watch->kept();}
+- (double)raised {return _watch->raised();}
 - (void)opened {_watch->opened(osd::steadySeconds());}
 - (void)tick:(double)t {_watch->tick(t);}
 - (void)appLeft {_watch->appLeft();}

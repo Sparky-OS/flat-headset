@@ -167,6 +167,10 @@ public:
         if(paused_)return;
         paused_=true;say("volume: changes are not keys now ("+why+")");
     }
+    // The step the phone showed before this screen opened (VolumeMemory::step).
+    void know(double step){if(step>0)step_=step;}
+    // The touch going on was no touch, the audio output changed: its clicks on the brightness page are undone; start() drops the rest.
+    void takeBack(double t){if(active_ && clicks_)menu_.takeClicksBack(t);}
     // The volume moved to VOLUME by the app's own setting (VolumeKeeper.hpp): no key; what comes next is judged from there.
     void rebase(double volume){if(!known_)return;volume_=volume;update();}
     // The app keeps the volume (no end is reached, so no notice is due), or cannot (said once, then the notices stand).

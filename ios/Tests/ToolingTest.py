@@ -51,6 +51,25 @@ imported=set().union(*(re.findall(r'#import <(\w+)/',p.read_text()) for f in ('S
 missing=[sorted(imported-built-flags) for flags in linked if imported-built-flags]
 assert len(linked)==2 and not missing,f'imported and not linked: {missing}'
 print('PASS: every framework the sources import is linked in both configurations ('+', '.join(sorted(imported))+')')
+# Continuation 21, settled point 7: Desktop.mm runs in no test on Linux, so these are TEXT ROWS: each reads that a method of it still makes
+# its call to the volume, in order. What the call then does is run: volume-watch-test, volume-keeper-test and the volume's glue test.
+desktop=re.sub(r'//.*','',(ROOT/'Sources/Desktop.mm').read_text()) # A line put behind // calls nothing.
+def body(method):
+    parts=desktop.split('\n- (void)'+method);assert len(parts)==2,method;return parts[1].split('\n- (',1)[0]
+calls=[('the desktop opens: the volume is read','addBand {',['_volume.visible=_visible;','[_volume opened];']),
+       ('the app is left: his own volume back','appWasLeft',['_menu.giveBack("the app was left");','[_volume appLeft];']),
+       ("the menu's clock runs the volume's",'pollMenu',['[_volume tick:t];']),
+       ('the band is told whether the volume is kept, and where it was raised to','pollMenu',['_bandLabels->setVolumeKept(_volume.kept,_volume.raised);']),
+       ('the screen goes or its session ended: his own volume back','endMenu:',['_menu.suspend(osd::Cause::Ended,why);','[_volume closed:why];']),
+       ('the screen is the one shown','viewDidAppear:',['_visible=_volume.visible=YES;']),
+       ('the screen is no longer the one shown, then its volume is closed','viewWillDisappear:',['_visible=_volume.visible=NO;','[self endMenu:']),
+       ('the end screen hears the buttons, after the session closed the volume','ended:',['[self endMenu:','[_volume endScreen];'])]
+silent=[]
+for what,method,order in calls:
+    text=body(method);at=[text.find(c) for c in order]
+    if -1 in at or at!=sorted(at):silent.append(what);print(f'FAIL: text row, Desktop.mm {method.strip(chr(32)+chr(123))}: {what}: '+' then '.join(order))
+    else:print(f'PASS: text row, Desktop.mm {method.strip(chr(32)+chr(123))}: {what}')
+assert not silent,'Desktop.mm no longer calls the volume: '+', '.join(silent)
 # Continuation 19, the approved look: every text of it stands at 4.5:1 or more on what is under it, light and dark, from the asset
 # catalog itself (UIKit's own grounds: white and F2F2F7, 1C1C1E and black); and every colour, mark and in-viewer pair the sources
 # name is there.

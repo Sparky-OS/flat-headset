@@ -283,7 +283,8 @@ public:
     void setRecovery(pose::Recovery what) override {if(what==recovery_)return;recovery_=what;draw();}
     void setCancelled(bool said,bool alone) override {if(said==cancelled_ && alone==alone_)return;cancelled_=said;alone_=alone;draw();}
     void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
-    void setVolumeKept(bool kept){if(kept==kept_)return;kept_=kept;if(shown_)draw();}
+    // RAISED: where the volume stands if the app put it above his own (continuation 21, settled point 6); else 0.
+    void setVolumeKept(bool kept,double raised){const int percent=static_cast<int>(std::lround(raised*100));if(kept==kept_ && percent==raised_)return;kept_=kept;raised_=percent;if(shown_)draw();}
     void setMenu(const osd::View& view) {
         const bool says=osd::bandSaysVolume(view);
         if(view.notice==notice_ && says==says_)return;
@@ -293,6 +294,7 @@ private:
     NSString* volumeLine() const {
         if(!readable_)return FHText(@"osd_volume_unreadable");
         if(NSString* notice=noticeText(notice_))return notice;
+        if(raised_)return [NSString stringWithFormat:FHText(@"osd_volume_raised_band"),raised_];
         return kept_?FHText(@"osd_volume_kept_band"):FHText(@"osd_volume_band");
     }
     // The state (continuation 14, settled points 7 and 8, and continuation 15, points 2 and 7: followed by what brings head
@@ -310,7 +312,7 @@ private:
         [pair_ showTitle:state rest:rest];
     }
     __weak FHEyePair* pair_;
-    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,kept_=false,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;int raised_=0;bool shown_=false,readable_=true,kept_=false,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;
     osd::Notice notice_=osd::Notice::None;
 };
 // Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
@@ -494,7 +496,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     const double t=menuClock();
     _bandModel.tick(t);
     if(_messageKeys)_messageKeys->apply(_menu,t);
-    [_volume tick:t];_bandLabels->setVolumeKept(_volume.kept);
+    [_volume tick:t];_bandLabels->setVolumeKept(_volume.kept,_volume.raised);
     NSArray<GCController*>* controllers=GCController.controllers;
     if(_menuController && ![controllers containsObject:_menuController]){_menuKeys->cancel();_menuController=nil;SessionLog::shared().write("menu: the controller in use left; a key it held makes no press");}
     if(!_menuController)for(GCController* controller in controllers)if(controller.extendedGamepad.buttonMenu.pressed){_menuController=controller;break;}

@@ -37,9 +37,10 @@ void onTop(UINavigationController* n,UIViewController* c);
 void going(UIViewController* c,bool dismissed);
 void applicationActive(bool active);
 // The phone's sound: its volume, what the app asked iOS for, and Apple's volume control as the app drives it.
+// OUTPUT, ID: the audio output in use as iOS names it (empty: none).
 // HOLDS: the slider moves nothing (iOS did not take it). WITHOUT: the control has no slider.
 struct Sound { float volume=0.5f;std::string category;bool active=false,refusesCategory=false,refusesActive=false,holds=false,without=false;
-    int listeners=0,controls=0,strangers=0;double slider=-1;std::vector<unsigned long> events; }; // EVENTS: those sent after each value.
+    int listeners=0,controls=0,strangers=0;double slider=-1;std::vector<unsigned long> events;std::string output="Speaker",id="s"; }; // EVENTS: those sent after each value.
 Sound& sound();
 void volume(double to); // The phone's volume is TO now: a button, another output, or the app's own setting.
 }

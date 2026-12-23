@@ -44,6 +44,9 @@ struct Phone {
 };
 }
 int main() {
+    // What an earlier run of the app left stored: it ended while it kept 0.75 on the headphones for his full volume there.
+    [NSUserDefaults.standardUserDefaults setObject:@"Headphones|h\t1.000000\t0.750000\t0.750000\t0.020000\n" forKey:@"volume.kept"];
+    const auto stored=[]{return std::string([NSUserDefaults.standardUserDefaults stringForKey:@"volume.kept"].UTF8String ?: "");};
     char folder[]="/tmp/fh-volume-XXXXXX";if(!mkdtemp(folder))return 2;logFile=std::string(folder)+"/log.txt";SessionLog::shared().open(logFile);
     auto& s=kit::sound();constexpr unsigned long Both=UIControlEventValueChanged|UIControlEventTouchUpInside;
     {
@@ -56,13 +59,28 @@ int main() {
         [p.watch observeValueForKeyPath:@"outputVolume" ofObject:nil change:nil context:nullptr];check(s.strangers==1,"a change another part asked for: passed on, as Apple's page says");
         p.tell(UIApplicationWillResignActiveNotification);check(p.at(1.0) && s.listeners==1,"the app is not active: his own is back");
         kit::applicationActive(true);p.tell(UIApplicationDidBecomeActiveNotification);check(p.at(0.75) && s.listeners==1 && count("(the app is active again)")==1,"active again: kept from there, observed once");
-        s.volume=0.3f;p.tell(AVAudioSessionRouteChangeNotification,@{AVAudioSessionRouteChangeReasonKey:@2});check(count("(the audio route changed, reason 2)")==1 && p.watch.kept && p.at(0.3),"another audio route: read anew, with iOS's reason in the log");
+        s.volume=0.3f;s.output="BluetoothA2DPOutput";s.id="b";p.tell(AVAudioSessionRouteChangeNotification,@{AVAudioSessionRouteChangeReasonKey:@2});check(count("(the audio route changed, reason 2)")==1 && p.watch.kept && p.at(0.3) && count("the sound goes from Speaker to BluetoothA2DPOutput")==1,"another audio output: read anew, with iOS's reason and the output's kind in the log");
         p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeBegan))});check(!p.watch.kept && count("(an interruption ended)")==0,"an interruption begins: the volume is let go");
         kit::applicationActive(false);p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeEnded))});check(!p.watch.kept,"   it ends while the app is not active: not read");
         kit::applicationActive(true);p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeEnded))});check(p.watch.kept && count("(an interruption ended)")==1,"   it ends with the app active: read and kept");
         p.watch.visible=NO;p.tell(UIApplicationDidBecomeActiveNotification);check(count("(the app is active again)")==1,"the screen is not the one shown: not read");
         @autoreleasepool {[p.watch appLeft];}check(s.listeners==0 && !s.active && !p.watch.listening && p.at(0.3),"the app is left: his own is there, nothing is observed, the audio session ends");
         @autoreleasepool {p.watch=nil;}check(s.controls==0,"the volume is no longer watched: Apple's control goes with it");
+    }
+    {   // Continuation 21: which audio output is in use, what is stored, and what outlives the screen.
+        Phone p(0.75);s.output="Headphones";s.id="h";p.open();check(count("an earlier opening left 0.7500 here: his own is 1.0000, given back when he leaves")==1 && stored().find("Headphones|h\t1.000000")!=std::string::npos,"an earlier run of the app was ended with the headphones at 0.75: his own there is known from the app's settings");
+        @autoreleasepool {[p.watch appLeft];}check(p.at(1.0) && count("is back")==0,"   he leaves: given back, and not told as back before it was read");p.run(1.2);check(count("his own 1.0000 is back (Headphones)")==1 && stored().find("Headphones")==std::string::npos,"   read a second later, with nothing observed any more: told as back, and no longer stored");
+        check(count("|h")==0,"   the log names the output's kind, not its ID");
+    }
+    {
+        Phone p(0.0);p.open();check(p.watch.kept && std::fabs(p.watch.raised-0.25)<1e-9 && stored().find("Speaker|s\t0.000000\t0.2")!=std::string::npos,"a silent phone: raised to 0.25, for the band, and stored with the output's name");
+        s.output="Headphones";s.id="h";kit::volume(0.6);kit::turn();p.tell(AVAudioSessionRouteChangeNotification,@{AVAudioSessionRouteChangeReasonKey:@1});p.run(1);check(p.at(0.6) && p.watch.raised==0 && count("volume: a press of")==0,"   headphones at 0.6: nothing is raised there");
+        s.output="Speaker";s.id="s";kit::volume(0.25);kit::turn();p.tell(AVAudioSessionRouteChangeNotification,@{AVAudioSessionRouteChangeReasonKey:@2});p.run(1);@autoreleasepool {[p.watch appLeft];}p.run(1.2);check(p.at(0.0),"   back on the speaker and left: silent again (at "+std::to_string(s.volume)+")");
+        p.tell(AVAudioSessionRouteChangeNotification,@{AVAudioSessionRouteChangeReasonKey:@3});
+    }
+    {   // Apple does not say on which thread a change arrives: its time is when it was heard, not when the main thread came to it.
+        Phone p(0.5);p.open();const double heard=osd::steadySeconds();kit::volume(0.55);usleep(300000);kit::turn();const auto all=logged();const auto at=all.rfind("step up, ");const auto s1=at==std::string::npos?at:all.find("), at ",at)!=std::string::npos?all.find("), at ",at)+6:all.find(", at ",at)+5;
+        const double told=s1==std::string::npos?0:std::atof(all.c_str()+s1);check(std::fabs(told-heard)<0.1,"the main thread is 0.3 s late: the step has the time it was heard at (off by "+std::to_string(told-heard)+" s)");
     }
     {   // The end screen only reads the volume.
         Phone p(1.0);p.open();@autoreleasepool {p.menu.suspend(osd::Cause::Ended,"ended");p.menu.giveBack("ended");[p.watch closed:"the tracked session ended"];}

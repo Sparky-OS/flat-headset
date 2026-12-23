@@ -5,11 +5,21 @@
 // AVAudioSession (sharedInstance, setCategory:error:, setActive:error:, outputVolume), AVAudioSessionCategoryAmbient.
 using AVAudioSessionCategory = NSString*;
 extern AVAudioSessionCategory AVAudioSessionCategoryAmbient;
+// Round 21: the audio output in use (SDK names: AVAudioSession currentRoute, AVAudioSessionRouteDescription outputs,
+// AVAudioSessionPortDescription portType and UID).
+@interface AVAudioSessionPortDescription : NSObject
+@property(readonly) NSString* portType;
+@property(readonly) NSString* UID;
+@end
+@interface AVAudioSessionRouteDescription : NSObject
+@property(readonly) NSArray<AVAudioSessionPortDescription*>* outputs;
+@end
 @interface AVAudioSession : NSObject
 + (AVAudioSession*)sharedInstance;
 - (BOOL)setCategory:(AVAudioSessionCategory)category error:(NSError**)error;
 - (BOOL)setActive:(BOOL)active error:(NSError**)error;
 @property(readonly) float outputVolume;
+@property(readonly) AVAudioSessionRouteDescription* currentRoute;
 @end
 // Round 9: the volume is read again after an audio route change and an interruption (SDK names: NSNotification's userInfo,
 // AVAudioSessionRouteChangeNotification with AVAudioSessionRouteChangeReasonKey, AVAudioSessionInterruptionNotification

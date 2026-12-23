@@ -84,6 +84,7 @@ int main() {
     }
     {   // The buttons cannot be read.
         Phone p(0.5);p.refuses="no";p.open();check(!p.watch.listening() && !p.watch.kept() && p.told==std::vector<bool>{false} && p.count("menu: the volume buttons cannot be read: no")==1 && p.is(0.5),"iOS refuses the audio session: told, and logged with its reason; the volume is not touched");
+        const auto lines=p.log.size();p.value=0.3;p.watch.routeChanged(1,p.now);p.watch.routeChanged(3,p.now);p.run();check(p.log.size()==lines && p.is(0.3),"   an audio route change meanwhile: nothing is read, nothing is said");p.value=0.5;
         p.refuses.clear();p.watch.becameActive(Here,p.now);p.run();check(p.watch.kept() && p.told==std::vector<bool>({false,true}),"   the next time it does not: heard, kept, and told");
         p.watch.changed(0.9,p.now);p.watch.appLeft();p.watch.changed(0.2,p.now);check(p.watch.keeper().own()!=0.2,"   a change that arrives after it was let go changes nothing");
     }

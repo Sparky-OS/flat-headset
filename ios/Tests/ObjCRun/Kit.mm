@@ -299,7 +299,7 @@ const CGRect CGRectZero{};
 @property(strong) UIColor* tintColor;
 @end
 @implementation UIView {CALayer* _layer;}
-- (instancetype)initWithFrame:(CGRect)f {self.frame=f;self.bounds=CGRectMake(0,0,f.size.width,f.size.height);return self;}
+- (instancetype)initWithFrame:(CGRect)f {self.frame=f;self.bounds=CGRectMake(0,0,f.size.width,f.size.height);self.userInteractionEnabled=YES;return self;} // Apple: "The default value of this property is true."
 - (void)addSubview:(UIView*)v {if(!_in)_in=[NSMutableArray new];[_in addObject:v];v->_on=self;}
 - (void)removeFromSuperview {[_on->_in removeObject:self];_on=nil;}
 - (UIWindow*)window {UIView* on=_on;return _shownIn ?: on.window;}
@@ -527,11 +527,19 @@ static std::vector<UIAlertAction*> asked;
 NSKeyValueChangeKey NSKeyValueChangeNewKey=@"new";AVAudioSessionCategory AVAudioSessionCategoryAmbient=@"ambient";
 NSString* AVAudioSessionRouteChangeNotification=@"route";NSString* AVAudioSessionRouteChangeReasonKey=@"reason";
 NSString* AVAudioSessionInterruptionNotification=@"interruption";NSString* AVAudioSessionInterruptionTypeKey=@"type";
+@implementation AVAudioSessionPortDescription
+- (NSString*)portType {return ns(kit::sound().output);}
+- (NSString*)UID {return ns(kit::sound().id);}
+@end
+@implementation AVAudioSessionRouteDescription
+- (NSArray<AVAudioSessionPortDescription*>*)outputs {return kit::sound().output.empty()?@[]:@[[AVAudioSessionPortDescription new]];}
+@end
 @implementation AVAudioSession
 + (AVAudioSession*)sharedInstance {static AVAudioSession* a=[AVAudioSession new];return a;}
 - (BOOL)setCategory:(AVAudioSessionCategory)c error:(NSError**)e {if(kit::sound().refusesCategory){*e=[NSError new];return NO;}kit::sound().category=str(c);return YES;}
 - (BOOL)setActive:(BOOL)a error:(NSError**)e {if(kit::sound().refusesActive){*e=[NSError new];return NO;}kit::sound().active=a;return YES;}
 - (float)outputVolume {return kit::sound().volume;}
+- (AVAudioSessionRouteDescription*)currentRoute {return [AVAudioSessionRouteDescription new];}
 @end
 @implementation UISlider
 - (void)setValue:(float)v animated:(BOOL)a {kit::sound().slider=v;}

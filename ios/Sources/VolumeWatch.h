@@ -10,6 +10,7 @@
 @property(nonatomic) BOOL visible;           // The desktop's screen is the one shown.
 @property(nonatomic,readonly) BOOL listening; // The buttons are heard.
 @property(nonatomic,readonly) BOOL kept;      // The volume is set back after each press.
+@property(nonatomic,readonly) double raised;  // Where the volume stands if the app put it above his own; else 0.
 - (void)opened;
 - (void)tick:(double)t;
 - (void)appLeft;

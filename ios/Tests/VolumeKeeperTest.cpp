@@ -25,12 +25,12 @@ struct Fake : Screen {
 struct Kind { bool snaps=false,rounds=false;double lag=0.02,delivery=0.01;const char* name="keeps a set value, a press adds"; };
 struct Phone : VolumeHands {
     Fake screen;Menu menu;std::vector<std::string> log;Kind way;
-    double value,step=0.05,now=0;bool control=true,takes=true,shown=true,together=false;int sets=0;
+    double value,step=0.05,now=0;bool control=true,takes=true,shown=true,together=false;int sets=0,skips=0;
     VolumeKeys keys;VolumeKeeper keeper;
     struct Later { double at,value; };std::deque<Later> settings,deliveries;std::vector<double> asked;
     Phone(double own,Kind w):menu(),way(w),value(own),keys(menu,[this](const std::string& l){log.push_back(l);}),keeper(keys,*this,[this](const std::string& l){log.push_back(l);}) {menu.attach(&screen);}
     bool ready() override {return shown;}
-    bool set(double v) override {if(!control)return false;++sets;asked.push_back(v);if(takes)settings.push_back({now+way.lag,v});return true;}
+    bool set(double v) override {if(!control)return false;++sets;asked.push_back(v);if(skips>0)--skips;else if(takes)settings.push_back({now+way.lag,v});return true;}
     double read() override {return value;}
     void open(){keeper.start(value,now,"the desktop screen opened",true);run(0.5);}
     void become(double v) {
@@ -258,6 +258,27 @@ int main() {
         Phone q(0.9,Kind{});q.shown=false;q.open();q.run(2);check(q.keeper.kept() && q.sets==0,"the screen is not up yet: nothing is asked, nothing has failed");q.shown=true;q.run(0.5);check(q.value<0.81,"   it is up: kept");
         // While it is kept no notice of an end shows, whatever a slow setting lets the volume reach.
         Kind w;w.lag=0.099;w.delivery=0.001;Phone r(0.9,w);r.open();r.press(1);r.press(-1);r.hold(1,2.0,0.2);bool any=false;for(const auto n:r.screen.notices)any=any || n!=Notice::None;check(!any,"kept: no notice shows, through a hold of two seconds");
+    }
+    {   // Continuation 21, settled point 7: a row for each line the second reader took away with every row green. SKIPS: settings iOS drops.
+        Kind rounding;rounding.snaps=rounding.rounds=true;
+        {   Phone p(0.45,Kind{});p.open();p.press(1,0.032);const double echo=p.value;p.button(1);const double there=p.value;p.keeper.start(there,p.now,"the session ended",false);
+            p.keeper.changed(echo,p.now-0.002);p.deliveries.clear();p.button(-1);p.run(1.2);check(std::fabs(echo-0.45)<0.001 && p.count("is the app's own setting")>=2 && p.count("volume: step down, ")==1,"the echo of a setting from before the last reading: the next press is counted from the reading");
+        }
+        {   Phone p(0.45,Kind{});p.open();p.keeper.changed(0.95,p.now-5);p.run(0.5);p.keeper.giveBack("left");p.run(0.5);check(std::fabs(p.value-0.45)<1e-9 && p.keeper.own()==0.45,"a change from before the last reading is not his volume, however far it is");}
+        {   Phone p(0.96,rounding);p.open();p.skips=9;for(int k=0;k<9 && p.value<0.949;++k)p.press(1,0.05);p.skips=2;p.run(3);
+            check(std::fabs(p.value-0.95)<1e-9 && !p.keeper.kept() && p.count("is given back")==1 && p.count("is not seen to be back")==0,"it cannot be kept, and his presses had put it on the step next to his own already: nothing says that it may have changed");
+        }
+        {   Phone p(0.96,rounding);p.open();const double kept=p.value;p.skips=2;p.press(-1,2.0);
+            check(kept<0.8 && !p.keeper.kept() && std::fabs(p.value-0.95)<1e-9 && p.count("is not seen to be back")==0 && p.keys.notice()==Notice::NotKept,"it cannot be kept, a phone that rounds, his own between two of its steps: the step next to it is his own back, and nothing says that it may have changed");
+        }
+        {   Phone p(0.5,Kind{});p.takes=false;p.open();p.press(1);check(!p.keeper.kept(),"the phone took no setting");p.takes=true;p.keeper.giveBack("left");p.run(0.5);check(std::fabs(p.value-0.55)<1e-9,"   where his press put it is his own: left so");}
+        {   Phone p(0.45,rounding);p.open();p.skips=2;p.press(-1,0.2);p.become(0.7);p.run(0.6);const int first=p.count("not set: ");p.skips=1;p.press(1);
+            check(first==1 && p.count("not set: ")==2 && p.keeper.kept(),"a setting dropped, one that stands where it was asked, one dropped: not twice in a row, so still kept");
+        }
+        {   Phone p(0.45,Kind{});p.open();p.skips=2;p.button(1);while(!p.count("not set: ") && p.now<3)p.run(0.001);const int first=p.count("not set: ");p.skips=1;p.keeper.start(p.value,p.now,"an interruption ended",true);p.run(1);
+            check(first==1 && p.count("not set: ")==2 && p.keeper.kept(),"a setting dropped before the volume is read again and one after it: still kept");
+        }
+        {   Kind w;w.lag=0.1;Phone p(1.0,w);p.open();p.keeper.giveBack("an interruption began");p.run(0.02);p.become(0.4);p.run(1);check(std::fabs(p.value-0.4)<1e-9,"he sets another volume while his own is on its way back: his later one stays (at "+std::to_string(p.value)+")");}
     }
     // Rule 6: the figures, written out (his logs: 99 steps in 3.290 s; held on at least 0.260 s and at most 0.317 s after the bar).
     check(std::fabs(MeasuredStepTime-3.290/99)<0.0005,"the time of a step is his phone's: 33 ms");

@@ -155,6 +155,7 @@
 "osd_brightness_level" = "Brightness %@%%";
 "osd_volume_band" = "Volume buttons open the menu. Each press also changes the phone’s volume.";
 "osd_volume_kept_band" = "Volume buttons open the menu. Your volume comes back when you leave.";
+"osd_volume_raised_band" = "Volume buttons open the menu. The phone’s volume is set to %d%% while the desktop is open, so both buttons can be read. Your own volume comes back when you leave.";
 "osd_volume_not_kept" = "The phone’s volume cannot be kept: at full or at zero volume a button may not be seen.";
 "osd_volume_not_kept_moved" = "The phone’s volume cannot be kept, and it may have changed: at full or at zero volume a button may not be seen.";
 "osd_volume_unreadable" = "The phone’s volume cannot be read now, so the volume buttons cannot open the menu.";

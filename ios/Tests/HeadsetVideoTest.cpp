@@ -269,6 +269,7 @@ void rules() {
         }
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake(false));confirm(v);v.connected(1000);v.receive(offer.data(),offer.size(),reply);
         check(v.tell(1500,reason)==Tell::AutomaticDeclined && reason.find("refused to open")!=std::string::npos && v.tell(9000,reason)==Tell::Nothing,"Automatic, an offer that cannot be decoded: told once, with the reason, and not a missing offer after it");
+        check(!HeadsetVideo::stays(Tell::AutomaticDeclined) && !HeadsetVideo::stays(Tell::AutomaticNoOffer) && !HeadsetVideo::stays(Tell::Nothing),"   and it is not asked again after going back: only HEVC chosen and not offered is");
         auto more=std::make_shared<Frames>(W,H);HeadsetVideo good(HeadsetVideo::Codec::Automatic,more,W,H,fake());confirm(good);good.connected(1000);good.receive(offer.data(),offer.size(),reply);check(good.tell(9000,reason)==Tell::Nothing,"Automatic with HEVC streaming: nothing is told");
     }
     {   // HEVC chosen keeps its built behaviour: a decoder that cannot open ends the session with its reason.
