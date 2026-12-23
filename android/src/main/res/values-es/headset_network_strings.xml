@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="headset_link_automatic">Automático · elegir al conectar</string>
+    <string name="headset_show_link_status">Mostrar el estado de la conexión en ambos ojos</string>
+    <string name="headset_wifi_status">%1$s · %2$s (%3$d MHz) · Envío/Recepción %4$s/%5$s Mbit/s · %6$s dBm</string>
+    <string name="headset_wifi_unavailable">Detalles de Wi-Fi no disponibles (conexión por cable o desconocida)</string>
+    <string name="headset_link_current">Conexión: %1$s</string>
+    <string name="headset_auto_next">Próxima conexión: %1$s · %2$s</string>
+    <string name="headset_auto_unknown">conexión desconocida; mantener Nativa</string>
+    <string name="headset_auto_phy">velocidad Wi-Fi anunciada; no es ancho de banda medido</string>
+    <string name="headset_auto_limited">Wi-Fi limitado; conservar el detalle horizontal del texto</string>
+    <string name="headset_auto_measured">menor retardo de dibujo e intervalo entre fotogramas medidos</string>
+</resources>
