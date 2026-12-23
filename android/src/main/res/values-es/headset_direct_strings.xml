@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_transport_title">Conexión</string>
+    <string name="headset_transport_network">Red actual / anclaje de red por USB</string>
+    <string name="headset_transport_direct">Wi-Fi directo al ordenador</string>
+    <string name="headset_direct_creating">Iniciando Wi-Fi directo…</string>
+    <string name="headset_direct_waiting">En el ordenador, abra Throw por Wi-Fi directo, busque y seleccione este teléfono. Acepte la conexión en el teléfono y después apruebe Throw en el ordenador.</string>
+    <string name="headset_direct_unavailable">El Wi-Fi directo no está disponible. Compruebe que el Wi-Fi esté activado o use la red actual.</string>
+    <string name="headset_direct_permission">El Wi-Fi directo necesita el permiso de dispositivos Wi-Fi cercanos (permiso de ubicación en versiones anteriores de Android).</string>
+    <string name="headset_direct_busy">Hay otra sesión de Wi-Fi Direct activa o iniciándose. Deténgala antes de iniciar esta conexión.</string>
+    <string name="headset_direct_timeout">El Wi-Fi directo no llegó a estar listo. Compruebe el Wi-Fi y vuelva a intentarlo.</string>
+    <string name="headset_direct_lost">La conexión Wi-Fi directa terminó. Inicie de nuevo para volver a conectarse.</string>
+    <string name="headset_direct_status">Wi-Fi directo · mediciones de la conexión no disponibles</string>
+    <string name="headset_direct_connected">Wi-Fi directo conectado. Apruebe este teléfono en Throw en el ordenador y después elija qué compartir.</string>
+</resources>

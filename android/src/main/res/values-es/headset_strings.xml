@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
+<resources>
+    <string name="headset_title">Flat Headset</string>
+    <string name="headset_discovery_description">Conecte este teléfono y su ordenador a la misma red Wi-Fi, al punto de acceso del ordenador o mediante anclaje de red por USB. Prepárese aquí y después apruebe Throw (lanzar) en el ordenador. El sonido y la entrada se quedan en el ordenador; las teclas de volumen del teléfono ajustan el brillo.</string>
+    <string name="headset_wait_for_computer">Prepararse para Throw</string>
+    <string name="headset_waiting">Listo para Throw. Apruebe este visor en su ordenador.</string>
+    <string name="headset_stop">Detener Throw</string>
+    <string name="headset_upnp_android_version">La detección independiente requiere Android 7 o posterior. El receptor RDP vinculado sigue disponible.</string>
+    <string name="headset_discovery_failed">No se pudo iniciar la detección en esta red. Compruebe la conexión y vuelva a intentarlo.</string>
+    <string name="headset_scan_viewer">Escanear el código QR del visor</string>
+    <string name="headset_profile_default">Perfil de lentes: predeterminado de Cardboard</string>
+    <string name="headset_profile_saved">Perfil de lentes: visor guardado</string>
+    <string name="headset_correction_title">Corrección de lentes</string>
+    <string name="headset_correction_off">Sin corrección</string>
+    <string name="headset_correction_fitted">Shinecon ajustado (D)</string>
+    <string name="headset_correction_profile">Perfil QR del visor</string>
+    <string name="headset_correction_hint">La opción ajustada corresponde a la prueba de visualización D. Mantenga la misma colocación del teléfono, separación de las lentes y enfoque. Use una película o transmisión normal, sin corrección.</string>
+    <string name="headset_link_title">Tamaño de imagen de Throw</string>
+    <string name="headset_link_sbs720">Preajuste de lectura 720p: lado a lado completo</string>
+    <string name="headset_link_tb720">Medio arriba y abajo: conserva el detalle horizontal</string>
+    <string name="headset_link_native">Resolución nativa del panel (predeterminada actual)</string>
+    <string name="headset_link_hint">720p es el preajuste de lectura: un escritorio aparte de 1280×720 muestra el texto más grande que un escritorio Full HD ajustado. Cambiar solo el formato de transmisión no amplía el texto de la pantalla duplicada. Los formatos a la mitad envían 1280×720 y el teléfono recompone la imagen de ambos ojos, sacrificando detalle a cambio de menos píxeles. Estas opciones usan H.264 y necesitan los componentes actualizados en el ordenador. Nativa mantiene HEVC como opción. Pulse «Detener Throw» antes de cambiar esta opción.</string>
+    <string name="headset_link_halfsbs720">Medio lado a lado: conserva el detalle vertical</string>
+    <string name="headset_link_fulltb720">Arriba y abajo completo 720p · detalle completo, fotograma alto (1280×1440)</string>
+</resources>
