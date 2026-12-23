@@ -31,6 +31,7 @@ Network& network();
 NSNetService* service(const std::string& name,const std::string& id,const std::string& peerName,const std::vector<std::string>& addresses);
 bool resolving(NSNetService* s); // It was asked for its addresses.
 std::string& question();         // What the last alert asked.
+void answer(const std::string& button); // The person presses that button of it.
 void show(UIViewController* c,UIWindow* window);  // Its view in WINDOW, or in none.
 void onTop(UINavigationController* n,UIViewController* c);
 void going(UIViewController* c,bool dismissed);

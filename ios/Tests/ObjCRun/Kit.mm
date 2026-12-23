@@ -81,6 +81,8 @@ using namespace kit;
 + (instancetype)dataWithContentsOfFile:(NSString*)path {
     std::ifstream f(str(path),std::ios::binary);if(!f)return nil;std::stringstream s;s<<f.rdbuf();const std::string v=s.str();return [NSData dataWithBytes:v.data() length:v.size()];
 }
++ (instancetype)dataWithContentsOfFile:(NSString*)p options:(NSUInteger)o error:(NSError**)e {NSData* d=[self dataWithContentsOfFile:p];if(!d && e)*e=[NSError new];return d;}
+- (BOOL)writeToFile:(NSString*)p options:(NSUInteger)o error:(NSError**)e {std::ofstream f(str(p),std::ios::binary);f<<_d;f.close();if(!f && e)*e=[NSError new];return static_cast<bool>(f);}
 - (NSUInteger)length {return _d.size();}
 - (const void*)bytes {return _d.data();}
 @end
@@ -89,6 +91,10 @@ using namespace kit;
 @implementation NSNumber
 + (instancetype)numberWithBool:(BOOL)v {NSNumber* n=[NSNumber new];n->_v=v;return n;}
 + (NSNumber*)numberWithInt:(int)v {NSNumber* n=[NSNumber new];n->_v=v;return n;}
++ (NSNumber*)numberWithLongLong:(long long)v {NSNumber* n=[NSNumber new];n->_v=static_cast<double>(v);return n;}
++ (NSNumber*)numberWithUnsignedLong:(unsigned long)v {return [self numberWithLongLong:static_cast<long long>(v)];}
+- (unsigned long long)unsignedLongLongValue {return static_cast<unsigned long long>(_v);}
+- (const char*)UTF8String {thread_local std::string t;t=std::to_string(static_cast<long long>(_v));return t.c_str();}
 - (double)doubleValue {return _v;}
 - (int)intValue {return static_cast<int>(_v);}
 @end
@@ -98,6 +104,7 @@ using namespace kit;
 + (instancetype)array {return [self new];}
 + (instancetype)arrayWithObjects:(const id[])o count:(NSUInteger)n {NSArray* a=[self new];for(NSUInteger i=0;i<n;++i)a->_all.push_back(o[i]);return a;}
 - (NSUInteger)count {return _all.size();}
+- (NSString*)componentsJoinedByString:(NSString*)s {std::string all;for(id x:_all)all+=(all.empty()?"":str(s))+str(x);return ns(all);}
 - (id)firstObject {return _all.empty()?nil:_all.front();}
 - (id)lastObject {return _all.empty()?nil:_all.back();}
 - (id)objectAtIndexedSubscript:(NSUInteger)i {if(i>=_all.size()){std::fprintf(stderr,"beyond the list's end\n");std::abort();}return _all[i];}
@@ -188,6 +195,7 @@ static std::vector<Observer> observers;
 + (instancetype)defaultCenter {static NSNotificationCenter* c=[NSNotificationCenter new];return c;}
 - (void)addObserver:(id)o selector:(SEL)s name:(NSString*)n object:(id)x {observers.push_back({o,s,str(n)});}
 - (void)removeObserver:(id)o {}
+- (void)postNotificationName:(NSString*)n object:(id)x {kit::notify(n);}
 @end
 extern "C" void objc_msgSend(void);
 static void send(id to,SEL s,id with){if(to)reinterpret_cast<void (*)(id,SEL,id)>(objc_msgSend)(to,s,with);}
@@ -198,6 +206,11 @@ NSString* const NSNetServicesErrorCode=@"NSNetServicesErrorCode";
 + (NSUserDefaults*)standardUserDefaults {static NSUserDefaults* d=[NSUserDefaults new];return d;}
 - (NSString*)stringForKey:(NSString*)k {const auto i=_all.find(str(k));return i==_all.end()?nil:ns(i->second);}
 - (void)setObject:(id)v forKey:(NSString*)k {_all[str(k)]=str(v);}
+- (id)objectForKey:(NSString*)k {return [self stringForKey:k];}
+- (void)setInteger:(NSInteger)v forKey:(NSString*)k {_all[str(k)]=std::to_string(v);}
+- (NSInteger)integerForKey:(NSString*)k {return std::atoi(_all[str(k)].c_str());}
+- (void)setBool:(BOOL)v forKey:(NSString*)k {[self setInteger:v forKey:k];}
+- (BOOL)boolForKey:(NSString*)k {return [self integerForKey:k]!=0;}
 - (void)removeObjectForKey:(NSString*)k {_all.erase(str(k));}
 @end
 // The English table of the app, as the phone shows it to a person whose language is English.
@@ -210,6 +223,7 @@ static std::map<std::string,std::string>& table() {
         return all;}();
     return t;
 }
+void NSLog(NSString*,...){}
 NSString* NSLocalizedString(NSString* k,NSString*){const auto i=table().find(str(k));return i==table().end()?k:ns(i->second);}
 @implementation NSBundle
 + (NSBundle*)mainBundle {static NSBundle* b=[NSBundle new];return b;}
@@ -217,9 +231,17 @@ NSString* NSLocalizedString(NSString* k,NSString*){const auto i=table().find(str
 - (NSString*)pathForResource:(NSString*)n ofType:(NSString*)t {return nil;}
 + (instancetype)bundleWithPath:(NSString*)p {return nil;}
 @end
+NSString* const NSFileType=@"type";NSString* const NSFileTypeDirectory=@"folder";NSString* const NSFileTypeRegular=@"file";NSString* const NSFileSize=@"size";
+@implementation NSError
+- (NSString*)localizedDescription {return @"it could not be done";}
+@end
 @implementation NSFileManager
 + (NSFileManager*)defaultManager {static NSFileManager* m=[NSFileManager new];return m;}
 - (BOOL)fileExistsAtPath:(NSString*)p {struct stat s{};return stat(str(p).c_str(),&s)==0;}
+- (NSDictionary*)attributesOfItemAtPath:(NSString*)p error:(NSError**)e {
+    struct stat s{};if(stat(str(p).c_str(),&s)!=0){if(e)*e=[NSError new];return nil;}
+    return @{NSFileType:S_ISDIR(s.st_mode)?NSFileTypeDirectory:NSFileTypeRegular,NSFileSize:[NSNumber numberWithInt:static_cast<int>(s.st_size)]};
+}
 @end
 NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger,NSUInteger,BOOL){const char* d=std::getenv("FH_DOCUMENTS");return d?@[ns(d)]:@[];}
 @implementation NSDate
@@ -292,9 +314,10 @@ const CGRect CGRectZero{};
 + (UIColor*)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {return [self colorNamed:@"mixed"];}
 - (void*)CGColor {return nullptr;}
 @end
-UIFontTextStyle const UIFontTextStyleHeadline=@"headline";UIFontTextStyle const UIFontTextStyleSubheadline=@"subheadline";
+UIFontTextStyle const UIFontTextStyleBody=@"body";UIFontTextStyle const UIFontTextStyleHeadline=@"headline";UIFontTextStyle const UIFontTextStyleSubheadline=@"subheadline";
 @implementation UIFont
 + (UIFont*)preferredFontForTextStyle:(UIFontTextStyle)s {return [UIFont new];}
+- (CGFloat)lineHeight {return 20;}
 @end
 @interface UIImage () {@public std::string _name;}
 @end
@@ -377,6 +400,7 @@ static bool applicationIsActive=true;
 const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 @interface UINavigationItem ()
 @property(strong) UIBarButtonItem* rightBarButtonItem;
+@property(copy) NSString* backButtonTitle;
 @end
 @implementation UINavigationItem
 @end
@@ -387,11 +411,12 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 - (instancetype)initWithTitle:(NSString*)s style:(NSInteger)y target:(id)t action:(SEL)a {self.title=s;_target=t;_action=a;return self;}
 @end
 @interface UIViewController ()
+@property(weak) UIViewController* over; // The one it was presented from.
 @property(readwrite,strong) UINavigationController* navigationController; // Let go when the test closes the screen.
 @property(readwrite,strong) UIViewController* presentedViewController;
 @property(readwrite) BOOL isBeingDismissed;
 @end
-@implementation UIViewController {UIView* _v;UINavigationItem* _item;}
+@implementation UIViewController {UIView* _v;UINavigationItem* _item;UISheetPresentationController* _sheet;}
 - (instancetype)initWithNibName:(NSString*)n bundle:(id)b {return self;}
 - (void)setView:(UIView*)v {_v=v;}
 - (void)viewDidLayoutSubviews {}
@@ -403,8 +428,13 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 - (void)viewDidAppear:(BOOL)a {}
 - (void)viewWillDisappear:(BOOL)a {}
 - (BOOL)isMovingFromParentViewController {return NO;}
-- (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=nil;if(c)c();}
-- (void)presentViewController:(UIViewController*)v animated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=v;}
+// As UIKit: it takes away what this page presented, or else the sheet this page is in.
+- (void)dismissViewControllerAnimated:(BOOL)a completion:(void (^)(void))c {
+    UIViewController* from=self.presentedViewController?self:self.over ?: self.navigationController.over;
+    from.presentedViewController=nil;if(c)c();
+}
+- (UISheetPresentationController*)sheetPresentationController {if(!_sheet)_sheet=[UISheetPresentationController new];return _sheet;}
+- (void)presentViewController:(UIViewController*)v animated:(BOOL)a completion:(void (^)(void))c {self.presentedViewController=v;v.over=self;}
 @end
 @implementation UINavigationBar
 @end
@@ -414,12 +444,29 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 @implementation UINavigationController {NSMutableArray* _stack;UINavigationBar* _bar;}
 - (UINavigationBar*)navigationBar {if(!_bar)_bar=[UINavigationBar new];return _bar;}
 - (void)setViewControllers:(NSArray<UIViewController*>*)all {_stack=[NSMutableArray new];for(UIViewController* c in all)[self pushViewController:c animated:NO];}
+- (instancetype)initWithRootViewController:(UIViewController*)c {[self pushViewController:c animated:NO];return self;}
+- (UIViewController*)popViewControllerAnimated:(BOOL)a {[_stack removeObject:_stack.lastObject];return nil;}
 - (NSArray<UIViewController*>*)viewControllers {return _stack;}
 - (UIViewController*)topViewController {return _stack.lastObject;}
 - (void)pushViewController:(UIViewController*)c animated:(BOOL)a {if(!_stack)_stack=[NSMutableArray new];c.navigationController=self;[_stack addObject:c];}
 - (NSArray*)popToViewController:(UIViewController*)c animated:(BOOL)a {while(_stack.count && _stack.lastObject!=c)[_stack removeObject:_stack.lastObject];return @[];}
 @end
+@implementation UISheetPresentationControllerDetent
++ (UISheetPresentationControllerDetent*)mediumDetent {return [self new];}
++ (UISheetPresentationControllerDetent*)largeDetent {return [self new];}
+@end
+@implementation UISheetPresentationController
+@end
+@interface UITextField ()
+@property(strong) UIFont* font;
+@property(copy) NSString* accessibilityLabel;
+@property BOOL adjustsFontForContentSizeCategory;
+@property NSInteger clearButtonMode;
+@end
+@implementation UITextField
+@end
 @interface UITableView ()
+@property(strong) UIView* tableFooterView;
 @property(weak) id<UITableViewDataSource> dataSource;
 @property(weak) id<UITableViewDelegate> delegate;
 @property(strong) UIRefreshControl* refreshControl;
@@ -436,18 +483,27 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 @property(strong) UIView* accessoryView;
 @property NSInteger selectionStyle;
 @end
-@implementation UITableViewCell
+@implementation UITableViewCell {UIView* _content;}
 - (instancetype)initWithStyle:(NSInteger)s reuseIdentifier:(NSString*)i {return self;}
+- (UIView*)contentView {if(!_content)_content=[UIView new];return _content;}
+@end
+@implementation UITableViewController {UITableView* _list;}
+- (instancetype)initWithStyle:(UITableViewStyle)s {return self;}
+- (void)setTableView:(UITableView*)v {_list=v;}
+- (UITableView*)tableView {if(!_list){_list=[UITableView new];[self.view addSubview:_list];}return _list;}
 @end
 @implementation UITableViewHeaderFooterView
 - (instancetype)initWithReuseIdentifier:(NSString*)i {return self;}
 @end
+@interface UIAlertAction () {@public std::string _title;void (^_done)(UIAlertAction*);}
+@end
+static std::vector<UIAlertAction*> asked;
 @implementation UIAlertAction
-+ (instancetype)actionWithTitle:(NSString*)t style:(NSInteger)s handler:(void (^)(UIAlertAction*))h {return [UIAlertAction new];}
++ (instancetype)actionWithTitle:(NSString*)t style:(NSInteger)s handler:(void (^)(UIAlertAction*))h {UIAlertAction* a=[UIAlertAction new];a->_title=str(t);a->_done=h;return a;}
 @end
 @implementation UIAlertController
-+ (instancetype)alertControllerWithTitle:(NSString*)t message:(NSString*)m preferredStyle:(NSInteger)s {kit::question()=str(m);return [UIAlertController new];}
-- (void)addAction:(UIAlertAction*)a {}
++ (instancetype)alertControllerWithTitle:(NSString*)t message:(NSString*)m preferredStyle:(NSInteger)s {kit::question()=str(m);asked.clear();return [UIAlertController new];}
+- (void)addAction:(UIAlertAction*)a {asked.push_back(a);}
 @end
 // The keychain.
 #define KEY(name) CFTypeRef name=(__bridge CFTypeRef)@#name;
@@ -496,6 +552,7 @@ NSNetService* service(const std::string& name,const std::string& id,const std::s
 }
 bool resolving(NSNetService* s){return s->_resolving;}
 std::string& question(){static std::string q;return q;}
+void answer(const std::string& button){const auto all=asked;for(UIAlertAction* a:all)if(a->_title==button){if(a->_done){@autoreleasepool {a->_done(a);}}turn();return;}std::fprintf(stderr,"no button %s\n",button.c_str());std::abort();}
 void show(UIViewController* c,UIWindow* w){c.view.window=w;}
 void onTop(UINavigationController* n,UIViewController* c){[n pushViewController:c animated:NO];}
 void going(UIViewController* c,bool d){c.isBeingDismissed=d;}

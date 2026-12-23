@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Builds and runs Tests/ComputersGlueTest.mm: Sources/Computers.mm itself on Linux (Tests/ObjCStubs/README.md). Clang, x86-64.
+# Builds and runs Tests/ComputersGlueTest.mm and Tests/ViewerSheetsTest.mm: the Computers page and the Viewer and Codec sheets themselves on
+# Linux (Tests/ObjCStubs/README.md). Clang, x86-64.
 # Usage: run_glue_test.sh BUILD-FOLDER    OPENSSL=PREFIX for an OpenSSL 3 that is not the system's; COMPUTERS=FILE for another Computers.mm
 set -euo pipefail
 if [[ $(uname -sm) != 'Linux x86_64' ]]; then echo 'This test runs on x86-64 Linux; on macOS use Xcode.' >&2; exit 2; fi
@@ -8,17 +9,24 @@ root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd); out=${1:?the folder
 cxx=("${CLANGXX:-clang++}" -std=c++17 -g -O1); ssl=(); libs=(-lssl -lcrypto)
 if [[ -n ${OPENSSL:-} ]]; then ssl=(-I "$OPENSSL/include"); libs=("$OPENSSL/lib/libssl.a" "$OPENSSL/lib/libcrypto.a" -ldl); fi
 objc=(-x objective-c++ -fobjc-runtime=gnustep-1.9 -fobjc-arc -fblocks -DFH_OBJC_SYNTAX_ONLY=1 -I "$root/Tests/ObjCStubs" -Wno-incomplete-implementation -Wno-objc-property-implementation)
-pids=(); objects=()
-build(){ local name=$1; shift; objects+=("$out/$name.o"); "${cxx[@]}" "${ssl[@]}" "$@" -c -o "$out/$name.o" & pids+=($!); }
+pids=()
+build(){ local name=$1; shift; "${cxx[@]}" "${ssl[@]}" "$@" -c -o "$out/$name.o" & pids+=($!); }
 build Computers "${objc[@]}" -Werror "${COMPUTERS:-$root/Sources/Computers.mm}"
-build Look "${objc[@]}" -Werror "$root/Sources/Look.mm"
-build Root "${objc[@]}" -Werror "$root/Sources/Root.mm"
-build Test "${objc[@]}" "$root/Tests/ComputersGlueTest.mm"
+for source in Look Root ViewerSettings ViewerSheets; do build "$source" "${objc[@]}" -Werror "$root/Sources/$source.mm"; done
+build ComputersTest "${objc[@]}" "$root/Tests/ComputersGlueTest.mm"
+build SheetsTest "${objc[@]}" "$root/Tests/ViewerSheetsTest.mm"
 build Kit "${objc[@]}" "-DFH_STRINGS=\"$root/Resources/en.lproj/Localizable.strings\"" "$root/Tests/ObjCRun/Kit.mm"
 build Runtime "$root/Tests/ObjCRun/Runtime.cpp"
-for source in Pairing/Pairing Session/SessionControl Session/SessionLog Session/Frames Session/HeadsetVideo Session/Pose Session/PoseLink Sources/CatchSettings Sources/Pattern; do
+for source in Pairing/Pairing Session/SessionControl Session/SessionLog Session/Frames Session/HeadsetVideo Session/Pose Session/PoseLink Sources/CatchSettings Sources/Pattern Viewer/Viewer Viewer/CustomViewer; do
     build "$(basename "$source")" -w "$root/$source.cpp"
 done
+for source in lens_distortion distortion_mesh polynomial_radial_distortion util/matrix_4x4 qrcode/cardboard_v1/cardboard_v1; do
+    build "$(basename "$source")" -w -I "$root/ThirdParty/Cardboard" "$root/ThirdParty/Cardboard/$source.cc"
+done
 for pid in "${pids[@]}"; do wait "$pid"; done
-"${cxx[@]}" -o "$out/computers-glue-test" "${objects[@]}" "${libs[@]}" -lpthread
-"$out/computers-glue-test"
+link(){ local name=$1 with=() object; shift; for object in "$@"; do with+=("$out/$object.o"); done; "${cxx[@]}" -o "$out/$name" "${with[@]}" "${libs[@]}" -lpthread; }
+engine=(Kit Runtime Look Pairing SessionControl SessionLog Frames HeadsetVideo Pose PoseLink CatchSettings Pattern)
+link computers-glue-test ComputersTest Computers Root "${engine[@]}"
+link viewer-sheets-test SheetsTest ViewerSheets ViewerSettings Viewer CustomViewer lens_distortion distortion_mesh polynomial_radial_distortion matrix_4x4 cardboard_v1 "${engine[@]}"
+status=0; "$out/computers-glue-test" || status=$?; "$out/viewer-sheets-test" || status=$?
+exit "$status"

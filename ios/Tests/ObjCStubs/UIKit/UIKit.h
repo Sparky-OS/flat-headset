@@ -722,3 +722,42 @@ enum { UIButtonConfigurationCornerStyleLarge = 3 };
 - (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)preferences errorHandler:(void (^)(NSError*))handler;
 @end
 extern NSString* UIApplicationLaunchOptionsURLKey;
+// Continuation 19, step 4: the Viewer and Codec sheets.
+extern UIFontTextStyle const UIFontTextStyleBody;
+constexpr CGFloat UITableViewAutomaticDimension = -1;
+enum { UITextFieldViewModeWhileEditing = 1 };
+@interface NSNotificationCenter (FHSheetSyntax)
+- (void)postNotificationName:(NSString*)name object:(id)object;
+@end
+@interface UIFont (FHSheetSyntax)
+@property(readonly) CGFloat lineHeight;
+@end
+@interface UITextField (FHSheetSyntax)
+@property(strong) UIFont* font;
+@property(copy) NSString* accessibilityLabel;
+@property BOOL adjustsFontForContentSizeCategory;
+@property NSInteger clearButtonMode;
+@end
+@interface UITableView (FHSheetSyntax)
+@property(strong) UIView* tableFooterView;
+@end
+@interface UITableViewCell (FHSheetSyntax)
+@property(readonly) UIView* contentView;
+@end
+@interface UINavigationItem (FHSheetSyntax)
+@property(copy) NSString* backButtonTitle;
+@end
+@interface UISheetPresentationControllerDetent : NSObject
+@property(class,readonly) UISheetPresentationControllerDetent* mediumDetent;
+@property(class,readonly) UISheetPresentationControllerDetent* largeDetent;
+@end
+@interface UISheetPresentationController : NSObject
+@property(copy) NSArray<UISheetPresentationControllerDetent*>* detents;
+@property BOOL prefersGrabberVisible;
+@end
+@interface UIViewController (FHSheetSyntax)
+@property(readonly) UISheetPresentationController* sheetPresentationController;
+@end
+@interface UINavigationController (FHSheetSyntax)
+- (instancetype)initWithRootViewController:(UIViewController*)page;
+@end

@@ -171,4 +171,7 @@
 "mode_vr_line" = "Head-tracked VR";
 "setup_heading" = "Setup";
 "codec_title" = "Codec";
+"viewers_built_in" = "Built-in viewers";
+"viewers_saved" = "Saved custom viewers";
+"codec_next" = "Applies to the next desktop you catch.";
 "test_pattern" = "Test pattern";
