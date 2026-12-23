@@ -51,7 +51,7 @@ int main() {
         check(s.controls==1 && aside && s.category.empty() && !s.active,"made: Apple's volume control stands outside the picture and takes no touch; nothing is asked of the sound yet");
         p.open();check(s.category=="ambient" && s.active && s.listeners==1 && p.told==std::vector<BOOL>{YES} && p.watch.listening && p.watch.kept,"the desktop opens: an ambient audio session, its volume observed once, the band told that the buttons are read");
         check(std::fabs(s.slider-0.75)<2e-3 && p.at(0.75) && !s.events.empty(),"at full volume the control's slider is set to 0.75, and the phone's volume is there (got "+std::to_string(s.slider)+", "+std::to_string(s.volume)+")");
-        bool both=true;for(const auto e:s.events)both=both && e==Both;check(both,"   with each value the slider's two events are sent, value changed and touch up (without them iOS is not told)");
+        bool both=!s.events.empty();for(const auto e:s.events)both=both && e==Both;check(both,"   with each value the slider's two events are sent, value changed and touch up (without them iOS is not told)");
         p.press(1);check(count("volume: a press of up")==1 && p.at(0.75),"a press of volume up: one press, and the volume set back");
         [p.watch observeValueForKeyPath:@"outputVolume" ofObject:nil change:nil context:nullptr];check(s.strangers==1,"a change another part asked for: passed on, as Apple's page says");
         p.tell(UIApplicationWillResignActiveNotification);check(p.at(1.0) && s.listeners==1,"the app is not active: his own is back");
