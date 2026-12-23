@@ -92,6 +92,12 @@ struct Page { int opened=0,left=0;std::string says;bool ended=false; };static Pa
 - (void)netServiceBrowser:(id)b didNotSearch:(NSDictionary*)e;
 - (void)netServiceDidResolveAddress:(NSNetService*)s;
 @end
+// A page above the list with sides of its own, as the Custom viewer's.
+@interface FHSidePage : UIViewController
+@end
+@implementation FHSidePage
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskLandscape;}
+@end
 namespace {
 int failures=0;
 void check(bool ok,const std::string& what){std::printf("%s: %s\n",ok?"PASS":"FAIL",what.c_str());std::fflush(stdout);if(!ok)++failures;}
@@ -175,7 +181,7 @@ struct Phone {
     ~Phone(){@autoreleasepool {close();}kit::turn();settle();}
     void open(LaunchTarget target){@autoreleasepool {pages=[[FHRootController alloc] initWithTarget:target];shown();}kit::turn();}
     void shown(){screen=static_cast<FHComputersController*>(pages.viewControllers.firstObject);kit::show(screen,window);[screen viewDidAppear:NO];} // The first page comes into view.
-    void cover(){@autoreleasepool {[screen viewWillDisappear:NO];kit::show(screen,nil);page=[UIViewController new];kit::onTop(pages,page);}kit::turn();} // The Custom viewer's page.
+    void cover(){@autoreleasepool {[screen viewWillDisappear:NO];kit::show(screen,nil);page=[FHSidePage new];kit::onTop(pages,page);}kit::turn();} // The Custom viewer's page.
     void uncover(){@autoreleasepool {[pages popToViewController:screen animated:NO];kit::show(screen,window);[screen viewDidAppear:NO];}kit::turn();}
     void leave(){kit::applicationActive(false);kit::notify(UIApplicationDidEnterBackgroundNotification);}
     void comeBack(){kit::applicationActive(true);kit::notify(UIApplicationDidBecomeActiveNotification);}
@@ -377,7 +383,7 @@ int main() {
         Computer computer(desk);Phone p;p.pressCatch();p.found("a",deskId,"Studio",{computer.address});until([&]{return computer.linked.load();});settle();
         check(computer.links==1 && has(p.status(),"Catch did not start") && computer.desktops==0,"a waiting Catch, the settings file is faulty: linked, and the reason stays"+got(p));
         check(has(logged(),"Catch refused: the hidden Catch settings are faulty: "),"   it is in the log too");
-        unlink(settingsFile.c_str());p.pressCatch();check(until([&]{return computer.desktops==1;}) && !has(p.status(),"did not start"),"   the file is gone: the next Catch asks for the desktop"+got(p));
+        unlink(settingsFile.c_str());p.pressCatch();check(until([&]{return computer.desktops==1 && !has(p.status(),"did not start");}),"   the file is gone: the next Catch asks for the desktop"+got(p));
         p.stop();until([&]{return has(p.foot(),"Catch");});viewerRefusal="This viewer cannot be used.";p.pressCatch();settle();check(p.the("failure").cell.title=="This viewer cannot be used." && computer.desktops==1,"the viewer is refused at Catch: its sentence, nothing asked"+got(p));viewerRefusal.clear();
     }
     {   // Point 4: the reason in the program's words is in the log, and nowhere else.
@@ -427,7 +433,7 @@ int main() {
         @autoreleasepool {[p.screen presentViewController:[UIViewController new] animated:NO completion:nil];[p.pages presentViewController:[UIViewController new] animated:NO completion:nil];[p.pages showTarget:LaunchTarget::Computers];}p.shown();
         check(!p.screen.tracked && !p.pages.presentedViewController,"the Catch link, from iStereoVR with a sheet open: the sheet goes, Flat Headset's page opens");
         viewerName="Shinecon";@autoreleasepool {[p.pages viewerChanged];}viewerName="Viewer";
-        p.cover();check([(id)p.pages navigationControllerSupportedInterfaceOrientations:p.pages]==p.page.supportedInterfaceOrientations && p.screen.supportedInterfaceOrientations==UIInterfaceOrientationMaskAllButUpsideDown,"the Computers page may be held upright; a page above it has its own sides");
+        p.cover();check([(id)p.pages navigationControllerSupportedInterfaceOrientations:p.pages]==UIInterfaceOrientationMaskLandscape && p.screen.supportedInterfaceOrientations==UIInterfaceOrientationMaskAllButUpsideDown,"the Computers page may be held upright; a page above it has its own sides");
     }
     {   // What stands where while things go on.
         Computer computer(desk);Phone p;auto s=p.the("status").cell;check(s.busy && p.canDisconnect(),"the last computer is looked for: the first line, busy, and Disconnect ends it"+got(p));

@@ -396,6 +396,7 @@ const UIBackgroundTaskIdentifier UIBackgroundTaskInvalid=0;
 - (void)setView:(UIView*)v {_v=v;}
 - (void)viewDidLayoutSubviews {}
 - (void)setNeedsUpdateOfSupportedInterfaceOrientations {}
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskAllButUpsideDown;} // An iPhone's default.
 - (UIView*)view {if(!_v){_v=[UIView new];[self viewDidLoad];}return _v;}
 - (UINavigationItem*)navigationItem {if(!_item)_item=[UINavigationItem new];return _item;}
 - (void)viewDidLoad {}
