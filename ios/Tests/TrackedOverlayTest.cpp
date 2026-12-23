@@ -162,7 +162,7 @@ int main() {
             {
                 // Continuation 15, settled point 7: one sentence once. The band says the volume's line unless the open menu shows it.
                 using namespace flatheadset::osd;bool ok=true;
-                for(const Page page:{Page::Closed,Page::Main,Page::Brightness})for(const Notice n:{Notice::None,Notice::UpNotSeen,Notice::UpHoldNotSeen,Notice::DownNotSeen,Notice::DownHoldNotSeen,Notice::BarHoldNotSeen,Notice::BarUpNotSeen,Notice::BarDownNotSeen,Notice::MakeRoom}) {
+                for(const Page page:{Page::Closed,Page::Main,Page::Brightness})for(const Notice n:{Notice::None,Notice::UpNotSeen,Notice::UpHoldNotSeen,Notice::DownNotSeen,Notice::DownHoldNotSeen,Notice::BarHoldNotSeen,Notice::BarUpNotSeen,Notice::BarDownNotSeen,Notice::MakeRoom,Notice::NotKept}) {
                     View v;v.page=page;v.notice=n;ok=ok && bandSaysVolume(v)==(page==Page::Closed || n==Notice::None);
                 }
                 check(ok,"the open menu shows a notice: the band leaves its volume line out; closed, or without a notice: the band says it");

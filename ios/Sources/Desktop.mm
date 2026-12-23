@@ -2,13 +2,14 @@
 #import "Desktop.h"
 #import <AVFoundation/AVFoundation.h>
 #import <GameController/GameController.h>
+#import <MediaPlayer/MediaPlayer.h>
 #import <MetalKit/MetalKit.h>
 #import "Text.h"
 #include "EyeLayout.hpp"
 #include "OsdMenu.hpp"
 #include "PoseBand.hpp"
 #include "Pattern.hpp"
-#include "VolumeKeys.hpp"
+#include "VolumeKeeper.hpp"
 #include "../Session/SessionLog.hpp"
 #include "../Session/RateMeter.hpp"
 #include <chrono>
@@ -59,6 +60,7 @@ NSString* noticeText(osd::Notice notice) {
         case osd::Notice::BarUpNotSeen:return FHText(@"osd_bar_up_not_seen");
         case osd::Notice::BarDownNotSeen:return FHText(@"osd_bar_down_not_seen");
         case osd::Notice::MakeRoom:return FHText(@"osd_make_room");
+        case osd::Notice::NotKept:return FHText(@"osd_volume_not_kept");
         case osd::Notice::None:break;
     }
     return nil;
@@ -229,6 +231,7 @@ public:
     void setRecovery(pose::Recovery what) override {if(what==recovery_)return;recovery_=what;draw();}
     void setCancelled(bool said,bool alone) override {if(said==cancelled_ && alone==alone_)return;cancelled_=said;alone_=alone;draw();}
     void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
+    void setVolumeKept(bool kept){if(kept==kept_)return;kept_=kept;if(shown_)draw();}
     void setMenu(const osd::View& view) {
         const bool says=osd::bandSaysVolume(view);
         if(view.notice==notice_ && says==says_)return;
@@ -238,7 +241,7 @@ private:
     NSString* volumeLine() const {
         if(!readable_)return FHText(@"osd_volume_unreadable");
         if(NSString* notice=noticeText(notice_))return notice;
-        return FHText(@"osd_volume_band");
+        return kept_?FHText(@"osd_volume_kept_band"):FHText(@"osd_volume_band");
     }
     // The state (continuation 14, settled points 7 and 8, and continuation 15, points 2 and 7: followed by what brings head
     // tracking back, for the ends where something does), the source, the volume line unless the open menu says it; first a
@@ -254,8 +257,30 @@ private:
         pair_.text=band;
     }
     __weak FHEyePair* pair_;
-    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;bool shown_=false,readable_=true,kept_=false,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;
     osd::Notice notice_=osd::Notice::None;
+};
+// The phone's volume, set (row 762i, continuation 19; Daniel, 2026-12-22: "it should read the volume and keep it (restore)").
+// Apple documents MPVolumeView as "A slider control for setting the system audio output volume", used "by embedding an instance
+// of it in your view hierarchy", and "The volume slider is a UISlider object". Not documented by Apple: finding that slider
+// among the view's subviews, moving it from code and sending its control events, and that iOS leaves out its own volume
+// indicator while the view is on the screen. What to ask and what an answer means is VolumeKeeper's; this only passes values.
+class SystemVolume : public osd::VolumeHands {
+public:
+    explicit SystemVolume(UIView* screen) {
+        view_=[[MPVolumeView alloc] initWithFrame:CGRectMake(-2000,-2000,100,40)];view_.userInteractionEnabled=NO;[screen addSubview:view_];
+    }
+    ~SystemVolume() override {[view_ removeFromSuperview];}
+    bool ready() override {return view_.window!=nil;}
+    bool set(double volume) override {
+        UISlider* slider=nil;for(UIView* part in view_.subviews)if([part isKindOfClass:UISlider.class])slider=(UISlider*)part;
+        [slider setValue:static_cast<float>(volume) animated:NO];
+        [slider sendActionsForControlEvents:UIControlEventValueChanged|UIControlEventTouchUpInside];
+        return slider!=nil;
+    }
+    double read() override {return AVAudioSession.sharedInstance.outputVolume;}
+private:
+    MPVolumeView* view_;
 };
 // Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
 double menuClock(){return osd::steadySeconds();}
@@ -288,6 +313,8 @@ void* VolumeContext=&VolumeContext;
     std::unique_ptr<MenuScreen> _menuScreen;
     std::unique_ptr<osd::Controller> _menuKeys;
     std::unique_ptr<osd::VolumeKeys> _volumeKeys;
+    std::unique_ptr<SystemVolume> _systemVolume; // Continuation 19: the phone's volume is kept while the desktop is open.
+    std::unique_ptr<osd::VolumeKeeper> _volumeKeeper;
     std::shared_ptr<osd::MessageKeys> _messageKeys;
     GCController* _menuController;
     NSTimer* _menuTimer;
@@ -429,6 +456,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _menu.attach(_menuScreen.get());
     _menuKeys=std::make_unique<osd::Controller>(_menu);
     _volumeKeys=std::make_unique<osd::VolumeKeys>(_menu,[](const std::string& line){SessionLog::shared().write(line);});
+    _systemVolume=std::make_unique<SystemVolume>(self.view);
+    _volumeKeeper=std::make_unique<osd::VolumeKeeper>(*_volumeKeys,*_systemVolume,[](const std::string& line){SessionLog::shared().write(line);});
     [self observeVolume:"the desktop screen opened"];
     // R7-2: the menu's holds and its five seconds run on a timer of their own, so the menu never stays frozen when the
     // picture stops drawing. The block holds the screen weakly; the timer ends with the screen.
@@ -452,7 +481,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     }
     if(!_observingVolume){[audio addObserver:self forKeyPath:@"outputVolume" options:NSKeyValueObservingOptionNew context:VolumeContext];_observingVolume=YES;}
     if(_bandLabels)_bandLabels->setVolumeReadable(true);
-    _volumeKeys->start(audio.outputVolume,menuClock(),why);
+    _volumeKeeper->start(audio.outputVolume,menuClock(),why,!_endByKey); // The end screen only reads it: his own is back by then.
 }
 - (void)stopObservingVolume {
     if(!_observingVolume)return;
@@ -466,13 +495,14 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     // main thread.
     const double value=[change[NSKeyValueChangeNewKey] doubleValue],at=menuClock();
     __weak FHDesktopController* weak=self;
-    dispatch_async(dispatch_get_main_queue(),^{FHDesktopController* strong=weak;if(strong && strong->_volumeKeys && strong->_observingVolume)strong->_volumeKeys->changed(value,at);});
+    dispatch_async(dispatch_get_main_queue(),^{FHDesktopController* strong=weak;if(strong && strong->_volumeKeys && strong->_observingVolume)strong->_volumeKeeper->changed(value,at);});
 }
 // Active again (back from Control Centre, an alert, the app switcher or another app): the volume is read again as the
 // new starting point, so nothing changed meanwhile acts (a touch cut by leaving is dropped).
 - (void)becameActive {if(_volumeKeys && (!_failed || _endByKey) && _visible)[self observeVolume:"the app is active again"];}
 // Round 9, settled point 2: no volume change is a key while the app is not active.
-- (void)resignedActive {if(_volumeKeys)_volumeKeys->pause("the app is not active");}
+// Continuation 19: his own volume is back before Control Centre or another app shows it.
+- (void)resignedActive {if(_volumeKeeper)_volumeKeeper->pause("the app is not active");}
 // An audio route change (headphones in or out, a Bluetooth device): the volume is another route's now, read again as the
 // new starting point. Apple's page does not say on which thread this comes, so the work is done on the main thread.
 - (void)audioRouteChanged:(NSNotification*)notification {
@@ -481,7 +511,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     dispatch_async(dispatch_get_main_queue(),^{
         FHDesktopController* strong=weak;
         if(!strong || !strong->_volumeKeys || !strong->_observingVolume || strong->_volumeKeys->paused())return;
-        strong->_volumeKeys->start(AVAudioSession.sharedInstance.outputVolume,menuClock(),"the audio route changed, reason "+std::to_string(reason));
+        strong->_volumeKeeper->start(AVAudioSession.sharedInstance.outputVolume,menuClock(),"the audio route changed, reason "+std::to_string(reason),!strong->_endByKey);
     });
 }
 // An interruption (a call, an alarm, Siri): no change is a key while it lasts; at its end the session is active again and
@@ -490,13 +520,13 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)audioInterrupted:(NSNotification*)notification {
     if(!_volumeKeys || !_observingVolume)return;
     const auto type=static_cast<AVAudioSessionInterruptionType>([notification.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]);
-    if(type==AVAudioSessionInterruptionTypeBegan){_volumeKeys->pause("an interruption began");return;}
+    if(type==AVAudioSessionInterruptionTypeBegan){_volumeKeeper->pause("an interruption began");return;}
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive && (!_failed || _endByKey) && _visible)[self observeVolume:"an interruption ended"];
 }
 // The app was left (Home button, another app): the person's own brightness comes back if it is still the menu's (R7-1,
 // round 9 point 4); the volume is no longer read. FHComputersController calls this before it takes the screen away, so the
 // log says "(the app was left)" whichever background observer iOS calls first.
-- (void)appWasLeft {_menu.giveBack("the app was left");[self stopObservingVolume];}
+- (void)appWasLeft {_menu.giveBack("the app was left");if(_volumeKeeper)_volumeKeeper->giveBack("the app was left");[self stopObservingVolume];}
 // On the menu's timer (R7-2), not on drawn frames: the computer's keys, the volume's pending touch, and one game
 // controller: the one whose Menu button went down first, followed until its keys are all up (R7-7); one that leaves with
 // a key down makes no press. Apple's GCController page: "get the values of input elements on each iteration of your game
@@ -506,7 +536,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     const double t=menuClock();
     _bandModel.tick(t);
     if(_messageKeys)_messageKeys->apply(_menu,t);
-    if(_volumeKeys)_volumeKeys->tick(t);
+    if(_volumeKeeper){_volumeKeeper->tick(t);_bandLabels->setVolumeKept(_volumeKeeper->kept());}
     NSArray<GCController*>* controllers=GCController.controllers;
     if(_menuController && ![controllers containsObject:_menuController]){_menuKeys->cancel();_menuController=nil;SessionLog::shared().write("menu: the controller in use left; a key it held makes no press");}
     if(!_menuController)for(GCController* controller in controllers)if(controller.extendedGamepad.buttonMenu.pressed){_menuController=controller;break;}
@@ -517,7 +547,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 }
 - (void)endMenu:(const char*)why {
     [_menuTimer invalidate];_menuTimer=nil;
-    _menu.suspend(osd::Cause::Ended,why);_menu.giveBack(why);
+    _menu.suspend(osd::Cause::Ended,why);_menu.giveBack(why);if(_volumeKeeper)_volumeKeeper->giveBack(why);
     [self stopObservingVolume];_endByKey=NO;
 }
 - (void)usePose:(std::shared_ptr<PoseLink>)pose menuKeys:(std::shared_ptr<osd::MessageKeys>)menuKeys {

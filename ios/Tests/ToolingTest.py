@@ -43,6 +43,22 @@ kept=re.search(r'class LastComputerSettings.*?\n};',computers,re.S).group(0)
 assert set(re.findall(r'@"([a-z.]+)"',kept))=={'computer.last.id','computer.last.name'},kept
 assert not wrong,'reported otherwise: '+', '.join(wrong)
 print('PASS: the Computers screen reports each event from the method where it happens, and keeps the last computer\'s identity and name alone')
+# Continuation 19: the project links by name; a framework imported and not linked fails only at the build on the Mac.
+project=(ROOT/'FlatHeadset.xcodeproj/project.pbxproj').read_text()
+linked=[set(re.findall(r'"-framework",(\w+)',flags)) for flags in re.findall(r'OTHER_LDFLAGS = \((.*?),\);',project)]
+built=set(re.findall(r'name = (\w+)\.framework',project))
+imported=set().union(*(re.findall(r'#import <(\w+)/',p.read_text()) for f in ('Sources','Session','Pairing') for p in (ROOT/f).rglob('*') if p.suffix in ('.mm','.h')))
+missing=[sorted(imported-built-flags) for flags in linked if imported-built-flags]
+assert len(linked)==2 and not missing,f'imported and not linked: {missing}'
+print('PASS: every framework the sources import is linked in both configurations ('+', '.join(sorted(imported))+')')
+# Continuation 19: Desktop.mm hands every volume to VolumeKeeper, and each way of leaving gives his own back (what iOS does with it only a phone shows).
+desktop=(ROOT/'Sources/Desktop.mm').read_text()
+assert set(re.findall(r'_volumeKeys->(\w+)',desktop))<={'paused'},re.findall(r'_volumeKeys->(\w+)',desktop)
+for method,call in {'resignedActive':'pause','audioInterrupted:':'pause','appWasLeft':'giveBack','endMenu:':'giveBack','observeVolume:':'start','audioRouteChanged:':'start','observeValueForKeyPath:':'changed','pollMenu':'tick'}.items():
+    body=desktop.split('\n- (void)'+method,1)[1].split('\n- (',1)[0]
+    assert '_volumeKeeper->'+call+'(' in body,f'{method} does not {call} the volume'
+    if method in ('appWasLeft','endMenu:'):assert body.index('giveBack(why)' if method=='endMenu:' else 'giveBack("the app was left")')<body.index('stopObservingVolume')
+print('PASS: the desktop screen hands every volume to VolumeKeeper, and gives his own back on each way out')
 with tempfile.TemporaryDirectory() as scratch:
     root = Path(scratch)
     shutil.copytree(ROOT / 'Resources', root / 'Resources')
