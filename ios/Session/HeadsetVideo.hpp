@@ -67,6 +67,11 @@ public:
     // True once, when Automatic declined an offer or stopped a stream this phone could not decode in hardware;
     // REASON is the decoder's sentence for the person.
     bool declinedNotice(std::string& reason);
+    // What the person is told of the codec at NOW, once a session (row 762i, continuation 20): Automatic, or HEVC chosen, and no offer;
+    // Automatic, and declined with REASON. HEVC chosen and not offered is offered again as a question after going back (stays()).
+    enum class Tell { Nothing, AutomaticNoOffer, HevcNoOffer, AutomaticDeclined };
+    Tell tell(std::int64_t nowMilliseconds,std::string& reason);
+    static bool stays(Tell t){return t==Tell::HevcNoOffer;}
     // After receive() returned false: the stop the computer is sent for that message (DATA's header), with the failure's
     // reason after an any-size offer.
     void failedStop(const std::uint8_t* data,std::vector<std::uint8_t>& reply) const;

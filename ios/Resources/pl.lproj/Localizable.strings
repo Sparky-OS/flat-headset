@@ -4,7 +4,6 @@
 "computers" = "Komputery";
 "finding_computers" = "Wyszukiwanie komputerów z KDE Connect…";
 "disconnected" = "Rozłączono";
-"pairing_failed" = "Parowanie nie powiodło się. Sprawdź dostęp do sieci lokalnej, komputer i zapisane parowanie.";
 "choose_computer" = "Wybierz komputer do sparowania.";
 "connecting" = "Łączenie…";
 "disconnect" = "Rozłącz";

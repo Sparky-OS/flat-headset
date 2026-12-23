@@ -27,13 +27,14 @@ inline EyeRect eyePlace(EyeElement element) {
         case EyeElement::Status:return {0.06,0.10,0.88,0.62};
         // Above the two hand-worked buttons of the decoder choice (from 0.60 of the height down).
         case EyeElement::DecoderQuestion:return {0.06,0.08,0.88,0.44};
-        case EyeElement::CodecNotice:return {0.06,0.08,0.88,0.28};
+        case EyeElement::CodecNotice:return {0.06,0.08,0.88,0.36};
         // As the Android arm's PoseStatusView: a band along the bottom, 12 points in from each eye's sides. Its sides are
         // these; its height is its text's (continuation 14, settled point 9: bandInBothEyes below), this share only the room
         // five lines of 12 points take on the iPhone 8 Plus.
         case EyeElement::PoseBand:return {0.03,0.825,0.94,0.175};
-        // In the middle of each eye's picture, above the band (round 7; our placement).
-        case EyeElement::Menu:return {0.20,0.27,0.60,0.42};
+        // In the middle of each eye's picture, above the band. As wide as the look approved on 2026-12-22 draws it (280 of the iPhone 8
+        // Plus's 368 points); its height leaves the menu and its notice room over a band of eleven lines (osd-menu-test).
+        case EyeElement::Menu:return {0.12,0.21,0.76,0.445};
         // Under the end text (Status), above the hand-worked Go back button (handPlace below); one line at 15 points (our
         // placement; eye-layout-test judges it against both rectangles).
         case EyeElement::EndKeys:return {0.06,0.73,0.88,0.08};
@@ -58,6 +59,21 @@ inline std::array<EyeRect,2> inBothEyes(EyeElement element,double width,double h
 // longer language would have lost its last lines): TEXTHEIGHT is the text laid out at the band's width, and the band stands
 // on the panel's bottom edge, BandPadding over and under the text, the same in both eyes; at most the whole panel.
 inline constexpr double BandPadding=3; // Points (ours).
+// The text inside an element's rounded card (continuation 19, the look; points, ours): BandRail is the coloured edge at the band's left.
+inline constexpr double CardInset=10,BandRail=4;
+// The cards of the desktop itself begin with a line of their own: the mode's badge at the left, a mark at the right.
+inline constexpr double HeadTop=8,HeadHeight=26,BadgeWidth=150;
+inline constexpr bool headed(EyeElement element){return element==EyeElement::Status || element==EyeElement::DecoderQuestion || element==EyeElement::CodecNotice;}
+struct CardHead { EyeRect badge,sign,name,mark; }; // SIGN, NAME: the mode's, inside the badge.
+inline CardHead cardHead(const EyeRect& card) {
+    const EyeRect badge{card.x+CardInset,card.y+HeadTop,BadgeWidth,HeadHeight};
+    return {badge,{badge.x+10,badge.y+4,HeadHeight-8,HeadHeight-8},{badge.x+HeadHeight+8,badge.y,badge.width-HeadHeight-18,badge.height},{card.x+card.width-CardInset-HeadHeight,badge.y,HeadHeight,HeadHeight}};
+}
+inline EyeRect cardText(EyeElement element,const EyeRect& card) {
+    if(headed(element)){const double head=HeadTop+HeadHeight+4;return {card.x+CardInset,card.y+head,card.width-2*CardInset,card.height-head-CardInset};}
+    if(element==EyeElement::PoseBand)return {card.x+BandRail+CardInset,card.y+BandPadding,card.width-BandRail-2*CardInset,card.height-2*BandPadding};
+    return {card.x+CardInset,card.y,card.width-2*CardInset,card.height};
+}
 inline std::array<EyeRect,2> bandInBothEyes(double width,double height,double textHeight) {
     auto eyes=inBothEyes(EyeElement::PoseBand,width,height);
     const double h=textHeight+2*BandPadding<height?textHeight+2*BandPadding:height;

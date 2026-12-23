@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include "../ThirdParty/nlohmann/json.hpp"
 
@@ -27,6 +28,8 @@ Json identityPacket(const Identity& identity, const std::string& target = {});
 std::string certificatePin(const std::string& pem);
 std::string verificationKey(const std::string& first, const std::string& second, int64_t timestamp);
 
+// The one that answered holds another certificate than the one expected: it is not that computer, or its identity changed.
+struct OtherPeer : std::runtime_error { using std::runtime_error::runtime_error; };
 // Borrows the connected socket. The caller owns shutdown/close; one worker uses TLS.
 class PairingChannel {
 public:

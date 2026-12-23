@@ -4,7 +4,6 @@
 "computers" = "電腦";
 "finding_computers" = "正在尋找 KDE Connect 電腦…";
 "disconnected" = "已中斷連線";
-"pairing_failed" = "配對失敗。請檢查區域網路權限、電腦和已儲存的配對。";
 "choose_computer" = "請選擇要配對的電腦。";
 "connecting" = "正在連線…";
 "disconnect" = "中斷連線";

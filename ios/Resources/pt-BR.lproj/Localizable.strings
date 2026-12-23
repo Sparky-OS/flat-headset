@@ -4,7 +4,6 @@
 "computers" = "Computadores";
 "finding_computers" = "Procurando computadores com KDE Connect…";
 "disconnected" = "Desconectado";
-"pairing_failed" = "Falha no pareamento. Verifique o acesso à rede local, o computador e o pareamento salvo.";
 "choose_computer" = "Escolha um computador para parear.";
 "connecting" = "Conectando…";
 "disconnect" = "Desconectar";

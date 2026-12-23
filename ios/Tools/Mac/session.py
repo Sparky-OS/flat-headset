@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -336,8 +337,75 @@ def verify_profile(profile, entitlements, bundle, team, uid, now):
     return prefix
 
 
+# Where Xcode 26.3 keeps the profiles automatic signing fetched. While one there is still valid, a build signs with it and its end.
+PROFILES = Path('~/Library/Developer/Xcode/UserData/Provisioning Profiles')
+BUNDLES = ('org.sparkyos.kdeconnect', 'org.sparkyos.cardboard', 'org.sparkyos.flatheadset')
+
+
+def profile_at(path):
+    return plistlib.loads(run(['security', 'cms', '-D', '-i', path], failure=f'{Path(path).name} could not be read as a signing profile.').encode())
+
+
+def profile_bundle(profile):
+    """The one app a profile is for, or '' (a profile for many apps names a pattern, and is nobody's)."""
+    named = profile.get('Entitlements', {}).get('application-identifier', '')
+    return next((named[len(p) + 1:] for p in profile.get('ApplicationIdentifierPrefix', []) if named.startswith(p + '.')), '')
+
+
+MOVED = []  # The folder the profiles were moved to and the one they came from, until apps signed with new ones are verified.
+
+
+def put_back(folder, cache):
+    """One command for the Mac's shell; a profile Xcode fetched since under the same name stays."""
+    return f'mv -n {shlex.quote(str(folder))}/*.mobileprovision {shlex.quote(str(cache))}/'
+
+
+def move_profiles(cache, root, now):
+    """Moves the cached profiles of our three apps, and no other, into a new dated folder of ROOT, so that Xcode fetches new
+    ones. Nothing is deleted. Returns the end each app's newest moved profile had."""
+    ends, ours = {}, []
+    for path in sorted(cache.glob('*.mobileprovision')) if cache.is_dir() else []:
+        try:
+            profile = profile_at(path)
+        except (Stop, ValueError):
+            print(f'{path.name}: not readable as a signing profile; left where it is.')
+            continue
+        bundle, end = profile_bundle(profile), profile.get('ExpirationDate')
+        if bundle in BUNDLES:
+            ours.append((path, bundle, end))
+            if end and (bundle not in ends or end > ends[bundle]):
+                ends[bundle] = end
+    if not ours:
+        print('Xcode keeps no signing profile of our three apps; the build fetches new ones.')
+        return ends
+    base, number = f'profiles-moved-{now:%Y%m%d}', 1
+    while True:
+        folder = root / (base if number == 1 else f'{base}-{number}')
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            number += 1
+    MOVED.append((folder, cache))
+    for path, bundle, end in ours:
+        shutil.move(path, folder / path.name)
+        print(f'{bundle}: profile until {end.isoformat() if end else "an unknown time"} UTC moved.')
+    print('The moved profiles are kept in', folder)
+    return ends
+
+
+def tell_ends(built, before):
+    """The end of each app's profile as signed now, beside the end it had."""
+    for title, suffix, app in built:
+        bundle = 'org.sparkyos.' + suffix
+        end, old = profile_at(app / 'embedded.mobileprovision')['ExpirationDate'], before.get(bundle)
+        print(f'{title}: works until {end.isoformat()} UTC' + (f' (before: {old.isoformat()} UTC).' if old else '.'))
+        if old and end <= old:
+            print(f'NOT RENEWED: {title} was signed with a profile that ends no later than the one moved away; check automatic signing in Xcode.')
+
+
 def verify_signed(app, bundle, team, uid):
-    profile = plistlib.loads(run(['security', 'cms', '-D', '-i', app / 'embedded.mobileprovision']).encode())
+    profile = profile_at(app / 'embedded.mobileprovision')
     entitlements = plistlib.loads(run(['codesign', '-d', '--entitlements', ':-', app]).encode())
     run(['codesign', '--verify', '--strict', app], failure='The signed app failed signature verification; inspect its signing log before installing.')
     prefix = verify_profile(profile, entitlements, bundle, team, uid, datetime.now(timezone.utc))
@@ -391,6 +459,7 @@ def main():
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--unsigned', action='store_true', help='build only, no account, signing or device access')
     parser.add_argument('--team', help='non-secret ten-character Personal Team ID from Xcode')
+    parser.add_argument('--fresh-profiles', action='store_true', help="with --team: move Xcode's cached signing profiles of our three apps into a dated folder of --work first, so the build gets new ones")
     parser.add_argument('--check-host', action='store_true')
     parser.add_argument('--logs', action='store_true', help="copy Flat Headset's two log files from the phone over its cable, with the USB tool a session built in --work; nothing is fetched, built or installed")
     args = parser.parse_args()
@@ -398,8 +467,8 @@ def main():
     if args.logs:
         # Only what a copy needs (round 11, settled point 6): the tool a session built here, the phone on its cable and room
         # for two logs; no Xcode or build check, no download, no compiler.
-        if args.unsigned or args.team:
-            raise Stop('Copying the log builds and signs nothing; remove --unsigned and --team.')
+        if args.unsigned or args.team or args.fresh_profiles:
+            raise Stop('Copying the log builds and signs nothing; remove --unsigned, --team and --fresh-profiles.')
         root = args.work.expanduser().resolve()
         if not root.is_dir():
             raise Stop(f'{root} is not a session directory; pass the --work the session used.')
@@ -410,6 +479,8 @@ def main():
         work = Path(tempfile.mkdtemp(prefix='logs-', dir=root))
         fetch_logs(installer, work)
         return
+    if args.fresh_profiles and (args.check_host or not args.team):
+        raise Stop('New signing profiles come only with a signed build; pass --team with --fresh-profiles.')
     host_check()
     if args.check_host:
         return
@@ -429,6 +500,7 @@ def main():
     print('Private build logs:', work)
     installer = build_installer(lock, work)
     uid = None if args.unsigned else check_phone(installer)
+    before = move_profiles(PROFILES.expanduser(), root, datetime.now(timezone.utc)) if args.fresh_profiles else {}
     built = build_apps(repos, work, args.team, uid)
     if args.unsigned:
         for title, suffix, app in built:
@@ -448,18 +520,33 @@ def main():
     prefixes = [verify_signed(app, 'org.sparkyos.' + suffix, args.team, uid) for _, suffix, app in built]
     if len(set(prefixes)) != 1:
         raise Stop('The three profiles use different application prefixes; stop and review the signing team.')
+    MOVED.clear()
+    if args.fresh_profiles:
+        tell_ends(built, before)
     for title, suffix, app in built:
         run([installer, '--id', uid, '--no-wifi', '--timeout', '30', '--bundle', app],
             log=work / f'{suffix}-install.log', failure=f'{title} was not installed; inspect {suffix}-install.log and check USB trust. Keep the apps installed and retry; do not uninstall them.')
         print(f'{title}: installed; open it on the phone to check its first screen.')
 
 
-if __name__ == '__main__':
+def session():
+    """main(), told in plain sentences; the exit status. Whatever ended a build after its profiles were moved, the last lines say
+    how to have them back."""
+    MOVED.clear()
     try:
         main()
+        return 0
     except Stop as error:
         print('STOP:', error, file=sys.stderr)
-        sys.exit(1)
+        return 1
     except (OSError, ValueError, KeyError, tarfile.TarError):
         print('STOP: A session file or tool response could not be read or written; check directory permissions, the reviewed source manifest and the private build logs before retrying.', file=sys.stderr)
-        sys.exit(1)
+        return 1
+    finally:
+        for folder, cache in MOVED:
+            print(f'\nThe new build did not finish. The signing profiles moved for it are in {folder}. Nothing is deleted, and the apps on the phone work as before.\n'
+                  f'To put the profiles back, run:\n{put_back(folder, cache)}', file=sys.stderr)
+
+
+if __name__ == '__main__':
+    sys.exit(session())

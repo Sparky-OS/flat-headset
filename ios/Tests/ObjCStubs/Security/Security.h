@@ -8,7 +8,7 @@ using OSStatus = int;
 extern CFTypeRef kSecClass, kSecClassGenericPassword, kSecAttrService, kSecAttrAccount,
     kSecReturnData, kSecMatchLimit, kSecMatchLimitOne, kSecValueData,
     kSecAttrAccessible, kSecAttrAccessibleWhenUnlockedThisDeviceOnly;
-constexpr OSStatus errSecSuccess = 0, errSecItemNotFound = -1;
+constexpr OSStatus errSecSuccess = 0, errSecItemNotFound = -25300, errSecInteractionNotAllowed = -25308;
 OSStatus SecItemCopyMatching(CFDictionaryRef, CFTypeRef*);
 OSStatus SecItemUpdate(CFDictionaryRef, CFDictionaryRef);
 OSStatus SecItemAdd(CFDictionaryRef, CFTypeRef*);
@@ -20,7 +20,7 @@ using SecKeyRef = const struct TestKey*;
 using CFDataRef = const void*;
 extern CFTypeRef kSecReturnAttributes, kSecAttrAccessGroup, kSecClassIdentity,
     kSecClassCertificate, kSecReturnRef, kSecMatchLimitAll, kSecAttrLabel;
-constexpr OSStatus errSecDuplicateItem = -2;
+constexpr OSStatus errSecDuplicateItem = -25299;
 OSStatus SecIdentityCopyCertificate(SecIdentityRef, SecCertificateRef*);
 OSStatus SecIdentityCopyPrivateKey(SecIdentityRef, SecKeyRef*);
 CFDataRef SecCertificateCopyData(SecCertificateRef);

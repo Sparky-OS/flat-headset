@@ -46,6 +46,9 @@ bool HeadsetVideo::declinedNotice(std::string& reason) {
     if(!declinedPending_)return false;
     declinedPending_=false;reason=declinedReason_;return true;
 }
+HeadsetVideo::Tell HeadsetVideo::tell(std::int64_t now,std::string& reason) {
+    return offerMissing(now)?(codec_==Codec::Automatic?Tell::AutomaticNoOffer:Tell::HevcNoOffer):declinedNotice(reason)?Tell::AutomaticDeclined:Tell::Nothing;
+}
 bool HeadsetVideo::fail(const std::string& reason) {
     state_=State::Failed;failure_=reason;decoder_.reset();
     SessionLog::shared().write("headset video: HEVC failed: "+reason);

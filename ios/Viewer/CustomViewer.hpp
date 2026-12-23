@@ -165,6 +165,9 @@ Reason writable(const ProfileFile& file,std::string& text,long long* at=nullptr)
 // The profile for VIEWER on PHONE and this panel, made with the phone turned to SIDE (any side when SIDE is null), or nullptr.
 const Profile* find(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,
                     const Orientation* side=nullptr);
+// What the page that sets a new profile starts from (round 4, finding 18): VIEWER's own, when it was made for this phone, this panel
+// and this side; else a new viewer. VIEWER empty: none is in use.
+Geometry startingFrom(const std::vector<Profile>& profiles,const std::string& viewer,const std::string& phone,int panelWidth,int panelHeight,Orientation now);
 // FILE with P in place of the one of the same viewer, phone, panel and side, or added; REPLACED says which. Refused with
 // the reason (and FILE unchanged) when P's name or geometry would not be read back, or a new profile would pass MaxProfiles.
 Reason saved(ProfileFile& file,const Profile& p,bool& replaced);

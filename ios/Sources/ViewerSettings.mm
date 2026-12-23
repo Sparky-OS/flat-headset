@@ -2,11 +2,13 @@
 #import "ViewerSettings.h"
 #import "CustomViewerPage.h"
 #import "Text.h"
+#import "ViewerSheets.h"
 #include "../Session/SessionLog.hpp"
 #include <sys/utsname.h>
 #include <algorithm>
 #include <stdexcept>
 using namespace flatheadset;
+NSString* const FHViewerChosen=@"FHViewerChosen";
 namespace {
 NSString* profilesPath() {
     NSString* folder=NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject;
@@ -48,26 +50,26 @@ std::shared_ptr<const Viewer> prepare(NSInteger mode,NSString* link,UIScreen* sc
         static_cast<int>(std::max(bounds.size.width,bounds.size.height)),
         static_cast<int>(std::min(bounds.size.width,bounds.size.height)),dpi);
 }
-void showFailure(UIViewController* parent){
+}
+@implementation FHViewerSettings
++ (void)showFailureFrom:(UIViewController*)parent {
     UIAlertController* alert=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_title",nil) message:NSLocalizedString(@"viewer_invalid",nil) preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:alert animated:YES completion:nil];
 }
-void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)(void)){
-    try {prepare(mode,link,parent.view.window.screen);}
-    catch(...){showFailure(parent);return;}
++ (BOOL)use:(NSInteger)mode link:(NSString*)link on:(UIScreen*)screen {
+    try {prepare(mode,link ?: @"",screen);}catch(...){return NO;}
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
-    [prefs setInteger:mode forKey:@"viewer.mode"];
-    [prefs setObject:link ?: @"" forKey:@"viewer.qr"];
-    if(changed)changed();
+    [prefs setInteger:mode forKey:@"viewer.mode"];[prefs setObject:link ?: @"" forKey:@"viewer.qr"];
+    [NSNotificationCenter.defaultCenter postNotificationName:FHViewerChosen object:nil];return YES;
 }
-}
-@implementation FHViewerSettings
-+ (void)importLink:(NSString*)link from:(UIViewController*)parent {
-    try {prepare(2,link,parent.view.window.screen);}
-    catch(...){showFailure(parent);return;}
++ (void)importLink:(NSString*)link from:(UIViewController*)parent changed:(void (^)(void))changed {
+    try {prepare(static_cast<NSInteger>(LensMode::Cardboard),link,parent.view.window.screen);}
+    catch(...){[self showFailureFrom:parent];return;}
     UIAlertController* alert=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_title",nil) message:NSLocalizedString(@"viewer_scanned_confirm",nil) preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){save(parent,2,link,nil);}]];
+    [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
+        if([self use:static_cast<NSInteger>(LensMode::Cardboard) link:link on:parent.view.window.screen]){if(changed)changed();}else [self showFailureFrom:parent];
+    }]];
     [alert addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
     [parent presentViewController:alert animated:YES completion:nil];
 }
@@ -83,15 +85,22 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],screen);
 }
 + (std::shared_ptr<const Viewer>)viewerForWindow:(UIWindow*)window {
-    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;const auto now=[self orientationOf:window];
-    return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],window.screen,&now);
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;const auto side=sideOf([self turnedOf:window]);
+    return prepare([prefs integerForKey:@"viewer.mode"],[prefs stringForKey:@"viewer.qr"],window.screen,side?&*side:nullptr);
 }
 + (NSString*)phoneModel {
     struct utsname system{};
     return uname(&system)==0?@(system.machine):@"";
 }
++ (Turned)turnedOf:(UIWindow*)window {
+    switch(window.windowScene.interfaceOrientation) {
+        case UIInterfaceOrientationLandscapeLeft:return Turned::HomeLeft;
+        case UIInterfaceOrientationLandscapeRight:return Turned::HomeRight;
+        default:return Turned::Upright;
+    }
+}
 + (custom::Orientation)orientationOf:(UIWindow*)window {
-    return window.windowScene.interfaceOrientation==UIInterfaceOrientationLandscapeLeft?custom::Orientation::LandscapeLeft:custom::Orientation::LandscapeRight;
+    return sideOf([self turnedOf:window]).value_or(custom::Orientation::LandscapeRight);
 }
 // Each reason's words (round 4, findings 2, 8 and 20): what failed, said so the person can act; never a path or a token.
 + (NSString*)sentenceForReason:(custom::Reason)reason {
@@ -205,6 +214,7 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
     [prefs setInteger:static_cast<NSInteger>(LensMode::Custom) forKey:@"viewer.mode"];
     [prefs setObject:name ?: @"" forKey:@"viewer.qr"];
+    [NSNotificationCenter.defaultCenter postNotificationName:FHViewerChosen object:nil];
 }
 + (NSString*)customName {
     NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
@@ -219,62 +229,30 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
         default:return NSLocalizedString(@"viewer_invalid",nil);
     }
 }
-+ (void)chooseFrom:(UIViewController*)parent changed:(void (^)(void))changed {
-    UIAlertController* menu=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_title",nil) message:[self name] preferredStyle:UIAlertControllerStyleAlert];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_none",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){save(parent,0,@"",changed);}]];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_fitted",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
-        // Row 1104: a phone that fills the fitted viewer's tray is told to align its corners with the viewer's, where an
-        // arrow would be; only a screen with a fit of its own is (FitProfiles.hpp).
-        struct utsname system{};
-        const auto size=panel(parent.view.window.screen);
-        const bool fills=fillsFittedViewerTray(size.first,size.second,uname(&system)==0?phoneDpi(system.machine):0);
-        // On that phone the fit was found on it (2026-12-06), so the note says so (round 4, finding 22).
-        NSString* note=fills?[NSString stringWithFormat:@"%@\n\n%@",FHText(@"viewer_fit_note_own"),FHText(@"viewer_fit_align")]:NSLocalizedString(@"viewer_fit_note",nil);
-        UIAlertController* fit=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_fitted",nil) message:note preferredStyle:UIAlertControllerStyleAlert];
-        [fit addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* b){save(parent,1,@"",changed);}]];
-        [fit addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
-        [parent presentViewController:fit animated:YES completion:nil];
-    }]];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_v_one",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){save(parent,2,@"",changed);}]];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_import",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
-        UIAlertController* input=[UIAlertController alertControllerWithTitle:NSLocalizedString(@"viewer_import",nil) message:NSLocalizedString(@"viewer_qr_hint",nil) preferredStyle:UIAlertControllerStyleAlert];
-        [input addTextFieldWithConfigurationHandler:^(UITextField* field){field.text=[NSUserDefaults.standardUserDefaults stringForKey:@"viewer.qr"];field.autocorrectionType=UITextAutocorrectionTypeNo;field.autocapitalizationType=UITextAutocapitalizationTypeNone;field.keyboardType=UIKeyboardTypeURL;}];
-        __weak UIAlertController* weakInput=input;
-        [input addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"viewer_use",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* b){
-            NSString* link=weakInput.textFields.firstObject.text;
-            if(!link.length){showFailure(parent);return;}save(parent,2,link,changed);
-        }]];
-        [input addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
-        [parent presentViewController:input animated:YES completion:nil];
-    }]];
-    // Row 1106: each Custom viewer kept for this phone, and the page that sets a new one (or the one in use) by touch.
-    NSString* unreadable=nil;const auto file=[self profileFileOrError:&unreadable];
-    // A copy, never a reference: the "Custom viewer…" handler below runs after this method has returned and `file` is gone,
-    // and a block takes a C++ reference in as a reference (Clang's Blocks specification, C++ extensions).
-    const auto profiles=file.profiles;
-    const auto size=panel(parent.view.window.screen);NSString* model=[self phoneModel];const auto now=[self orientationOf:parent.view.window];
-    NSMutableSet<NSString*>* listed=[NSMutableSet set];
-    for(const auto& profile:profiles) {
-        if(profile.phone!=model.UTF8String || profile.geometry.panelWidth!=size.first || profile.geometry.panelHeight!=size.second)continue;
-        NSString* name=@(profile.viewer.c_str());
-        if(!name || [listed containsObject:name])continue;
-        [listed addObject:name];
-        [menu addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[self useCustom:name];if(changed)changed();}]];
-    }
-    [menu addAction:[UIAlertAction actionWithTitle:FHText(@"viewer_custom") style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){
-        custom::Geometry start=custom::starting(size.first,size.second);
-        NSString* current=[self customName];
-        // The profile in use is the starting point only on the side it was made for (round 4, finding 18).
-        const auto* profile=current?custom::find(profiles,current.UTF8String,model.UTF8String ?: "",size.first,size.second,&now):nullptr;
-        if(profile)start=profile->geometry;
-        FHCustomViewerController* page=[[FHCustomViewerController alloc] initWithGeometry:start name:current saved:^(NSString* name){[self useCustom:name];if(changed)changed();}];
-        [parent.navigationController pushViewController:page animated:YES];
-    }]];
-    NSString* skipped=[self skippedSentence:file];
-    if(unreadable || skipped)menu.message=[NSString stringWithFormat:@"%@\n\n%@",menu.message ?: @"",unreadable ?: skipped];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
-    [parent presentViewController:menu animated:YES completion:nil];
++ (NSString*)link {
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;
+    return [prefs integerForKey:@"viewer.mode"]==static_cast<NSInteger>(LensMode::Cardboard)?([prefs stringForKey:@"viewer.qr"] ?: @""):@"";
 }
++ (ViewerMenu)menuOf:(const custom::ProfileFile&)file on:(UIScreen*)screen {
+    NSUserDefaults* prefs=NSUserDefaults.standardUserDefaults;const auto size=panel(screen);
+    return viewerMenu(static_cast<int>([prefs integerForKey:@"viewer.mode"]),[prefs stringForKey:@"viewer.qr"].UTF8String ?: "",file.profiles,[self phoneModel].UTF8String ?: "",size.first,size.second);
+}
++ (NSString*)fitNoteOn:(UIScreen*)screen {
+    // Row 1104: a phone that fills the fitted viewer's tray is told to align its corners with the viewer's, where an
+    // arrow would be; only a screen with a fit of its own is (FitProfiles.hpp).
+    struct utsname system{};const auto size=panel(screen);
+    const bool fills=fillsFittedViewerTray(size.first,size.second,uname(&system)==0?phoneDpi(system.machine):0);
+    // On that phone the fit was found on it (2026-12-06), so the note says so (round 4, finding 22).
+    return fills?[NSString stringWithFormat:@"%@\n\n%@",FHText(@"viewer_fit_note_own"),FHText(@"viewer_fit_align")]:NSLocalizedString(@"viewer_fit_note",nil);
+}
+// Row 1106: the page that sets a new Custom viewer by touch, or the one in use.
++ (UIViewController*)customPageFrom:(const custom::ProfileFile&)file in:(UIWindow*)window saved:(void (^)(void))saved {
+    const auto size=panel(window.screen);const auto now=[self orientationOf:window];
+    NSString* current=[self customName];
+    const auto start=custom::startingFrom(file.profiles,current.UTF8String ?: "",[self phoneModel].UTF8String ?: "",size.first,size.second,now);
+    return [[FHCustomViewerController alloc] initWithGeometry:start name:current saved:^(NSString* name){[self useCustom:name];if(saved)saved();}];
+}
++ (void)chooseFrom:(UIViewController*)parent changed:(void (^)(void))changed {FHOpenViewerSheet(parent,changed);}
 + (HeadsetVideo::Codec)codec {
     NSUserDefaults* defaults=NSUserDefaults.standardUserDefaults;
     NSString* stored=[defaults stringForKey:@"codec"];
@@ -301,13 +279,5 @@ void save(UIViewController* parent,NSInteger mode,NSString* link,void (^changed)
     else [defaults setBool:codec==HeadsetVideo::Codec::Hevc forKey:@"hevc"];
 }
 + (void)useH264 {[self useCodec:HeadsetVideo::Codec::H264];}
-+ (void)chooseCodecFrom:(UIViewController*)parent changed:(void (^)(void))changed {
-    // The choice applies from the next desktop the phone catches.
-    UIAlertController* menu=[UIAlertController alertControllerWithTitle:[self codecName] message:nil preferredStyle:UIAlertControllerStyleAlert];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"codec_automatic",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[self useCodec:HeadsetVideo::Codec::Automatic];if(changed)changed();}]];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"headset_hevc",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[self useCodec:HeadsetVideo::Codec::Hevc];if(changed)changed();}]];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"headset_use_h264",nil) style:UIAlertActionStyleDefault handler:^(UIAlertAction* a){[self useH264];if(changed)changed();}]];
-    [menu addAction:[UIAlertAction actionWithTitle:NSLocalizedString(@"decoder_go_back",nil) style:UIAlertActionStyleCancel handler:nil]];
-    [parent presentViewController:menu animated:YES completion:nil];
-}
++ (void)chooseCodecFrom:(UIViewController*)parent changed:(void (^)(void))changed {FHOpenCodecSheet(parent,changed);}
 @end

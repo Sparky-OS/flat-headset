@@ -4,7 +4,6 @@
 "computers" = "コンピューター";
 "finding_computers" = "KDE Connect のコンピューターを検索中…";
 "disconnected" = "切断済み";
-"pairing_failed" = "ペアリングに失敗しました。ローカルネットワークへのアクセス、コンピューター、保存されたペアリングを確認してください。";
 "choose_computer" = "ペアリングするコンピューターを選択してください。";
 "connecting" = "接続中…";
 "disconnect" = "切断";

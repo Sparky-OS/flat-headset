@@ -63,6 +63,10 @@ if [ -n "${FH_RIG_PIPEWIRE_DEBUG:-}" ]; then
 else
   pipewire > "$out/pipewire.log" 2>&1 & pids+=($!)
 fi
+# WirePlumber ends at once when PipeWire's socket is not there yet, and the row then has no picture: seen once on a loaded
+# machine ("Failed to connect to PipeWire", 0 pictures; row 762i, continuation 18), so the socket is waited for as KWin's is.
+for _ in $(seq 1 80); do [ -S "$XDG_RUNTIME_DIR/pipewire-0" ] && break; sleep .25; done
+[ -S "$XDG_RUNTIME_DIR/pipewire-0" ] || { echo "PipeWire did not start (pipewire.log)" >&2; exit 3; }
 wireplumber > "$out/wireplumber.log" 2>&1 & pids+=($!)
 # KWin writes its performance file into its working folder, so it starts in the row's folder.
 (cd "$out" && KWIN_LOG_PERFORMANCE_DATA=${FH_RIG_KWIN_PERF:-0} exec "${FH_RIG_KWIN:-kwin_wayland}" --no-lockscreen --virtual --socket is762i \
