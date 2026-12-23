@@ -62,8 +62,8 @@ int main() {
         kit::applicationActive(true);p.tell(AVAudioSessionInterruptionNotification,@{AVAudioSessionInterruptionTypeKey:@(static_cast<int>(AVAudioSessionInterruptionTypeEnded))});check(p.watch.kept && count("(an interruption ended)")==1,"   it ends with the app active: read and kept");
         p.watch.visible=NO;p.tell(UIApplicationDidBecomeActiveNotification);check(count("(the app is active again)")==1,"the screen is not the one shown: not read");
         @autoreleasepool {[p.watch appLeft];}check(s.listeners==0 && !s.active && !p.watch.listening && p.at(0.3),"the app is left: his own is there, nothing is observed, the audio session ends");
+        @autoreleasepool {p.watch=nil;}check(s.controls==0,"the volume is no longer watched: Apple's control goes with it");
     }
-    check(s.controls==0,"the screen goes: Apple's control goes with it");
     {   // The end screen only reads the volume.
         Phone p(1.0);p.open();@autoreleasepool {p.menu.suspend(osd::Cause::Ended,"ended");p.menu.giveBack("ended");[p.watch closed:"the tracked session ended"];}
         const auto sent=s.events.size();@autoreleasepool {[p.watch endScreen];}p.run(2);
@@ -78,7 +78,7 @@ int main() {
     }
     {   // The control is not on the screen, has no slider, or iOS does not take its value.
         Phone p(1.0);kit::show(p.page,nil);p.open();check(s.events.empty() && p.at(1.0),"Apple's control is on no screen: nothing is sent to it");
-        Phone n(1.0,true);n.open();n.run(3);check(s.events.empty() && !n.watch.kept && n.at(1.0) && n.menu.view().page==osd::Page::Closed,"Apple's control has no slider: not kept, his volume as it was, no menu");
+        Phone n(1.0,true);n.open();n.run(3);check(s.events.empty() && count("not set: this iOS shows no control for it")==2 && !n.watch.kept && n.at(1.0) && n.menu.view().page==osd::Page::Closed,"Apple's control has no slider: not kept, his volume as it was, no menu");
         Phone h(1.0);s.holds=true;h.open();h.run(3);check(!s.events.empty() && !h.watch.kept && h.at(1.0),"iOS does not take the value: not kept, his volume as it was");
     }
     {   // The screen goes with no word before.
