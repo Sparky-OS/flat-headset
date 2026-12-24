@@ -59,7 +59,7 @@ class HotspotNegotiationTest {
     }
 
     @Test fun android10SuggestsByDefaultAndJoinsAtOnceOnlyByChoice() {
-        // decided in review: the default keeps the phone's internet; the immediate join (no internet) is the person's
+        // the default keeps the phone's internet; the immediate join (no internet) is the person's
         assertEquals(HotspotNegotiation.Action.Suggest("test-hotspot", "test-pass-1016", 165, "10.42.0.1"), HotspotNegotiation.onAnswer(up, 29, false))
         assertEquals(HotspotNegotiation.Action.JoinNow("test-hotspot", "test-pass-1016", 165, "10.42.0.1"), HotspotNegotiation.onAnswer(up, 29, true))
     }
