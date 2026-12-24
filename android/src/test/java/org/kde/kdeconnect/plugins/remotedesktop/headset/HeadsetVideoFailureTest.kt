@@ -52,7 +52,7 @@ class HeadsetVideoFailureTest {
         assertEquals(false, video.expireOffer())
     }
 
-    // A new picture size is taken only at a key frame (row 1034); outside one the session stops with the reason.
+    // A new picture size is taken only at a key frame; outside one the session stops with the reason.
     @Test fun geometryRejectionStopsTheSessionInsteadOfRequestingH264() {
         val video = receiver(mockk(relaxed = true)).also { ReflectionHelpers.setField(it, "sequence", 1) }
         assertEquals(-1, video.receive(packet(320, sequence = 2, flags = 0)))

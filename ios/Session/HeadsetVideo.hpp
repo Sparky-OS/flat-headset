@@ -11,7 +11,7 @@ namespace flatheadset {
 // the paired RDP session, as the Android receiver speaks it. Every message starts with nine little-endian
 // 32-bit words: 1, kind, width, height, refresh in millihertz, sequence, flags, payload bytes, 2.
 // Kinds: 1 the computer's offer, 2 ready, 3 one access unit (flag 1: key frame), 4 acknowledged, 5 stop.
-// Three codec entries (row 1077, Daniel: "HVEC when possible, since it's higher quality"):
+// Three codec entries; HEVC when possible, since its quality is higher:
 // Automatic, the default: HEVC when the computer offers it and this phone decodes it in hardware; otherwise the offer
 //   is declined or the stream stopped, the graphics pipeline's H.264 shows, the person is told once, and the session
 //   goes on. Never HEVC in software.
@@ -38,7 +38,7 @@ public:
     HeadsetVideo(bool hevcChosen,std::shared_ptr<Frames> frames,std::uint32_t width,std::uint32_t height,DecoderFactory decoders)
         :HeadsetVideo(hevcChosen?Codec::Hevc:Codec::H264,std::move(frames),width,height,std::move(decoders)) {}
     static const char* codecName(Codec codec){return codec==Codec::Automatic?"Automatic":codec==Codec::Hevc?"HEVC":"H.264";}
-    // The person's stored choice (row 1077). CODEC is the "codec" key, empty when absent: "automatic", "hevc" or
+    // The person's stored choice. CODEC is the "codec" key, empty when absent: "automatic", "hevc" or
     // "h264". Without it the earlier key "hevc" keeps its meaning (HEVC_KEY 1: HEVC chosen; 0: H.264 chosen, by the
     // menu or by "Use H.264" after a failure; -1: absent). Neither key: Automatic, the default. An unknown CODEC value
     // gives Automatic with KNOWN false, for the log.

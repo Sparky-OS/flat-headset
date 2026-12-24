@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include <array>
-// What is drawn over the picture during a desktop session (row 1078, Daniel: "anything that uses the 3D mode and is
-// 2D should be shown in both eyes at the exact same position if relevant to the person whearing it inside the viewer
-// hardware, and the ones to close live outside it if accessed by the phone").
+// What is drawn over the picture during a desktop session. A 2D element that matters to the person wearing the
+// viewer is shown in both eyes at the exact same position; the ones that close things from the phone stay outside the eyes.
 // Each element for the person in the viewer is placed once, in one eye's own coordinates, and drawn in both halves
 // of the panel at that same place. Controls worked by hand (the decoder choice's buttons, Go back after the session
 // ended) are not part of the eyes' picture and are laid out by the screen on their own. No Stop is drawn during a

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Every 2D element drawn for the person in the viewer is in both eyes at the same place (row 1078), on the iPhone
+// Every 2D element drawn for the person in the viewer is in both eyes at the same place, on the iPhone
 // 8 Plus's panel in points and in pixels: the right eye's copy is the left eye's moved by exactly half the width,
 // each copy stays inside its own eye's half, and the copies never cross the middle.
 #include "../Sources/EyeLayout.hpp"

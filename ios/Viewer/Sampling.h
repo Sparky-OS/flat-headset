@@ -8,13 +8,13 @@
 #define FH_FLOOR std::floor
 #endif
 struct FHSample { float x,y; unsigned eye; bool visible; };
-// The fitted viewer's curve and the picture's size in each eye (row 1079). The curve scales a panel point's distance
+// The fitted viewer's curve and the picture's size in each eye. The curve scales a panel point's distance
 // from the eye's centre by 1 + k1 r² + k2 r⁴, r being that distance over half the eye's diagonal; the eye's whole
 // picture covers pictureWidth by pictureHeight of the eye's half of the panel, and its centre stands picturesApart of
 // the eye's width outward from the eye's centre (left eye to the left, right eye to the right), so that the black
 // between the two pictures grows without the pictures changing size; the curve stays centred on the eye's half, where
 // the lens is. The built-in values are the existing
-// shinecon-fit-d (not a QR coefficient); the main session may change them between Catches in the hidden Catch
+// shinecon-fit-d (not a QR coefficient); a developer may change them between Catches in the hidden Catch
 // settings, never a person's option yet.
 struct FHFit { float k1,k2,pictureWidth,pictureHeight,picturesApart; };
 inline FHSample fittedSample(float x,float y,float width,float height,FHFit fit) {

@@ -43,7 +43,7 @@ class PanelControlServerTest {
             activity.getSharedPreferences(HeadsetFitOverlay.PREFERENCES, Activity.MODE_PRIVATE)
                 .edit().putString(HeadsetLink.PREFERENCE, format).commit()
             if (guess != null) {
-                // the app's own timing of one format, which its Automatic choice then guesses (row 1034)
+                // the app's own timing of one format, which its Automatic choice then guesses
                 activity.getSharedPreferences("headset-link-timing", android.content.Context.MODE_PRIVATE).edit()
                     .putLong("$guess-render", 12).putLong("$guess-interval", 17).putInt("$guess-samples", 60)
                     .putLong("$guess-time", System.currentTimeMillis()).commit()
@@ -98,7 +98,7 @@ class PanelControlServerTest {
     @Test fun halfSideBySideConnectsAfterJsonRoundTrip() = exchange(HeadsetLink.HALF_SBS_720)
     @Test fun fullTopBottomConnectsAfterJsonRoundTrip() = exchange(HeadsetLink.TB_720)
 
-    // Row 1034: an Automatic guess is marked; an older computer confirms it without the mark, KDE Connect gives it back
+    // An Automatic guess is marked; an older computer confirms it without the mark, KDE Connect gives it back
     // as it was, and a computer that calibrates confirms the native link with the mark.
     @Test fun automaticGuessConfirmedByAnOlderComputer() = exchange(HeadsetLink.AUTOMATIC, guess = HeadsetLink.HALF_TB_720) {
         it.getJSONObject("panel").remove(HeadsetLink.DESCRIPTOR_AUTOMATIC)

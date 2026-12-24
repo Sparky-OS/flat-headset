@@ -63,7 +63,7 @@ int frameNumber(const Frame& f,int ex,int ey,int painted,double sx,double sy) {
     }
     return number;
 }
-// Row 1034: the output's pictures KWin may fit into a stream of the size its consumer asked for (FH_RIG_SOURCE_PICTURES,
+// The output's pictures KWin may fit into a stream of the size its consumer asked for (FH_RIG_SOURCE_PICTURES,
 // WxH[,WxH]); each eye stands in its half by one factor, centred, as KWin's fitEyes places it (outputscreencastsource.cpp).
 struct SourcePlacement{int x=0,y=0,painted=0;double scale=1;};
 std::vector<SourcePlacement> sourcePlacements(int fw,int fh) {
@@ -190,7 +190,7 @@ int main(int argc,char** argv) {
         link->setResumed(true);
     }
     // FH_RIG_DECODER_REFUSES=WxH: the rig's decoder stands in for a phone whose decoder takes pictures up to WxH and
-    // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run (row 1034).
+    // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run.
     HeadsetVideo::DecoderFactory decoders=hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory();
     if(const char* refuses=std::getenv("FH_RIG_DECODER_REFUSES"); hevc && refuses) {
         unsigned maxWidth=0,maxHeight=0;
@@ -264,7 +264,7 @@ int main(int argc,char** argv) {
             const int ew=topBottom?width:width/2,eh=topBottom?height/2:height;
             double sx=layout=="sbs-half-720"?0.5:1.0,sy=layout=="tb-half-720"?0.5:1.0;
             int painted=static_cast<int>(std::lround(eh/sy)),fx=0,fy=0;
-            // A side-by-side picture of another size than the panel (row 1034): each eye stands fitted in its half
+            // A side-by-side picture of another size than the panel: each eye stands fitted in its half
             // (PictureFit.hpp), so the blocks are read at the eye's painted height scaled by the fit, from its corner.
             if(headset && !topBottom) {
                 auto picture=headset->pictureSize();EyeFit fit;
@@ -275,7 +275,7 @@ int main(int argc,char** argv) {
             }
             int left=frameNumber(*frame,fx,fy,painted,sx,sy);
             int right=frameNumber(*frame,topBottom?0:ew+fx,topBottom?eh:fy,painted,sx,sy);
-            // Row 1034: a placement of a fitted output picture wins when its number follows the last one read.
+            // A placement of a fitted output picture wins when its number follows the last one read.
             if(!topBottom && !(left==right && left>=0 && (lastRead<0 || ((left-lastRead)%4096+4096)%4096<=8))) {
                 const auto distance=[&](int v){return lastRead<0?0:((v-lastRead)%4096+4096)%4096;};
                 bool fitted=false;

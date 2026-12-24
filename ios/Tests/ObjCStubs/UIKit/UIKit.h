@@ -305,7 +305,7 @@ int UIApplicationMain(int, char**, NSString*, NSString*);
 + (instancetype)stringWithUTF8String:(const char*)string;
 @end
 
-// iStereoVR, the Home button's clean stop, the per-eye overlays and the Catch settings (row 762i part 2).
+// iStereoVR, the Home button's clean stop, the per-eye overlays and the Catch settings.
 @class UIEvent, UIGestureRecognizer, UIWindowScene;
 @interface UIEvent : NSObject @end
 @interface UIFont : NSObject

@@ -82,7 +82,7 @@ class RemoteDesktopActivity : BaseActivity<ActivityRemoteDesktopBinding>(), Remo
     private var observedDevice: Device? = null
     private var observedPlugin: RemoteDesktopPlugin? = null
     private var started = false
-    /** The link the computer negotiated for this cast (row 1016): its address there, where the stream goes; the
+    /** The link the computer negotiated for this cast: its address there, where the stream goes; the
      * sentence the screen shows while the link is made */
     private var linkHost: InetAddress? = null
     private var linkNote: String? = null

@@ -19,7 +19,7 @@ import org.kde.kdeconnect.ui.PluginSettingsFragment
 import java.lang.ref.WeakReference
 
 /**
- * Asks the paired computer for a link before a stream (row 1016): this phone's Wi-Fi capability and its current
+ * Asks the paired computer for a link before a stream: this phone's Wi-Fi capability and its current
  * link go with the request; the computer keeps the network both are on, or starts its hotspot on a channel this
  * phone named and answers with its name and password, or says that no Wi-Fi both can use exists (the USB cable).
  * The answer comes only over the paired link; this plugin never pairs.

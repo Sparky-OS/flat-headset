@@ -30,7 +30,7 @@ object PanelDescriptor {
             put("version", if (link == HeadsetLink.NATIVE) 1 else 2)
             if (link != HeadsetLink.NATIVE) put("linkFormat", link)
             // The format above is this app's guess, not the person's choice: a computer that calibrates the link itself
-            // sets it aside (row 1034); an older one reads named keys only and keeps it.
+            // sets it aside; an older one reads named keys only and keeps it.
             if (link != HeadsetLink.NATIVE && selected == HeadsetLink.AUTOMATIC) put(HeadsetLink.DESCRIPTOR_AUTOMATIC, true)
             put("identity", identity)
             put("name", "Flat Headset (${android.os.Build.MODEL.filter { !it.isISOControl() }.take(80)})")
@@ -41,8 +41,8 @@ object PanelDescriptor {
             put("widthMm", if (dpiX > 0 && dpiY > 0) (width * 25.4 / dpiX).roundToInt() else 0)
             put("heightMm", if (dpiX > 0 && dpiY > 0) (height * 25.4 / dpiY).roundToInt() else 0)
             put("splitEye", true)
-            // This app takes a picture of any size up to its panel, fitted by one factor per eye, on HEVC and H.264
-            // (row 1034); an older KRdp ignores the key, KRdp +stereo3d17 bounds the stream by the panel.
+            // This app takes a picture of any size up to its panel, fitted by one factor per eye, on HEVC and
+            // H.264; an older KRdp ignores the key, KRdp +stereo3d17 bounds the stream by the panel.
             put(HeadsetPictureSize.DESCRIPTOR_ANY_SIZE, true)
             put("lensProfile", when {
                 FittedLensCorrection.enabled(activity, noLenses) -> FittedLensCorrection.PROFILE

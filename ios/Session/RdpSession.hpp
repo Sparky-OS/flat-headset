@@ -28,7 +28,7 @@ public:
     std::shared_ptr<DecoderChoice> decoderChoice() const {return decoderChoice_;}
     std::shared_ptr<HeadsetVideo> headsetVideo() const {return headset_;}
     // The desktop's size on the graphics pipeline (H.264), width in the high 32 bits; 0 before the first. A size other than
-    // the panel's is fitted to it, each eye by one factor (row 1034).
+    // the panel's is fitted to it, each eye by one factor.
     std::uint64_t desktopSize() const {return desktopSize_.load();}
     std::shared_ptr<PoseLink> pose() const {return pose_;}
     // Why HEVC could not be used, in the words the person reads; empty unless the failure is Codec.

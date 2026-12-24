@@ -19,7 +19,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 /**
- * Row 1016, in a disposable emulator: the hotspot plugin over a real link to a paired computer's kdeconnectd. Mode
+ * In a disposable emulator: the hotspot plugin over a real link to a paired computer's kdeconnectd. Mode
  * `start` sends the plugin's own request (what this Android level can say of its Wi-Fi) and acts on the computer's
  * answer as the headset's start does (the network saved the way this level allows); the sentence is shown on screen.
  * Mode `stop` ends the link. Mode `locale` (`-e locale pt-BR`) sets the phone's language as a person does in Android's

@@ -63,7 +63,7 @@ std::int64_t milliseconds(){return std::chrono::duration_cast<std::chrono::milli
 struct RdpSession::Native {
     struct Context {rdpClientContext client;RdpSession* owner;};
     IWTSVirtualChannel* headsetChannel=nullptr; // Used only on FreeRDP's dynamic channel thread.
-    // The H.264 path's fit of a desktop of another size (row 1034); used only on FreeRDP's update thread.
+    // The H.264 path's fit of a desktop of another size; used only on FreeRDP's update thread.
     EyeScaler eyeScaler;std::vector<std::uint8_t> fitted;bool fitFailedTold=false;
     static void headsetWrite(RdpSession* o,const std::vector<std::uint8_t>& reply) {
         auto* channel=o->native_->headsetChannel;
@@ -182,7 +182,7 @@ struct RdpSession::Native {
     static BOOL resize(rdpContext* c) {
         auto* o=reinterpret_cast<Context*>(c)->owner;
         // A desktop of the panel's size is shown as it is; one of another size (a server whose stream follows a mode
-        // change, row 1034) is fitted, each eye by one factor in its half (Frames::publish), as the HEVC path does.
+        // change) is fitted, each eye by one factor in its half (Frames::publish), as the HEVC path does.
         const UINT32 width=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopWidth),height=freerdp_settings_get_uint32(c->settings,FreeRDP_DesktopHeight);
         const std::string panel=std::to_string(o->grant_->width_)+"x"+std::to_string(o->grant_->height_),desktop=std::to_string(width)+"x"+std::to_string(height);
         EyeFit fit;

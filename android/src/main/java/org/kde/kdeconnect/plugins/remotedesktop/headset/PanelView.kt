@@ -98,7 +98,7 @@ class PanelView(context: Context, private val noLenses: Boolean, private val pro
         decoderImage?.setDefaultBufferSize(width, height)
     }
 
-    /** The decoder's surface for pictures of W x H, any size that splits into two eyes (row 1034); fitted on the panel. */
+    /** The decoder's surface for pictures of W x H, any size that splits into two eyes; fitted on the panel. */
     fun decoderSurface(width: Int, height: Int): android.view.Surface? {
         val ready = java.util.concurrent.CountDownLatch(1)
         var result: android.view.Surface? = null

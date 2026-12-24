@@ -6,7 +6,7 @@
 #include "../Viewer/Viewer.hpp"
 #include "CatchSettings.hpp"
 // The desktop in the viewer. Everything drawn over the picture for the person wearing the viewer is drawn once in
-// each eye's half at the same place (EyeLayout.hpp, row 1078); no Stop is drawn during a session: leaving the app
+// each eye's half at the same place (EyeLayout.hpp); no Stop is drawn during a session: leaving the app
 // with the Home button stops it (FHComputersController). Go back and the decoder choice's buttons are worked by hand
 // with the phone out of the viewer and are not part of the eyes' picture.
 @interface FHDesktopController : UIViewController

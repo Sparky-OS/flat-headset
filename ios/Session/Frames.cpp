@@ -12,7 +12,7 @@ bool Frames::publish(const uint8_t* p,size_t size,size_t stride,uint32_t w,uint3
     try {
         if(published)*published=0;
         const size_t row=static_cast<size_t>(width_)*4;
-        // A desktop of another size than the panel (a server whose stream follows a mode change, row 1034): each eye is
+        // A desktop of another size than the panel (a server whose stream follows a mode change): each eye is
         // fitted in its half by one factor, centred, black around it, as the HEVC path does (PictureFit.hpp).
         if(p && (w!=width_ || h!=height_))return publishFitted(p,size,stride,w,h,published);
         if(!p || w!=width_ || h!=height_ || stride<row || stride>std::numeric_limits<size_t>::max()/height_ || size<stride*height_)return false;

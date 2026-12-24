@@ -80,7 +80,7 @@ void rules() {
         auto offer=message(1,W,H,R,0,0,0);v.receive(offer.data(),offer.size(),reply);
         auto f=message(3,W,H,R,1,0,100);check(!v.receive(f.data(),f.size(),reply) && v.failure().find("key frame")!=std::string::npos,"a first frame that is not a key frame fails");
     }
-    {   // An offer at another size than the panel is taken and the picture fitted to the panel (row 1034); an older
+    {   // An offer at another size than the panel is taken and the picture fitted to the panel; an older
         // computer's offer has no OfferAnySize flag and gets the plain ready answer.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(true,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
         auto offer=message(1,W*2,H,R,0,0,0);
@@ -214,7 +214,7 @@ void rules() {
         auto offer=message(1,W,H,R,0,0,0);
         check(v.receive(offer.data(),offer.size(),reply) && word(reply,1)==5,"a late offer is declined");
     }
-    // Automatic, the default (row 1077): HEVC when the computer offers it and the phone decodes it in hardware;
+    // Automatic, the default: HEVC when the computer offers it and the phone decodes it in hardware;
     // otherwise H.264 shows, the person is told once, and the session goes on.
     {   // With an offer: HEVC shown.
         auto frames=std::make_shared<Frames>(W,H);HeadsetVideo v(HeadsetVideo::Codec::Automatic,frames,W,H,fake());confirm(v);Presenter p(frames);std::vector<std::uint8_t> reply;
@@ -343,7 +343,7 @@ void recorded(const char* path,std::uint32_t panelScaleNumerator=1,std::uint32_t
 int main(int argc,char** argv) {
     rules();
     if(argc>1){recorded(argv[1]);recorded(argv[1],2,1);recorded(argv[1],1,2);recorded(argv[1],3,4);recorded(argv[1],4,3);}else check(false,"the recorded channel's path is given");
-    // The stored choice (row 1077): nothing stored is Automatic; the earlier "hevc" key keeps its meaning; "codec" wins.
+    // The stored choice: nothing stored is Automatic; the earlier "hevc" key keeps its meaning; "codec" wins.
     {
         using C=HeadsetVideo::Codec;bool known=false;
         check(HeadsetVideo::storedCodec("",-1,known)==C::Automatic && known,"nothing stored: Automatic, the default");

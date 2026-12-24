@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Row 1079: the hidden Catch settings change the fit's curve and the picture's size in each eye without a new build;
+// the hidden Catch settings change the fit's curve and the picture's size in each eye without a new build;
 // the built-in values are today's mapping exactly; a faulty file refuses the Catch with its reason; the test picture
 // is the same in both eyes; the log line names the viewer and the fit.
 #include <tuple>

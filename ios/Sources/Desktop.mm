@@ -173,7 +173,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     }
     if(_settings.testPicture && ![self makeTestPicture:device]){[self failWithKey:@"renderer_failed"];return;}
 }
-// The fit's test picture (row 1079), BGRA like the desktop's pictures, drawn through the same lens path.
+// The fit's test picture, BGRA like the desktop's pictures, drawn through the same lens path.
 - (BOOL)makeTestPicture:(id<MTLDevice>)device {
     const auto width=static_cast<std::uint32_t>(_viewer->width),height=static_cast<std::uint32_t>(_viewer->height);
     const std::size_t stride=static_cast<std::size_t>(width)*4;std::vector<std::uint8_t> pixels(stride*height);

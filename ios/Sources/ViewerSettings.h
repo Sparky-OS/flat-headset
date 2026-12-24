@@ -10,7 +10,7 @@
 + (NSString*)name;
 + (void)importLink:(NSString*)link from:(UIViewController*)parent;
 + (void)chooseFrom:(UIViewController*)parent changed:(void (^)(void))changed;
-// The headset video's codec (row 1077): Automatic, the default (HEVC when the computer offers it and this phone
+// The headset video's codec: Automatic, the default (HEVC when the computer offers it and this phone
 // decodes it in hardware, otherwise H.264, said once), or the person's own HEVC or H.264. Stored as "codec"; the
 // earlier "hevc" key keeps its meaning (HeadsetVideo::storedCodec).
 + (flatheadset::HeadsetVideo::Codec)codec;

@@ -75,7 +75,7 @@ class HeadsetVideo(private val panel: PanelView, private val enabled: () -> Bool
                 require(hz in 1000..240000)
                 offered = true
                 onOffer()
-                // Any picture that splits into two eyes is taken and fitted to the panel (row 1034): a link format's
+                // Any picture that splits into two eyes is taken and fitted to the panel: a link format's
                 // 2560x720 on a 1920x1080 phone, or a transmission smaller than the panel.
                 require(HeadsetPictureSize.fits(w, h)) { "The computer offered HEVC at ${w}x$h, which does not split into two eyes" }
                 val hevc = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { info ->

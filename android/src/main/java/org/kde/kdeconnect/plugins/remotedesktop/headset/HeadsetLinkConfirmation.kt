@@ -4,11 +4,11 @@ package org.kde.kdeconnect.plugins.remotedesktop.headset
 import org.json.JSONObject
 
 /**
- * Which link format the stream comes in, read from the panel descriptor the computer confirmed (row 1034).
+ * Which link format the stream comes in, read from the panel descriptor the computer confirmed.
  *
  * A format the person chose is confirmed unchanged, as before. A format this app only guessed (its Automatic) carries
  * [HeadsetLink.DESCRIPTOR_AUTOMATIC]: a computer that measures the link itself confirms the native link with that mark
- * (it calibrates the transmission on the phone, as Daniel asked on 2026-12-04), and an older computer confirms the
+ * (it calibrates the transmission on the phone), and an older computer confirms the
  * guess as it was, without the mark. Returns null when the computer confirmed a different panel.
  */
 internal object HeadsetLinkConfirmation {

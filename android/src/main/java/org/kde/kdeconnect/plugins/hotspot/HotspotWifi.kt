@@ -126,8 +126,7 @@ internal class HotspotWifiJoiner(private val context: Context) {
     }
 
     /** The end of the casting: an immediate join is released; a saved or suggested network stays, and the phone goes
-     * back to its own network by itself once the hotspot is off (Daniel, 2026-11-29: "achivable by simply disabling
-     * the hotspot") */
+     * back to its own network by itself once the hotspot is off */
     fun release() {
         request?.let { (context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it) }
         request = null

@@ -3,13 +3,13 @@
 #include "../Viewer/FitProfiles.hpp"
 #include <string>
 namespace flatheadset {
-// The hidden Catch settings (row 1079): values the main session changes between Catches without a new signed build,
+// The hidden Catch settings: values a developer changes between Catches without a new signed build,
 // never a person's option yet. The file is ".catch-settings.json" in the app's Documents folder (hidden from the
 // Files app by its leading dot; ios-deploy --upload writes it), read at every Catch:
 //   {"fit":{"k1":0.13,"k2":0,"pictureWidth":1,"pictureHeight":1,"picturesApart":0},"testPicture":false,"recordMotion":false}
 // Every member is optional and an absent one keeps the built-in value of the screen in use (FitProfiles.hpp). An unknown member, a wrong type, a number
 // that is not finite, a picture size that is not above zero or a picturesApart outside -0.25 to 0.25 refuses the Catch with the reason: nothing in the file
-// is ignored or replaced behind the main session's back. No file means the built-in values.
+// is ignored or replaced without saying so. No file means the built-in values.
 struct CatchSettings {
     FHFit fit=FHFitBuiltIn;
     bool testPicture=false;  // The fit's test picture in place of the desktop (Pattern.hpp makeTestPicture).

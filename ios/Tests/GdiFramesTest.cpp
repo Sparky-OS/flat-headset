@@ -28,13 +28,13 @@ int main() {
             assert(pixel[0]==(x<4?10:200) && pixel[1]==y && pixel[2]==i && pixel[3]==255);
         }
     }
-    // Row 1034: a desktop of another size than the panel is fitted, each eye by one factor in its half, not refused.
+    // A desktop of another size than the panel is fitted, each eye by one factor in its half, not refused.
     Frames other(4,8);assert(endGdiPaint(g,other));
     {
         auto fitted=other.take();assert(fitted && fitted->width==4 && fitted->height==8);
         for(unsigned y=0;y<8;++y)for(unsigned x=0;x<4;++x){const auto* pixel=fitted->pixels.data()+(y*4+x)*4;assert(pixel[0]==((y==3 || y==4)?(x<2?10:200):0) && pixel[3]==255);}
     }
-    // Row 1034, continuation 8: with a fit given, a desktop of the panel's size is published as it is and the fit is not
+    // With a fit given, a desktop of the panel's size is published as it is and the fit is not
     // called; one of another size is published as the fit returns it; a fit that cannot fit fails the paint.
     {
         int calls=0;std::vector<std::uint8_t> fittedPicture(4*8*4,77);

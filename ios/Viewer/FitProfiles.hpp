@@ -7,7 +7,7 @@ namespace flatheadset {
 // October 2026 on a 2340x1080 Android phone).
 //
 // Apple's 5.5 inch panel, 1920x1080 at 401 ppi (iPhone7,1 to iPhone10,5, the Plus models), in the VR Shinecon: found
-// on 2026-12-06 on an iPhone 8 Plus (row 1079). The curve of the first fit holds; the picture is 0.952 of each eye in
+// on 2026-12-06 on an iPhone 8 Plus. The curve of the first fit holds; the picture is 0.952 of each eye in
 // both directions and stands 0.05225 of the eye's width outward: no black at each eye's own outer side, 55 px above
 // and below, 176 px between the two pictures.
 inline constexpr FHFit FHFitApplePlus{0.13f,0.0f,0.952f,0.952f,0.05225f};

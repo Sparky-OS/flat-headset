@@ -6,8 +6,8 @@
 // Usage: rig-acquire PANEL.json REPLY.json
 //
 // rig-acquire --confirm=TRANSPORT PANEL.json CONFIRMED.json: asks the same question with that transport and writes only
-// the reply's "panel", the descriptor the computer confirmed (KRdp's own discovery, "ssdp" and "usb", writes exactly that
-// into the phone's connect message, which the Android app reads to know the stream's link format; row 1034, trap 71),
+// the reply's "panel", the descriptor the computer confirmed (KRdp's own discovery, "ssdp" and "usb", writes exactly that into
+// the phone's connect message, which the Android app reads to know the stream's link format),
 // then leaves the bus, which ends the lease. The reply's password and port are not written.
 #include <QCoreApplication>
 #include <QDBusArgument>

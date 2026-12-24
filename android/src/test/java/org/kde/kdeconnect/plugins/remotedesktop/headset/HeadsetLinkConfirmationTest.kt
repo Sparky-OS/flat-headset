@@ -21,7 +21,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 
-/** Row 1034: this app marks a link format it only guessed, and shows the stream in the format the computer confirmed. */
+/** This app marks a link format it only guessed, and shows the stream in the format the computer confirmed. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [28])
 @ConscryptMode(ConscryptMode.Mode.OFF)
@@ -100,7 +100,7 @@ class HeadsetLinkConfirmationTest {
         assertNull(HeadsetLinkConfirmation.format(chosen, hostCopy(chosen) { it.put("version", 1); it.remove("linkFormat"); it.put(HeadsetLink.DESCRIPTOR_AUTOMATIC, true) }))
     }
 
-    // Row 1034, trap 71: the format the headset's view is given (HeadsetLink.EXTRA), on each route.
+    // The format the headset's view is given (HeadsetLink.EXTRA), on each route.
 
     @Test fun theViewIsGivenNativeAfterASetAsideGuess() {
         val panel = measured(HeadsetLink.AUTOMATIC, HeadsetLink.HALF_SBS_720)

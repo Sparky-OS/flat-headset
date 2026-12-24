@@ -47,7 +47,7 @@ int main() {
         rejects([&]{SessionControl bad(peer.id,peerPin,localPin,"untrusted.example",{1920,1080,60000});});
         rejects([&]{RdpSession bad(nullptr);});
     }
-    {   // The descriptor says this app takes a picture of any size up to its panel (row 1034; KRdp's PanelDescriptor "anySize").
+    {   // The descriptor says this app takes a picture of any size up to its panel (KRdp's PanelDescriptor "anySize").
         auto c=controller();auto q=begin(*c);
         assert(q["body"]["panel"].contains("anySize") && q["body"]["panel"]["anySize"]==true && q["body"]["panel"]["splitEye"]==true);
     }

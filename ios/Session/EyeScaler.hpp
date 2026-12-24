@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 namespace flatheadset {
-// The H.264 path's fit (row 1034): a desktop of another size than the panel, BGRA as FreeRDP's GDI holds it, each eye
+// The H.264 path's fit: a desktop of another size than the panel, BGRA as FreeRDP's GDI holds it, each eye
 // scaled into its half by one factor, centred, black around it (PictureFit.hpp), as the HEVC path fits its pictures.
 // A shrink averages the source pixels each panel pixel covers (area, as KWin shrinks); an enlargement interpolates
 // linearly. Each eye is read only within its own half of the desktop, so nothing of one eye reaches the other.

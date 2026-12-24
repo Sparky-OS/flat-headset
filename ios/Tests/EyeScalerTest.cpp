@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The H.264 path's fit (row 1034): a desktop of another size, each eye scaled into its half by one factor (area for a shrink, linear for an enlargement), centred,
+// The H.264 path's fit: a desktop of another size, each eye scaled into its half by one factor (area for a shrink, linear for an enlargement), centred,
 // black around it, with nothing of one eye in the other's half.
 #include "../Session/EyeScaler.hpp"
 #include <chrono>

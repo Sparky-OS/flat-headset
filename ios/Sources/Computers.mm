@@ -222,7 +222,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     _wasInBackground=NO;
     if(self.navigationController.topViewController==self)[self discover];
 }
-// Row 1078: the Home button leaves the app, and the session stops cleanly: the computer is told (KDE Connect's stop
+// The Home button leaves the app, and the session stops cleanly: the computer is told (KDE Connect's stop
 // after the RDP session closes), the log says so, the desktop screen is gone, and the link is closed. Apple: "first
 // call beginBackgroundTask(expirationHandler:) and then run the task on a dispatch queue or secondary thread."
 - (void)leftApp {
@@ -259,7 +259,7 @@ int64_t mono(){return std::chrono::duration_cast<std::chrono::seconds>(std::chro
     [_services removeAllObjects];[_peers removeAllObjects];[self.tableView reloadData];
     if(self.presentedViewController)[self dismissViewControllerAnimated:NO completion:nil];_status.text=NSLocalizedString(@"disconnected",nil);
 }
-// Row 1079: the hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
+// The hidden Catch settings are read at every Catch, and the viewer in use and its fit go to the log.
 - (void)catchDesktop {
     if(!(_run && _run->approved && !_run->canceled)){_status.text=sessionText(SessionStatus::Untrusted);return;}
     CatchSettings settings;settings.fit=[FHViewerSettings builtInFitForScreen:self.view.window.screen];

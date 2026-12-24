@@ -2,9 +2,9 @@
 package org.kde.kdeconnect.plugins.hotspot
 
 /**
- * The phone's half of the link negotiation with Sparky Stereo OS (row 1016), free of Android classes so it is tested
- * on the JVM. Daniel, 2026-12-01: "the channel deppends on the phone as well, so, our programs negotiate, not the
- * link"; "the pc also might have different harware"; "no compatible wifi, please connect usb cable".
+ * The phone's half of the link negotiation with Sparky Stereo OS, free of Android classes so it is tested
+ * on the JVM. The channel depends on the phone and on the computer's Wi-Fi hardware, so the two programs
+ * negotiate it, not the link; with no channel in common the person is asked to connect the USB cable.
  *
  * What the phone can say of its Wi-Fi depends on the Android version (WifiManager reference):
  *  - API 34 and later: getAllowedChannels(band, OP_MODE_STA), the channels it may use as a station here;

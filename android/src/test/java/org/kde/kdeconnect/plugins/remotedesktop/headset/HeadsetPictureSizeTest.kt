@@ -4,7 +4,7 @@ package org.kde.kdeconnect.plugins.remotedesktop.headset
 import org.junit.Assert.*
 import org.junit.Test
 
-/** The channel's picture sizes as KRdp +stereo3d17 sends them (row 1034). */
+/** The channel's picture sizes as KRdp +stereo3d17 sends them. */
 class HeadsetPictureSizeTest {
     @Test fun anOfferThatTakesAnySizeIsAnsweredReadyAnySize() {
         assertEquals(3, HeadsetPictureSize.readyAnswer(2))

@@ -15,8 +15,8 @@ inline bool endGdiPaint(rdpGdi* g,Frames& frames) {
     if(g->primary->hdc->hwnd->invalid->null)return true;
     return frames.publish(g->primary_buffer,static_cast<size_t>(g->stride)*g->height,g->stride,g->width,g->height);
 }
-// The same, with a desktop of another size than PANEL_WIDTH x PANEL_HEIGHT (a server whose stream follows a mode change,
-// row 1034) given to FIT first: FIT(pixels, stride, width, height) returns the fitted panel-sized picture, or null when it
+// The same, with a desktop of another size than PANEL_WIDTH x PANEL_HEIGHT (a server whose stream follows a mode
+// change) given to FIT first: FIT(pixels, stride, width, height) returns the fitted panel-sized picture, or null when it
 // cannot be fitted (the paint then fails and the session says why).
 template<class Fit>
 inline bool endGdiPaint(rdpGdi* g,Frames& frames,std::uint32_t panelWidth,std::uint32_t panelHeight,Fit&& fit) {
