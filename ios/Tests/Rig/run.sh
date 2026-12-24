@@ -16,7 +16,7 @@
 #   FH_RIG_CONTENT          optional host path of a picture the rig picture shows instead of its bar (the artifact measure)
 #   FH_RIG_PAN              pixels the content moves left each painted frame (default 4)
 #   FH_RIG_OUT          host folder that receives the row folder ROW
-#   FH_RIG_NAME         container name prefix (the lane's prefix)
+#   FH_RIG_NAME         container name prefix
 #   FH_RIG_IDS          file that receives each container's full ID before it is removed
 #   FH_RIG_IMAGE        the image with KWin, PipeWire and KRdp (default sd762-protocol-build:28)
 #   FH_RIG_KWIN         a kwin_wayland without file capabilities (default: the image's copy in /opt/sd762/fixtures/kwin-bin)
@@ -45,18 +45,18 @@
 #   FH_RIG_DECODER_REFUSES optional WxH: the receiver's decoder refuses to open a picture larger than WxH (a phone whose
 #                       decoder takes less), for the refusal and the stop that tells the computer why
 #   FH_RIG_MEMORY=1     every file the row writes while it runs goes to a tmpfs of the container (/outm), copied to
-#                       the row folder after the row ends: no row file waits on a disk's journal (row 1034, continuation 7)
+#                       the row folder after the row ends: no row file waits on a disk's journal
 #   FH_RIG_WRITE_DIR    the same with a host folder instead of the tmpfs (the control: the row's files on that disk)
-#   FH_RIG_SOURCE_PICTURES optional WxH[,WxH]: output pictures KWin may fit into the stream (row 1034); the receiver
+#   FH_RIG_SOURCE_PICTURES optional WxH[,WxH]: output pictures KWin may fit into the stream; the receiver
 #                       also reads the frame number where each would stand
 #   FH_RIG_TOOLS        optional host folder mounted read only at /rig-tools (FH_RIG_TOOLS=/rig-tools inside), for the
-#                       programs a script of FH_RIG_AT_SCRIPT runs (row 1034: Display Settings' page driven by fake input)
+#                       programs a script of FH_RIG_AT_SCRIPT runs (Display Settings' page driven by fake input)
 #   FH_RIG_PLACE_CLASSES  window classes, separated by commas, that the rig puts full screen on the panel beside its own picture
 #                       (for example org.kde.gwenview for a viewer row); any other window stays where KWin places it
 #   FH_RIG_HOLD_AFTER   seconds the session stays up after the receiver ended, so a row can watch the desktop after the
 #                       phone left (the row's own script stops the receiver)
 #   FH_RIG_SPLIT_EYE=0  the panel descriptor without split eye: KWin makes a networked screen with one picture, as for a
-#                       Cast device (row 1034: the page shows no transmission resolution for it)
+#                       Cast device (the page shows no transmission resolution for it)
 #   FH_RIG_KRDP         optional host folder of a KRdp build (its bin/ holds krdpserver and libKRdp): the row runs that
 #                       krdpserver with its libraries first, instead of the image's installed KRdp
 set -euo pipefail

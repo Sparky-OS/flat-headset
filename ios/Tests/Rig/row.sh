@@ -45,7 +45,7 @@ if os.environ.get('FH_RIG_ANY_SIZE') == '1':
     panel['anySize'] = True
 if sys.argv[2] != 'native':
     panel.update(version=2, linkFormat=sys.argv[2])
-    # the Android app's own Automatic guess of that format, marked (row 1034, continuation 21)
+    # the Android app's own Automatic guess of that format, marked
     if os.environ.get('FH_RIG_LINK_AUTOMATIC') == '1':
         panel['linkFormatAutomatic'] = True
 json.dump(panel, open(sys.argv[1], 'w'))
@@ -116,7 +116,7 @@ esac
   exit 0
 fi
 # The format the receiver shows the stream in follows the computer's confirmation of the descriptor, by the Android app's
-# own rule (link-confirmation.py, the cases its unit tests share; row 1034, trap 71). The row's KRdp answers the descriptor
+# own rule (link-confirmation.py, the cases its unit tests share). The row's KRdp answers the descriptor
 # as its panel service over its own discovery's transport, "ssdp" (the standalone app's route: KRdp's discovery writes that
 # reply's descriptor into the phone's connect message), and the receiver's picture size and layout become those of the
 # format the app would give its view. A guess the computer set aside is shown as the native link; a computer that keeps

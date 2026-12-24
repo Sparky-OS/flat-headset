@@ -23,14 +23,14 @@ target_compile_features(launch-test PRIVATE cxx_std_17)
 target_compile_options(launch-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME launch-routing COMMAND launch-test)
 
-# Row 1079: the hidden Catch settings (the fit's curve and the picture's size in each eye) and the test picture.
+# The hidden Catch settings (the fit's curve and the picture's size in each eye) and the test picture.
 add_executable(catch-settings-test Sources/CatchSettings.cpp Tests/CatchSettingsTest.cpp)
 target_link_libraries(catch-settings-test PRIVATE pattern)
 target_compile_features(catch-settings-test PRIVATE cxx_std_17)
 target_compile_options(catch-settings-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
 add_test(NAME catch-settings COMMAND catch-settings-test)
 
-# Row 1078: every 2D element for the person in the viewer is in both eyes at the same place.
+# Every 2D element for the person in the viewer is in both eyes at the same place.
 add_executable(eye-layout-test Tests/EyeLayoutTest.cpp)
 target_compile_features(eye-layout-test PRIVATE cxx_std_17)
 target_compile_options(eye-layout-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)

@@ -1,5 +1,5 @@
 #!/bin/bash
-# at-drain-stall.sh OUT (FH_RIG_AT_SCRIPT with FH_RIG_AT=1; row 1034, trap 69): the shaped link stalls 2318 ms when KRdp begins its first
+# at-drain-stall.sh OUT (FH_RIG_AT_SCRIPT with FH_RIG_AT=1): the shaped link stalls 2318 ms when KRdp begins its first
 # drain before a new size (the drain measured in c23-t-3M-amd-hevc-1-k75r27), then carries on at its rate. The link
 # relay is stopped and continued; the phone (the receiver) is never touched. Times are CLOCK_MONOTONIC, as the logs'.
 out=$1

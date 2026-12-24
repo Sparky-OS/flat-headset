@@ -1,5 +1,5 @@
 #!/bin/bash
-# at-stop-in-drain.sh OUT (FH_RIG_AT_SCRIPT with FH_RIG_AT=1; row 1034, trap 69): the phone stops when KRdp begins its first
+# at-stop-in-drain.sh OUT (FH_RIG_AT_SCRIPT with FH_RIG_AT=1): the phone stops when KRdp begins its first
 # drain before a new size, the encoder held: the longest wait the acknowledgement deadline allows (the drain's hold, then
 # the deadline). The receiver (rig-session) is stopped and never continued; the link stays up. Times are CLOCK_MONOTONIC.
 out=$1
