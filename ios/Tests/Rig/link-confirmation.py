@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 # The Android app's rule for the link format a stream comes in, after the computer confirmed the panel descriptor
-# (android/.../headset/HeadsetLinkConfirmation.kt and PanelControlServer.kt; row 1034, trap 71), for the rig's receiver.
+# (android/.../headset/HeadsetLinkConfirmation.kt and PanelControlServer.kt), for the rig's receiver.
 # The rule is the app's, line for line; android/src/test/resources/headset-link-confirmation-cases.json holds the cases
 # both the app's unit tests and --cases here run, so the two stay one rule.
 #

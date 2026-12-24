@@ -24,7 +24,7 @@ row = Path(sys.argv[1])
 expect = sys.argv[2]
 minimum = float(sys.argv[3]) if len(sys.argv) > 3 else 5.0  # pictures per second the receiver must take
 seconds = float(sys.argv[4]) if len(sys.argv) > 4 else 30.0  # the row's length
-FREEZE_LIMIT = 1.5  # seconds; above the station's journal waits (under 1 s, trap 14), far below a frozen picture
+FREEZE_LIMIT = 1.5  # seconds; above the station's journal waits (under 1 s), far below a frozen picture
 
 
 def text(name):
