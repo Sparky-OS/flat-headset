@@ -15,8 +15,20 @@
 #include <iostream>
 #include <sstream>
 #include <thread>
+#include <type_traits>
+#include <utility>
 using namespace flatheadset;
 template<class F> void rejects(F f){bool failed=false;try{f();}catch(const std::exception&){failed=true;}assert(failed);}
+// The rows of a request made before the computer has said what it offers print each check and
+// count the failures, so the same rows built against fb02db08 show every red (that tree has no poll(): POLL finds it).
+int askFailures=0;
+void check(bool ok,const std::string& what){std::cout<<(ok?"PASS: ":"FAIL: ")<<what<<std::endl;if(!ok)++askFailures;}
+template<class C,class=void> struct HasPoll:std::false_type{};
+template<class C> struct HasPoll<C,std::void_t<decltype(std::declval<C&>().poll(int64_t{}))>>:std::true_type{};
+template<class C> Json poll(C& c,int64_t t){if constexpr(HasPoll<C>::value)return c.poll(t);else{(void)c;(void)t;return nullptr;}}
+std::string said(const SessionControl& c){return statusName(c.status());}
+bool question(const Json& v){return !v.is_null() && v["type"]=="kdeconnect.virtualmonitor.request" && v["body"]["action"]=="requestCapabilities";}
+bool desktopRequest(const Json& v){return !v.is_null() && v["type"]=="kdeconnect.virtualmonitor.request" && v["body"]["action"]=="request";}
 std::string slurp(const std::string& path){std::ifstream in(path,std::ios::binary);std::ostringstream out;out<<in.rdbuf();return out.str();}
 // A loopback listener on a port the system chose; the port is returned through PORT.
 int listener(int& port) {
@@ -43,10 +55,94 @@ int main() {
     {
         auto c=controller();assert(c->request(0).is_null());rejects([&]{c->authorize(localPin);});rejects([&]{c->capabilities();});
         c->receive(caps,0);assert(!c->takeGrant());
-        c->authorize(peerPin);assert(c->request(0).is_null());assert(c->status()==SessionStatus::Unavailable);
+        c->authorize(peerPin);
         rejects([&]{SessionControl bad(peer.id,peerPin,localPin,"untrusted.example",{1920,1080,60000});});
         rejects([&]{RdpSession bad(nullptr);});
     }
+    // A person asked 2 s after the link and the computer's answer came
+    // 20 s after it. The ask is kept until the answer: asked again every AskSeconds, the request sent by itself
+    // when the answer says yes; "no" keeps its sentence; no answer within the request's 45 s has its own.
+    {
+        auto c=controller();c->authorize(peerPin);
+        const Json ask=c->request(2);
+        check(question(ask) && said(*c)=="asking the computer what it offers","asked before the answer: the computer is asked again at once and the status says the app is asking ("+said(*c)+")");
+        int questions=question(ask),requests=0;
+        for(int64_t t=3;t<20;++t){const auto v=poll(*c,t);questions+=question(v);requests+=desktopRequest(v);}
+        check(questions==9 && requests==0,"until the answer, the question again every 2 s and no request: "+std::to_string(questions)+" questions from 2 s to 19 s, "+std::to_string(requests)+" requests");
+        c->receive(caps,20);
+        check(said(*c)=="asking the computer what it offers","the answer says yes: still asking until the request goes ("+said(*c)+")");
+        const Json sent=poll(*c,20);
+        check(desktopRequest(sent) && said(*c)=="requesting the desktop","the answer says yes: the request goes by itself ("+said(*c)+")");
+        // One request, and none after it.
+        int later=0;for(int64_t t=21;t<30;++t){const auto v=poll(*c,t);later+=desktopRequest(v)+question(v);}
+        check(desktopRequest(sent) && later==0,"the request goes once: 1 request when the yes came, then "+std::to_string(later)+" more packets from 21 s to 29 s");
+        if(desktopRequest(sent))c->receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","status"},{"sessionId",sent["body"]["sessionId"]},{"status","starting"}}),21);
+        check(said(*c)=="the computer is starting the desktop","then the computer's own status: starting ("+said(*c)+")");
+    }
+    {
+        auto c=controller();c->authorize(peerPin);
+        c->request(2);
+        auto no=caps;no["body"]["supports_remote_desktop"]=false;no["body"]["supports_virt_mon"]=false;c->receive(no,5);
+        const Json after=poll(*c,6);
+        check(said(*c)=="the computer offers no headset desktop" && after.is_null(),"asked before the answer, and the answer says no: today's sentence, nothing sent ("+said(*c)+")");
+        check(c->request(7).is_null() && said(*c)=="the computer offers no headset desktop","asked again after the no: the same sentence at once, nothing sent");
+    }
+    {
+        auto c=controller();c->authorize(peerPin);
+        int questions=question(c->request(2));
+        for(int64_t t=3;t<47;++t){if(c->expire(t))break;questions+=question(poll(*c,t));}
+        check(questions==23,"no answer: the question every 2 s while the 45 s run, "+std::to_string(questions)+" times from 2 s to 46 s");
+        check(c->expire(47),"45 s after the ask the request's time is over");
+        check(said(*c)=="the computer did not answer what it offers","no answer within the request's 45 s: its own sentence ("+said(*c)+")");
+        check(poll(*c,48).is_null() && poll(*c,60).is_null(),"after that nothing more is sent");
+    }
+    // The ask ends when the person or the link ends it. After Stop, an invalid
+    // packet or a revoke, nothing is asked or requested until the next Catch. Each turn runs as Computers.mm's loop does:
+    // expire(), then poll(), then what was received.
+    auto turns=[&](SessionControl& c,int64_t from,int64_t to,int& questions,int& requests,const Json* answer=nullptr,int64_t at=-1) {
+        for(int64_t t=from;t<=to;++t) {
+            c.expire(t);const auto v=poll(c,t);questions+=question(v);requests+=desktopRequest(v);
+            if(answer && t==at)c.receive(*answer,t);
+        }
+    };
+    {   // Stop while asking (the person stops at 10 s, the computer says yes at 20 s).
+        auto c=controller();c->authorize(peerPin);c->request(2);
+        int questions=0,requests=0;turns(*c,3,9,questions,requests);
+        const Json told=c->stop();
+        check(told.is_null() && said(*c)=="session stopped","Stop while asking: nothing to tell the computer, the status says stopped ("+said(*c)+")");
+        questions=0;requests=0;turns(*c,10,40,questions,requests,&caps,20);
+        check(questions==0 && requests==0,"Stop while asking: the computer is not asked again and the desktop is not requested when its yes comes ("
+            +std::to_string(questions)+" questions, "+std::to_string(requests)+" requests from 10 s to 40 s)");
+        // The late yes leaves "Desktop session stopped." on the status line.
+        check(said(*c)=="session stopped","Stop while asking, then the yes at 20 s: the status line still says stopped ("+said(*c)+")");
+        const Json next=c->request(41);
+        check(desktopRequest(next) && said(*c)=="requesting the desktop","the next Catch: the desktop is requested, the yes being known ("+said(*c)+")");
+    }
+    {   // An invalid packet while asking.
+        auto c=controller();c->authorize(peerPin);c->request(2);
+        auto bad=caps;bad["body"]["protocolVersion"]=3;c->receive(bad,5);
+        check(said(*c)=="the computer sent an invalid session","an invalid packet while asking: its own sentence ("+said(*c)+")");
+        int questions=0,requests=0;turns(*c,6,40,questions,requests,&caps,20);
+        check(questions==0 && requests==0,"an invalid packet while asking: nothing more is asked, and the later yes requests nothing ("
+            +std::to_string(questions)+" questions, "+std::to_string(requests)+" requests from 6 s to 40 s)");
+        check(said(*c)=="the computer sent an invalid session","and the later yes leaves its sentence on the status line ("+said(*c)+")");
+        const Json next=c->request(41);
+        check(desktopRequest(next),"the next Catch after the invalid packet: the desktop is requested ("+said(*c)+")");
+    }
+    {   // The yes in the last second of the ask: the ask was made at 2 s, its time ends at 47 s, the answer
+        // is received at 46 s; the next turn runs expire(47) before poll(47).
+        auto c=controller();c->authorize(peerPin);c->request(2);
+        int questions=0,requests=0;turns(*c,3,46,questions,requests,&caps,46);
+        turns(*c,47,47,questions,requests);
+        check(requests==1 && said(*c)=="requesting the desktop","a yes received before the ask's time ended requests the desktop, not \"did not answer\" ("
+            +std::to_string(requests)+" requests, "+said(*c)+")");
+    }
+    {   // Unpaired while asking: nothing is asked or requested after.
+        auto c=controller();c->authorize(peerPin);c->request(2);c->revoke();
+        int questions=0,requests=0;turns(*c,3,40,questions,requests,&caps,20);
+        check(questions==0 && requests==0 && said(*c)=="not paired","unpaired while asking: nothing is asked or requested ("+said(*c)+")");
+    }
+    assert(askFailures==0);
     {   // The descriptor says this app takes a picture of any size up to its panel (KRdp's PanelDescriptor "anySize").
         auto c=controller();auto q=begin(*c);
         assert(q["body"]["panel"].contains("anySize") && q["body"]["panel"]["anySize"]==true && q["body"]["panel"]["splitEye"]==true);

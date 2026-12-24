@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#import <UIKit/UIKit.h>
+// Authored stand-ins for Apple's Media Player, only what Desktop.mm uses to set the phone's volume; SDK names:
+// MPVolumeView; UISlider's setValue:animated:; UIControl's sendActionsForControlEvents:; UIView's subviews.
+@interface MPVolumeView : UIView
+@end
+@interface UISlider : UIView
+- (void)setValue:(float)value animated:(BOOL)animated;
+- (void)sendActionsForControlEvents:(NSUInteger)events;
+@end
+@interface UIView (FHRound19Syntax)
+@property(readonly,copy) NSArray<UIView*>* subviews;
+@end

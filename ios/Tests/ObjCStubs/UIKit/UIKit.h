@@ -12,6 +12,7 @@ using CGFloat = double;
 using BOOL = bool;
 #define YES true
 #define NO false
+#define CGFLOAT_MAX 1.7976931348623157e308
 #define nil nullptr
 #define MAX(a,b) ((a)>(b)?(a):(b))
 #define MIN(a,b) ((a)<(b)?(a):(b))
@@ -35,6 +36,7 @@ __attribute__((objc_root_class))
 - (id)copy;
 - (id)mutableCopy;
 @end
+@class NSDictionary<KeyType, ObjectType>;
 @interface NSString : NSObject
 @property(readonly) NSUInteger length;
 @property(readonly) const char* UTF8String;
@@ -54,8 +56,27 @@ NSString* NSLocalizedString(NSString*, NSString*);
 @end
 @interface NSNumber : NSObject
 + (instancetype)numberWithBool:(BOOL)value;
+@property(readonly) double doubleValue;
 @end
 @interface NSError : NSObject
+@property(readonly) NSString* localizedDescription;
+@end
+// Key-value observing, only what Desktop.mm uses to observe the output volume (SDK names: NSKeyValueObserving's
+// addObserver:forKeyPath:options:context:, removeObserver:forKeyPath:context:, observeValueForKeyPath:ofObject:change:context:,
+// NSKeyValueObservingOptionNew, NSKeyValueChangeNewKey).
+using NSKeyValueChangeKey = NSString*;
+extern NSKeyValueChangeKey NSKeyValueChangeNewKey;
+using NSKeyValueObservingOptions = NSUInteger;
+constexpr NSKeyValueObservingOptions NSKeyValueObservingOptionNew = 1;
+@interface NSObject (NSKeyValueObserving)
+- (void)addObserver:(NSObject*)observer forKeyPath:(NSString*)keyPath options:(NSKeyValueObservingOptions)options context:(void*)context;
+- (void)removeObserver:(NSObject*)observer forKeyPath:(NSString*)keyPath context:(void*)context;
+- (void)observeValueForKeyPath:(NSString*)keyPath ofObject:(id)object change:(NSDictionary<NSKeyValueChangeKey, id>*)change context:(void*)context;
+@end
+// A repeating timer with a block (SDK: scheduledTimerWithTimeInterval:repeats:block:, invalidate).
+@interface NSTimer : NSObject
++ (NSTimer*)scheduledTimerWithTimeInterval:(double)interval repeats:(BOOL)repeats block:(void (^)(NSTimer* timer))block;
+- (void)invalidate;
 @end
 // Only enough of fast enumeration to let Clang check the caller's loop.
 struct NSFastEnumerationState;
@@ -68,11 +89,14 @@ struct NSFastEnumerationState;
 @property(readonly) NSUInteger count;
 @property(readonly) ObjectType firstObject;
 - (ObjectType)objectAtIndexedSubscript:(NSUInteger)index;
+- (BOOL)containsObject:(ObjectType)object;
 @end
 @interface NSMutableArray<ObjectType> : NSArray<ObjectType>
 - (void)addObject:(ObjectType)object;
 - (void)removeObject:(ObjectType)object;
 - (void)removeAllObjects;
+- (NSArray<ObjectType>*)objectsAtIndexes:(NSIndexSet*)indexes;
+- (void)replaceObjectAtIndex:(NSUInteger)index withObject:(ObjectType)object;
 - (void)removeObjectsAtIndexes:(NSIndexSet*)indexes;
 - (NSIndexSet*)indexesOfObjectsPassingTest:(BOOL (^)(ObjectType, NSUInteger, BOOL*))predicate;
 @end
@@ -116,7 +140,7 @@ struct NSFastEnumerationState;
 enum { UIViewAutoresizingFlexibleWidth=1, UIViewAutoresizingFlexibleHeight=2,
     NSTextAlignmentCenter, UIButtonTypeSystem, UIControlStateNormal, UIControlEventTouchUpInside,
     UIBarButtonSystemItemDone, UIBarButtonItemStylePlain, UIApplicationStateActive,
-    UITableViewRowActionStyleDestructive, UITableViewCellStyleSubtitle,
+    UITableViewRowActionStyleDestructive, UITableViewCellStyleSubtitle, UITableViewCellStyleDefault,
     UIAlertControllerStyleAlert, UIAlertActionStyleCancel, UIAlertActionStyleDefault };
 using UIInterfaceOrientationMask = NSUInteger;
 constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskLandscape = 1;
@@ -278,8 +302,13 @@ NSArray<NSString*>* NSSearchPathForDirectoriesInDomains(NSUInteger, NSUInteger, 
 @interface UIViewController (FHMainSyntax)
 @property NSInteger modalPresentationStyle;
 @end
+@protocol UINavigationControllerDelegate <NSObject> @end
+@interface UIViewController (FHOrientationSyntax)
+@property(readonly) UIInterfaceOrientationMask supportedInterfaceOrientations;
+@end
 @interface UINavigationController (FHMainSyntax)
 - (instancetype)initWithRootViewController:(UIViewController*)root;
+@property(weak) id<UINavigationControllerDelegate> delegate;
 @end
 @interface UIScreen (FHMainSyntax)
 @property(class,readonly) UIScreen* mainScreen;
@@ -318,6 +347,7 @@ int UIApplicationMain(int, char**, NSString*, NSString*);
 @property(strong) UIFont* font;
 @property BOOL adjustsFontSizeToFitWidth;
 @property CGFloat minimumScaleFactor;
+- (CGSize)sizeThatFits:(CGSize)size;
 @end
 @interface UIGestureRecognizer : NSObject @end
 @interface UITapGestureRecognizer : UIGestureRecognizer
@@ -392,3 +422,351 @@ extern NSString* UIApplicationLaunchOptionsShortcutItemKey;
 constexpr uint64_t NSEC_PER_SEC = 1000000000ULL;
 uint64_t dispatch_time(uint64_t, int64_t);
 void dispatch_after(uint64_t, dispatch_queue_t, void (^)(void));
+// The names
+// Text.h, ViewerSettings.mm and CustomViewerPage.mm call. Authored doubles, not Apple's SDK.
+@interface NSBundle (FHCustomViewerSyntax)
+- (NSString*)localizedStringForKey:(NSString*)key value:(NSString*)value table:(NSString*)table;
+- (NSString*)pathForResource:(NSString*)name ofType:(NSString*)type;
++ (instancetype)bundleWithPath:(NSString*)path;
+@end
+@interface NSData (FHCustomViewerSyntax)
++ (instancetype)dataWithBytes:(const void*)bytes length:(NSUInteger)length;
+- (BOOL)writeToFile:(NSString*)path atomically:(BOOL)atomically;
+@end
+@interface UIAlertController (FHCustomViewerSyntax)
+@property(copy) NSString* message;
+@end
+@interface UIColor (FHCustomViewerSyntax)
++ (UIColor*)colorWithRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
+@end
+@interface NSSet<ObjectType> : NSObject <NSFastEnumeration>
+@property(readonly) ObjectType anyObject;
+@end
+@interface UITouch : NSObject
+- (CGPoint)locationInView:(UIView*)view;
+@end
+@interface NSCharacterSet (FHCustomViewerSyntax)
+@property(class,readonly) NSCharacterSet* whitespaceAndNewlineCharacterSet;
+@end
+@interface NSString (FHCustomViewerSyntax)
+- (NSString*)stringByTrimmingCharactersInSet:(NSCharacterSet*)set;
+@end
+enum { UIAlertActionStyleDestructive = 2 };
+// The Custom viewer (the profiles file read with a bound, the save's own error, the side the phone is turned to):
+// the names ViewerSettings.mm and Desktop.mm call. Authored doubles, not Apple's SDK.
+@interface NSFileHandle : NSObject
++ (instancetype)fileHandleForReadingAtPath:(NSString*)path;
+- (NSData*)readDataOfLength:(NSUInteger)length;
+- (void)closeFile;
+@end
+@interface NSNumber (FHCustomViewerSyntax)
++ (NSNumber*)numberWithLongLong:(long long)value;
++ (NSNumber*)numberWithUnsignedLong:(unsigned long)value;
+@end
+@interface NSArray<ObjectType> (FHCustomViewerSyntax)
+- (NSString*)componentsJoinedByString:(NSString*)separator;
+@end
+using NSDataWritingOptions = NSUInteger;
+enum : NSUInteger { NSDataWritingAtomic = 1 };
+@interface NSData (FHCustomViewerSyntax4)
+- (BOOL)writeToFile:(NSString*)path options:(NSDataWritingOptions)options error:(NSError**)error;
+@end
+@interface NSError (FHCustomViewerSyntax)
+@property(readonly,copy) NSString* localizedDescription;
+@end
+constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskLandscapeLeft = 16, UIInterfaceOrientationMaskLandscapeRight = 8;
+// The profiles file read through its attributes and an error-returning read, a set of listed names, and the
+// orientations asked again when the desktop is shown (SDK names: NSFileManager, NSData, NSMutableSet, UIViewController).
+extern NSString* const NSFileType;
+extern NSString* const NSFileTypeDirectory;
+extern NSString* const NSFileTypeRegular;
+extern NSString* const NSFileSize;
+@interface NSFileManager (FHRound5Syntax)
+- (NSDictionary<NSString*, id>*)attributesOfItemAtPath:(NSString*)path error:(NSError**)error;
+@end
+@interface NSData (FHRound5Syntax)
++ (instancetype)dataWithContentsOfFile:(NSString*)path options:(NSUInteger)options error:(NSError**)error;
+@end
+@interface NSNumber (FHRound5Syntax)
+@property(readonly) unsigned long long unsignedLongLongValue;
+@end
+@interface NSMutableSet<ObjectType> : NSSet<ObjectType>
++ (instancetype)set;
+- (BOOL)containsObject:(ObjectType)object;
+- (void)addObject:(ObjectType)object;
+@end
+@interface UIViewController (FHRound5Syntax)
+- (void)setNeedsUpdateOfSupportedInterfaceOrientations;
+@end
+// The Custom viewer's page reads every touch itself, shows a button pressed, and holds the navigation's back
+// gestures off while it is shown (SDK names: UIControl's highlighted, UIGestureRecognizer's enabled, UINavigationController's
+// interactivePopGestureRecognizer, NSObject's respondsToSelector: and valueForKey:).
+@interface UIButton (FHRound6Syntax)
+@property BOOL highlighted;
+@end
+@interface UIGestureRecognizer (FHRound6Syntax)
+@property BOOL enabled;
+@end
+@interface UINavigationController (FHRound6Syntax)
+@property(readonly) UIGestureRecognizer* interactivePopGestureRecognizer;
+@end
+@interface NSObject (FHRound6Syntax)
+- (BOOL)respondsToSelector:(SEL)selector;
+- (id)valueForKey:(NSString*)key;
+@end
+SEL NSSelectorFromString(NSString* name);
+// The menu sets the screen's brightness (SDK name: UIScreen's brightness, settable, 0 to 1).
+@interface UIScreen (FHRound7Syntax)
+@property CGFloat brightness;
+@end
+@interface NSNumber (FHRound7Syntax)
++ (NSNumber*)numberWithInt:(int)value;
+@end
+// A service by its name, and why a search did not start (SDK names: NSNetService's name,
+// NSNetServicesErrorCode, NSNumber's intValue).
+@interface NSNetService (FHRound18Syntax)
+@property(readonly) NSString* name;
+@end
+extern NSString* const NSNetServicesErrorCode;
+@interface NSNumber (FHRound18Syntax)
+@property(readonly) int intValue;
+@end
+// The look: colours and marks of the asset catalog, system symbols, a view's layer (SDK names).
+@interface UIColor (FHLookSyntax)
++ (UIColor*)colorNamed:(NSString*)name;
+@property(class,readonly) UIColor* labelColor;
+@property(readonly) void* CGColor;
+@end
+@interface UIImage : NSObject
++ (UIImage*)systemImageNamed:(NSString*)name;
++ (UIImage*)imageNamed:(NSString*)name;
+@end
+@interface CALayer : NSObject
+@property CGFloat cornerRadius;
+@property CGFloat borderWidth;
+@property void* borderColor;
+@end
+@interface UIView (FHLookSyntax)
+@property(readonly) CALayer* layer;
+@property BOOL clipsToBounds;
+@property(strong) UIColor* tintColor;
+@end
+// The Computers page and the app's root (SDK names). Values carry no promise.
+struct UIEdgeInsets { CGFloat top, left, bottom, right; };
+CGPoint CGPointMake(CGFloat, CGFloat);
+typedef struct CGColor* CGColorRef;
+enum { UIControlEventValueChanged = 4096, UIViewAutoresizingFlexibleTopMargin = 8 };
+constexpr UIInterfaceOrientationMask UIInterfaceOrientationMaskAllButUpsideDown = 26;
+using UITableViewCellAccessoryType = NSInteger;
+enum { UITableViewCellAccessoryNone, UITableViewCellAccessoryDisclosureIndicator, UITableViewCellAccessoryCheckmark = 3 };
+enum { UITableViewCellSelectionStyleNone };
+constexpr UITableViewStyle UITableViewStyleInsetGrouped = 2;
+@class UITraitCollection;
+@interface UITraitCollection : NSObject @end
+@interface UIColor (FHPageSyntax)
+@property(class,readonly) UIColor* systemGroupedBackgroundColor;
+@property(class,readonly) UIColor* secondarySystemGroupedBackgroundColor;
+- (UIColor*)resolvedColorWithTraitCollection:(UITraitCollection*)traits;
+@end
+using UIFontTextStyle = NSString*;
+extern UIFontTextStyle const UIFontTextStyleHeadline;
+extern UIFontTextStyle const UIFontTextStyleSubheadline;
+@interface UIFont (FHPageSyntax)
++ (UIFont*)preferredFontForTextStyle:(UIFontTextStyle)style;
+@end
+@interface UIView (FHPageSyntax)
+@property(readonly) UIEdgeInsets safeAreaInsets;
+@property(readonly) UITraitCollection* traitCollection;
+@property(readonly,copy) NSArray<UIView*>* subviews;
+- (CGSize)sizeThatFits:(CGSize)size;
+- (void)traitCollectionDidChange:(UITraitCollection*)before;
+@end
+@interface CALayer (FHPageSyntax)
+@property CGRect frame;
++ (instancetype)layer;
+- (void)insertSublayer:(CALayer*)layer atIndex:(unsigned)index;
+@end
+@interface CAGradientLayer : CALayer
+@property(copy) NSArray* colors;
+@property CGPoint startPoint;
+@property CGPoint endPoint;
+@end
+@protocol UIContentConfiguration <NSObject> @end
+using UIListContentTextTransform = NSInteger;
+enum { UIListContentTextTransformNone };
+@interface UIListContentTextProperties : NSObject
+@property(strong) UIFont* font;
+@property(strong) UIColor* color;
+@property UIListContentTextTransform transform;
+@end
+@interface UIListContentImageProperties : NSObject
+@property(strong) UIColor* tintColor;
+@end
+@interface UIListContentConfiguration : NSObject <UIContentConfiguration>
++ (instancetype)subtitleCellConfiguration;
++ (instancetype)groupedHeaderConfiguration;
++ (instancetype)groupedFooterConfiguration;
+@property(strong) UIImage* image;
+@property(copy) NSString* text;
+@property(copy) NSString* secondaryText;
+@property(readonly) UIListContentTextProperties* textProperties;
+@property(readonly) UIListContentTextProperties* secondaryTextProperties;
+@property(readonly) UIListContentImageProperties* imageProperties;
+@end
+@interface UIBackgroundConfiguration : NSObject
++ (instancetype)listGroupedCellConfiguration;
+@property(strong) UIView* customView;
+@property CGFloat cornerRadius;
+@property(strong) UIColor* backgroundColor;
+@property(strong) UIColor* strokeColor;
+@property CGFloat strokeWidth;
+@end
+@interface UITableViewCell (FHPageSyntax)
+@property(copy) id<UIContentConfiguration> contentConfiguration;
+@property(copy) UIBackgroundConfiguration* backgroundConfiguration;
+@property UITableViewCellAccessoryType accessoryType;
+@property(strong) UIView* accessoryView;
+@property NSInteger selectionStyle;
+@end
+@interface UITableViewHeaderFooterView : UIView
+- (instancetype)initWithReuseIdentifier:(NSString*)identifier;
+@property(copy) id<UIContentConfiguration> contentConfiguration;
+@end
+@interface UIActivityIndicatorView : UIView
+- (instancetype)initWithActivityIndicatorStyle:(NSInteger)style;
+- (void)startAnimating;
+@end
+enum { UIActivityIndicatorViewStyleMedium = 100 };
+@interface UIProgressView : UIView
+@property float progress;
+@end
+@interface UIControl : UIView
+- (void)addTarget:(id)target action:(SEL)selector forControlEvents:(NSUInteger)events;
+@end
+// The menu and the cards in the viewer.
+constexpr CGFloat UIFontWeightSemibold = 0.3;
+@interface UIFont (FHViewerSyntax)
++ (UIFont*)systemFontOfSize:(CGFloat)size weight:(CGFloat)weight;
+@end
+@interface NSString (FHViewerSyntax)
+- (NSString*)stringByAppendingString:(NSString*)more;
+@end
+enum { UIViewContentModeScaleAspectFit = 1, NSTextAlignmentNatural = 4 };
+@interface UIView (FHViewerSyntax)
+@property NSInteger contentMode;
+@end
+@interface UIImageView : UIView
+- (instancetype)initWithImage:(UIImage*)image;
+@property(strong) UIImage* image;
+@end
+using NSAttributedStringKey = NSString*;
+extern NSAttributedStringKey const NSFontAttributeName;
+extern NSAttributedStringKey const NSForegroundColorAttributeName;
+@interface NSAttributedString : NSObject
+- (instancetype)initWithString:(NSString*)text attributes:(NSDictionary*)attributes;
+@end
+@interface NSMutableAttributedString : NSAttributedString
+- (void)appendAttributedString:(NSAttributedString*)more;
+@end
+@interface UILabel (FHViewerSyntax)
+@property(copy) NSAttributedString* attributedText;
+@end
+@interface UISegmentedControl : UIControl
+- (instancetype)initWithItems:(NSArray*)items;
+@property NSInteger selectedSegmentIndex;
+@end
+@interface UIRefreshControl : UIControl
+- (void)endRefreshing;
+@end
+using UIButtonConfigurationCornerStyle = NSInteger;
+enum { UIButtonConfigurationCornerStyleLarge = 3 };
+@interface UIButtonConfiguration : NSObject
++ (instancetype)filledButtonConfiguration;
++ (instancetype)grayButtonConfiguration;
+@property(copy) NSString* title;
+@property(strong) UIImage* image;
+@property CGFloat imagePadding;
+@property UIButtonConfigurationCornerStyle cornerStyle;
+@property(strong) UIColor* baseBackgroundColor;
+@property(strong) UIColor* baseForegroundColor;
+@end
+@interface UIButton (FHPageSyntax)
+@property(copy) UIButtonConfiguration* configuration;
+@end
+@protocol UITableViewDataSource @end
+@protocol UITableViewDelegate @end
+@interface UITableView (FHPageSyntax)
+- (instancetype)initWithFrame:(CGRect)frame style:(UITableViewStyle)style;
+@property(weak) id<UITableViewDataSource> dataSource;
+@property(weak) id<UITableViewDelegate> delegate;
+@property(strong) UIRefreshControl* refreshControl;
+- (void)deselectRowAtIndexPath:(NSIndexPath*)path animated:(BOOL)animated;
+@end
+@interface NSIndexPath (FHPageSyntax)
+@property(readonly) NSInteger section;
+@end
+@interface UINavigationItem (FHPageSyntax)
+@property(strong) UIBarButtonItem* rightBarButtonItem;
+@end
+@interface UINavigationBar : UIView
+@property BOOL prefersLargeTitles;
+@end
+@interface UINavigationController (FHPageSyntax)
+@property(readonly) UINavigationBar* navigationBar;
+@end
+@interface UIWindowSceneGeometryPreferences : NSObject @end
+@interface UIWindowSceneGeometryPreferencesIOS : UIWindowSceneGeometryPreferences
+- (instancetype)initWithInterfaceOrientations:(UIInterfaceOrientationMask)orientations;
+@end
+@interface UIWindowScene (FHPageSyntax)
+- (void)requestGeometryUpdateWithPreferences:(UIWindowSceneGeometryPreferences*)preferences errorHandler:(void (^)(NSError*))handler;
+@end
+extern NSString* UIApplicationLaunchOptionsURLKey;
+// The Viewer and Codec sheets.
+extern UIFontTextStyle const UIFontTextStyleBody;
+constexpr CGFloat UITableViewAutomaticDimension = -1;
+enum { UITextFieldViewModeWhileEditing = 1 };
+@interface NSNotificationCenter (FHSheetSyntax)
+- (void)postNotificationName:(NSString*)name object:(id)object;
+@end
+@interface UIFont (FHSheetSyntax)
+@property(readonly) CGFloat lineHeight;
+@end
+@interface UITextField (FHSheetSyntax)
+@property(strong) UIFont* font;
+@property(copy) NSString* accessibilityLabel;
+@property BOOL adjustsFontForContentSizeCategory;
+@property NSInteger clearButtonMode;
+@end
+@interface UITableView (FHSheetSyntax)
+@property(strong) UIView* tableFooterView;
+@end
+@interface UITableViewCell (FHSheetSyntax)
+@property(readonly) UIView* contentView;
+@end
+@interface UINavigationItem (FHSheetSyntax)
+@property(copy) NSString* backButtonTitle;
+@end
+@interface UISheetPresentationControllerDetent : NSObject
+@property(class,readonly) UISheetPresentationControllerDetent* mediumDetent;
+@property(class,readonly) UISheetPresentationControllerDetent* largeDetent;
+@end
+@interface UISheetPresentationController : NSObject
+@property(copy) NSArray<UISheetPresentationControllerDetent*>* detents;
+@property BOOL prefersGrabberVisible;
+@end
+@interface UIViewController (FHSheetSyntax)
+@property(readonly) UISheetPresentationController* sheetPresentationController;
+@end
+@interface UINavigationController (FHSheetSyntax)
+- (instancetype)initWithRootViewController:(UIViewController*)page;
+@end
+// The desktop's own cards.
+@interface UIActivityIndicatorView (FHCardSyntax)
+@property(strong) UIColor* color;
+@property BOOL hidesWhenStopped;
+- (void)stopAnimating;
+@end
+@interface UIButton (FHCardSyntax)
+- (void)setTitleColor:(UIColor*)color forState:(NSUInteger)state;
+@end

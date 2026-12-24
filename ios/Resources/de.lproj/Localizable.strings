@@ -4,7 +4,6 @@
 "computers" = "Computer";
 "finding_computers" = "Computer mit KDE Connect werden gesucht…";
 "disconnected" = "Getrennt";
-"pairing_failed" = "Kopplung fehlgeschlagen. Prüfen Sie den lokalen Netzwerkzugriff, den Computer und die gespeicherte Kopplung.";
 "choose_computer" = "Wählen Sie einen Computer zum Koppeln.";
 "connecting" = "Verbindung wird hergestellt…";
 "disconnect" = "Trennen";
@@ -66,12 +65,9 @@
 "stereopose_version" = "Pose-Version nicht unterstützt";
 "stereopose_denied" = "Kopfverfolgung nicht erlaubt";
 "stereopose_timing" = "Zeitsynchronisierung fehlt";
-"stereopose_stale" = "Kopfausrichtung eingefroren";
-"stereopose_lost" = "Kopfverfolgung verloren";
 "stereopose_invalid" = "Ungültige Pose-Nachricht";
 "stereopose_recenter" = "Geradeaus schauen und zentrieren";
 "stereopose_disconnected" = "PC getrennt";
-"stereopose_recenter_action" = "Hier zum Zentrieren tippen";
 "stereopose_pc_missing" = "Pose-Empfänger am PC fehlt";
 "stereopose_source_game" = "Rotation ohne Kompass · %d Hz";
 "stereopose_source_compass" = "Kompassrichtung · %d Hz";

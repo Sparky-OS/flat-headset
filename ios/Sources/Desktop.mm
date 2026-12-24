@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "Desktop.h"
+#import "VolumeWatch.h"
+#import <GameController/GameController.h>
 #import <MetalKit/MetalKit.h>
+#import "Text.h"
+#import "Look.h"
+#include "EyeCard.hpp"
 #include "EyeLayout.hpp"
+#include "OsdMenu.hpp"
+#include "PoseBand.hpp"
 #include "Pattern.hpp"
 #include "../Session/SessionLog.hpp"
+#include "../Session/RateMeter.hpp"
 #include <chrono>
+#include <memory>
 #include <utility>
 #include <vector>
 using namespace flatheadset;
 namespace {
 // What the band says for each state the pose channel tells, as the Android arm's PoseStatusView says it.
-NSString* poseText(pose::State state,pose::Reason reason) {
-    switch(pose::statusText(state,reason)) {
+NSString* poseText(pose::StatusText text) {
+    switch(text) {
         case pose::StatusText::Pending:return NSLocalizedString(@"stereopose_pending",nil);
         case pose::StatusText::Active:return NSLocalizedString(@"stereopose_active",nil);
         case pose::StatusText::Paused:return NSLocalizedString(@"stereopose_paused",nil);
@@ -22,8 +31,12 @@ NSString* poseText(pose::State state,pose::Reason reason) {
         case pose::StatusText::Denied:return NSLocalizedString(@"stereopose_denied",nil);
         case pose::StatusText::PcMissing:return NSLocalizedString(@"stereopose_pc_missing",nil);
         case pose::StatusText::Timing:return NSLocalizedString(@"stereopose_timing",nil);
-        case pose::StatusText::Stale:return NSLocalizedString(@"stereopose_stale",nil);
-        case pose::StatusText::Lost:return NSLocalizedString(@"stereopose_lost",nil);
+        // Both come only from the computer's STATUS (KRdp's StaleInput: no pose it accepted for 100 ms, then 250 ms); the
+        // phone's own sends never stop for them, so the band says what the computer reports,
+        // and no more: what the computer then does with its view is the computer's (the
+        // Android arm's two sentences and keys, word for word).
+        case pose::StatusText::Stale:return FHText(@"stereopose_no_fresh_pose");
+        case pose::StatusText::Lost:return FHText(@"stereopose_no_fresh_pose_off");
         case pose::StatusText::Invalid:return NSLocalizedString(@"stereopose_invalid",nil);
         case pose::StatusText::Recenter:return NSLocalizedString(@"stereopose_recenter",nil);
         case pose::StatusText::Disconnected:return NSLocalizedString(@"stereopose_disconnected",nil);
@@ -34,49 +47,277 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     NSString* format=source==pose::RotationVector?NSLocalizedString(@"stereopose_source_compass",nil):NSLocalizedString(@"stereopose_source_game",nil);
     return [NSString stringWithFormat:format,static_cast<int>(rate)];
 }
+// What the volume buttons cannot press now (VolumeKeys.hpp; at an end the button is not seen,
+// near it a hold is not), with what to press; nil when both are seen. Said once: in the menu's strip while it is open, by the
+// band otherwise (osd::bandSaysVolume).
+NSString* noticeText(osd::Notice notice) {
+    switch(notice) {
+        case osd::Notice::UpNotSeen:return FHText(@"osd_up_not_seen");
+        case osd::Notice::UpHoldNotSeen:return FHText(@"osd_up_hold_not_seen");
+        case osd::Notice::DownNotSeen:return FHText(@"osd_down_not_seen");
+        case osd::Notice::DownHoldNotSeen:return FHText(@"osd_down_hold_not_seen");
+        case osd::Notice::BarHoldNotSeen:return FHText(@"osd_bar_hold_not_seen");
+        case osd::Notice::BarUpNotSeen:return FHText(@"osd_bar_up_not_seen");
+        case osd::Notice::BarDownNotSeen:return FHText(@"osd_bar_down_not_seen");
+        case osd::Notice::MakeRoom:return FHText(@"osd_make_room");
+        case osd::Notice::NotKept:return FHText(@"osd_volume_not_kept");
+        case osd::Notice::NotKeptMoved:return FHText(@"osd_volume_not_kept_moved");
+        case osd::Notice::None:break;
+    }
+    return nil;
+}
 }
 
-// One element for the person in the viewer: the same text in both eyes' halves, at the same place (EyeLayout.hpp).
+static CGRect frameOf(const EyeRect& r){return CGRectMake(r.x,r.y,r.width,r.height);}
+// A card in its place; one lower than its corners are round is a pill.
+static void placeCard(UIView* card,const EyeRect& r){card.frame=frameOf(r);card.layer.cornerRadius=std::min<CGFloat>(look::Radius,r.height/2);}
+static UIColor* toneColor(EyeTone tone){return FHViewerColor(tone==EyeTone::Plain?look::Accent:tone==EyeTone::Warning?look::Warning:look::Error);}
+// Nothing here is a control: each part is drawn in both eyes, and none takes a touch.
+static UILabel* eyeLabel(CGFloat points,CGFloat floor,NSInteger lines) {
+    UILabel* label=[[UILabel alloc] init];label.numberOfLines=lines;label.font=[UIFont systemFontOfSize:points];
+    label.adjustsFontSizeToFitWidth=YES;label.minimumScaleFactor=floor/points;label.textColor=FHViewerColor(look::Text);return label;
+}
+static UIImageView* eyeSymbol(UIImage* image,UIColor* tint) {
+    UIImageView* view=[[UIImageView alloc] initWithImage:image];view.contentMode=UIViewContentModeScaleAspectFit;view.tintColor=tint;return view;
+}
+// One element for the person in the viewer: the same text in both eyes' halves, at the same place (EyeLayout.hpp), on a rounded card.
 @interface FHEyePair : UIView
 - (instancetype)initWithElement:(EyeElement)element covering:(BOOL)covering;
 @property(nonatomic) EyeElement element;
 @property(nonatomic,copy) NSString* text;
-// Taps count only inside the element's rows, across the whole width (the pose band's recenter).
-@property(nonatomic,copy) void (^onTap)(void);
+@property(nonatomic) EyeTone tone; // The card's edge.
+// The desktop's own cards: what it says and how that looks, and whose badge stands over it.
+- (void)say:(NSString*)text as:(Desk)what;
+@property(nonatomic) BOOL tracked;
+// The pose band: its first lines, what matters, over the rest.
+- (void)showTitle:(NSString*)title rest:(NSString*)rest;
+// Nothing drawn, the element kept: the pose band while tracking works. Nothing takes a touch (the
+// band's tap to recenter went once the volume buttons opened the menu, which recenters).
+@property(nonatomic) BOOL quiet;
+// The pose band is as high as its text (EyeLayout's bandInBothEyes); BANDTOP is where it begins now, the view's height while
+// it draws nothing, and ONBAND is told when that may have changed (the menu stands above it, osd::menuAbove).
+@property(nonatomic,readonly) CGFloat bandTop;
+@property(nonatomic,copy) void (^onBand)(void);
 @end
 @implementation FHEyePair {
+    UIView* _card[2];
+    UIView* _rail[2];
     UILabel* _eyes[2];
+    UIView* _badge[2];
+    UIImageView *_sign[2],*_mark[2];
+    UILabel* _name[2];
+    UIActivityIndicatorView* _busy[2];
 }
 - (instancetype)initWithElement:(EyeElement)element covering:(BOOL)covering {
     self=[super initWithFrame:CGRectZero];if(!self)return nil;
     _element=element;self.backgroundColor=covering?UIColor.blackColor:UIColor.clearColor;self.userInteractionEnabled=NO;
+    const BOOL band=element==EyeElement::PoseBand;
     for(int eye=0;eye<2;++eye) {
-        UILabel* label=[[UILabel alloc] init];label.tag=100+eye;label.numberOfLines=0;label.textAlignment=NSTextAlignmentCenter;
-        label.textColor=UIColor.whiteColor;label.backgroundColor=[UIColor colorWithWhite:0 alpha:0.75];
-        label.font=[UIFont systemFontOfSize:element==EyeElement::PoseBand?12:15];label.adjustsFontSizeToFitWidth=YES;label.minimumScaleFactor=0.5;
-        _eyes[eye]=label;[self addSubview:label];
+        _card[eye]=[[UIView alloc] init];[self addSubview:_card[eye]];
+        _rail[eye]=[[UIView alloc] init];_rail[eye].hidden=!band;[_card[eye] addSubview:_rail[eye]];
+        // The band's text is never drawn under 12 points, the smallest the place pages allow; its sentences
+        // are written to fit (the rig's menu pages check them at 12). The end screen's line keeps the same floor.
+        _eyes[eye]=eyeLabel(band?12:15,12,0);
+        _eyes[eye].textAlignment=band?NSTextAlignmentNatural:NSTextAlignmentCenter;[self addSubview:_eyes[eye]];
+        if(!headed(element))continue;
+        UIColor* accent=FHViewerColor(look::Accent);
+        _badge[eye]=[[UIView alloc] init];FHRound(_badge[eye],FHViewerColor(look::Row),accent,1.5);[self addSubview:_badge[eye]];
+        _sign[eye]=eyeSymbol(nil,accent);[self addSubview:_sign[eye]];_name[eye]=eyeLabel(13,10,1);_name[eye].textColor=accent;[self addSubview:_name[eye]];
+        _mark[eye]=eyeSymbol(nil,accent);[self addSubview:_mark[eye]];
+        _busy[eye]=[[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];_busy[eye].color=accent;_busy[eye].hidesWhenStopped=YES;[self addSubview:_busy[eye]];
     }
+    if(headed(element))self.tracked=NO;
+    self.tone=EyeTone::Plain;
     return self;
 }
 - (void)setElement:(EyeElement)element {_element=element;[self setNeedsLayout];}
-- (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;}
-- (void)setOnTap:(void (^)(void))onTap {
-    _onTap=[onTap copy];self.userInteractionEnabled=onTap!=nil;
-    if(onTap && !self.gestureRecognizers.count)[self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
+- (void)setTone:(EyeTone)tone {_tone=tone;for(int eye=0;eye<2;++eye){FHRound(_card[eye],FHViewerColor(look::Card,0.95),toneColor(tone),1.5);_rail[eye].backgroundColor=toneColor(tone);}}
+- (void)setTracked:(BOOL)tracked {_tracked=tracked;for(int eye=0;eye<2;++eye){_sign[eye].image=[UIImage imageNamed:tracked?@"OrbitMark":@"FlatMark"];_name[eye].text=tracked?@"iStereoVR":@"Flat Headset";}}
+- (void)say:(NSString*)text as:(Desk)what {
+    const auto card=cardOf(what);self.tone=card.tone;self.text=text;const bool busy=card.mark==EyeMark::Busy;
+    UIImage* mark=busy?nil:FHSymbol(card.mark==EyeMark::Stopped?@"stop.fill":card.mark==EyeMark::Warning?@"exclamationmark.triangle.fill":@"xmark.octagon.fill");
+    for(int eye=0;eye<2;++eye){_mark[eye].image=mark;_mark[eye].tintColor=toneColor(card.tone);if(busy)[_busy[eye] startAnimating];else [_busy[eye] stopAnimating];}
 }
-- (void)tapped {if(_onTap)_onTap();}
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent*)event {
-    if(!_onTap)return NO;
-    const auto eyes=inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
-    return point.y>=eyes[0].y && point.y<eyes[0].y+eyes[0].height;
+- (void)setText:(NSString*)text {_text=[text copy];_eyes[0].text=_text;_eyes[1].text=_text;[self bandChanged];}
+- (void)showTitle:(NSString*)title rest:(NSString*)rest {
+    NSMutableAttributedString* all=[[NSMutableAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold]}];
+    if(rest.length)[all appendAttributedString:[[NSAttributedString alloc] initWithString:[@"\n" stringByAppendingString:rest] attributes:@{NSForegroundColorAttributeName:FHViewerColor(look::Second)}]];
+    _eyes[0].attributedText=all;_eyes[1].attributedText=all;[self bandChanged];
 }
+- (void)setQuiet:(BOOL)quiet {_quiet=quiet;for(int eye=0;eye<2;++eye)_card[eye].hidden=_eyes[eye].hidden=quiet;[self bandChanged];}
+- (void)bandChanged {if(_element!=EyeElement::PoseBand)return;[self setNeedsLayout];if(self.onBand)self.onBand();}
+// The band's rectangles from its own text laid out at the band's width (Apple's sizeThatFits),
+// so no line is cut in any language.
+- (std::array<EyeRect,2>)bandEyes {
+    const CGFloat w=self.bounds.size.width,h=self.bounds.size.height;
+    const CGFloat across=cardText(EyeElement::PoseBand,inBothEyes(EyeElement::PoseBand,w,h)[0]).width;
+    return bandInBothEyes(w,h,std::ceil([_eyes[0] sizeThatFits:CGSizeMake(across,CGFLOAT_MAX)].height));
+}
+- (CGFloat)bandTop {return _quiet || self.hidden?self.bounds.size.height:[self bandEyes][0].y;}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    const auto eyes=inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
-    for(int eye=0;eye<2;++eye)_eyes[eye].frame=CGRectMake(eyes[eye].x,eyes[eye].y,eyes[eye].width,eyes[eye].height);
+    const auto eyes=_element==EyeElement::PoseBand?[self bandEyes]:inBothEyes(_element,self.bounds.size.width,self.bounds.size.height);
+    for(int eye=0;eye<2;++eye) {
+        placeCard(_card[eye],eyes[eye]);_eyes[eye].frame=frameOf(cardText(_element,eyes[eye]));
+        _rail[eye].frame=CGRectMake(0,0,BandRail,eyes[eye].height);
+        if(!headed(_element))continue;
+        const auto head=cardHead(eyes[eye]);
+        placeCard(_badge[eye],head.badge);_sign[eye].frame=frameOf(head.sign);_name[eye].frame=frameOf(head.name);_mark[eye].frame=_busy[eye].frame=frameOf(head.mark);
+    }
 }
 @end
 
+// iStereoVR's on-screen menu, drawn once in each eye at the same place and only while it is open: a
+// card with the mode's badge, its two rows, the marked one lit, or the brightness line over its ten steps, and what each volume
+// button does (osd::parts); under the card, the notice of what the volume buttons cannot press there (the button
+// at an end, a hold near it). Nothing takes a touch, and nothing looks as if it did.
+@interface FHMenuPair : UIView
+- (void)showView:(const osd::View&)view;
+// The pose band, which the menu stands above when its text is high (osd::menuAbove).
+@property(nonatomic,weak) FHEyePair* band;
+@end
+@implementation FHMenuPair {
+    struct Eye {
+        UIView *box,*badge,*notice,*reason;UIImageView *mark,*cue,*noticeIcon,*reasonIcon;UILabel *name,*noticeText,*reasonText;
+        std::array<UIView*,2> rows;std::array<UIImageView*,2> icons;std::array<UILabel*,2> words;std::array<UIView*,10> steps,lit;
+    } _eyes[2];
+    osd::View _view;
+}
+- (UIView*)card:(unsigned)fill edge:(UIColor*)edge {UIView* v=[[UIView alloc] init];FHRound(v,FHViewerColor(fill,0.95),edge,1.5);[self addSubview:v];return v;}
+- (instancetype)initWithFrame:(CGRect)frame {
+    self=[super initWithFrame:frame];if(!self)return nil;
+    self.userInteractionEnabled=NO;self.hidden=YES;self.backgroundColor=UIColor.clearColor;
+    UIColor* accent=FHViewerColor(look::Accent);
+    for(Eye& e:_eyes) {
+        const auto add=[&](auto* view){[self addSubview:view];return view;};
+        e.box=[self card:look::Card edge:accent];
+        e.badge=[self card:look::Row edge:accent];e.mark=add(eyeSymbol([UIImage imageNamed:@"OrbitMark"],accent));
+        e.name=add(eyeLabel(13,12,1));e.name.text=@"iStereoVR";e.name.textColor=accent; // Written the same in every language.
+        for(int i=0;i<2;++i) {
+            e.rows[i]=[self card:look::Row edge:FHViewerColor(look::Line)];
+            e.icons[i]=add(eyeSymbol(FHSymbol(osd::Entries[i]==osd::Entry::Recenter?@"scope":@"sun.max.fill"),accent));
+            e.words[i]=add(eyeLabel(20,12,1));
+        }
+        for(auto& s:e.steps){s=add([[UIView alloc] init]);s.backgroundColor=FHViewerColor(look::Empty);s.layer.cornerRadius=4;}
+        for(auto& s:e.lit){s=add([[UIView alloc] init]);s.backgroundColor=accent;s.layer.cornerRadius=4;}
+        e.cue=add([[UIImageView alloc] init]);e.cue.contentMode=UIViewContentModeScaleAspectFit;
+        // 15 points, never under 12.
+        e.notice=[self card:look::WarningCard edge:FHViewerColor(look::Warning)];e.noticeIcon=add(eyeSymbol(FHSymbol(@"speaker.wave.2.fill"),FHViewerColor(look::Warning)));e.noticeText=add(eyeLabel(15,12,4));
+        // Recenter refused, the band's own first line for the state under Recenter, in its row.
+        e.reason=[self card:look::ErrorCard edge:FHViewerColor(look::Error)];e.reasonIcon=add(eyeSymbol(FHSymbol(@"xmark.octagon.fill"),FHViewerColor(look::Error)));e.reasonText=add(eyeLabel(15,12,3));
+    }
+    return self;
+}
+- (void)showView:(const osd::View&)view {_view=view;self.hidden=view.page==osd::Page::Closed;[self setNeedsLayout];}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    const auto eyes=inBothEyes(EyeElement::Menu,self.bounds.size.width,self.bounds.size.height);
+    const CGFloat bandTop=self.band?self.band.bandTop:self.bounds.size.height;
+    const bool bar=_view.page==osd::Page::Brightness,refused=_view.refused,notice=_view.notice!=osd::Notice::None;
+    NSString* level=[NSString stringWithFormat:FHText(@"osd_brightness_level"),@(static_cast<int>(std::lround(_view.brightness*100)))];
+    for(int eye=0;eye<2;++eye) {
+        Eye& e=_eyes[eye];
+        const auto box=osd::menuAbove(_view,eyes[eye],bandTop);
+        const auto parts=osd::parts(_view,box);
+        const auto place=[&](const EyeRect& r,double icon,UIImageView* symbol,UILabel* label){const auto in=parts.labelled(r,icon);symbol.frame=frameOf(in.icon);label.frame=frameOf(in.text);};
+        placeCard(e.box,box);
+        placeCard(e.badge,parts.badge);place(parts.badge,17,e.mark,e.name);
+        e.cue.frame=frameOf(parts.cue);e.cue.image=[UIImage imageNamed:bar?@"CueBrightness":@"CueMain"];
+        for(int i=0;i<2;++i) {
+            const osd::Entry entry=osd::Entries[bar?1:i];
+            const bool reason=refused && entry==osd::Entry::Recenter,marked=!bar && entry==_view.marked;
+            const EyeRect& row=reason?parts.refusedTitle:parts.rows[i];
+            placeCard(e.rows[i],row);place(row,24,e.icons[i],e.words[i]);
+            e.rows[i].hidden=bar;e.icons[i].hidden=e.words[i].hidden=bar && i==1;
+            if(i==0)e.icons[i].image=FHSymbol(bar?@"sun.max.fill":@"scope");
+            e.words[i].text=bar?level:(entry==osd::Entry::Recenter?FHText(@"osd_recenter"):FHText(@"osd_brightness"));
+            e.rows[i].backgroundColor=FHViewerColor(marked?look::Accent:look::Row);
+            e.words[i].textColor=FHViewerColor(marked?look::OnAccent:look::Text);e.icons[i].tintColor=FHViewerColor(marked?look::OnAccent:look::Accent);
+        }
+        for(std::size_t i=0;i<e.steps.size();++i){e.steps[i].frame=frameOf(parts.steps[i]);e.lit[i].frame=frameOf(parts.lit[i]);e.steps[i].hidden=e.lit[i].hidden=!bar;}
+        placeCard(e.notice,parts.notice);place(parts.notice,20,e.noticeIcon,e.noticeText);
+        e.notice.hidden=e.noticeIcon.hidden=e.noticeText.hidden=!notice;e.noticeText.text=noticeText(_view.notice);
+        placeCard(e.reason,parts.refused);place(parts.refused,20,e.reasonIcon,e.reasonText);
+        e.reason.hidden=e.reasonIcon.hidden=e.reasonText.hidden=!refused;e.reasonText.text=poseText(static_cast<pose::StatusText>(_view.line));
+    }
+}
+@end
+
+namespace {
+// What the menu does on the phone: draws itself, asks the pose channel to recenter (the band's model answers for a refusal),
+// reads and sets the screen's brightness (Apple's UIScreen brightness: kept until the
+// phone is locked, then the person's own setting returns), writes each act to the session's log, and goes back as Go
+// back does once the session ended.
+class MenuScreen final : public osd::Screen {
+public:
+    // BAND: the band's labels, told the volume's notice so the band says it whenever it speaks;
+    // MODEL: the band's state; both owned by the same screen, made before this and destroyed after it.
+    MenuScreen(FHMenuPair* pair,UIView* view,std::shared_ptr<PoseLink> link,const PoseBand* model,std::function<void(const osd::View&)> band,std::function<void()> back)
+        :pair_(pair),view_(view),link_(std::move(link)),model_(model),band_(std::move(band)),back_(std::move(back)){}
+    void show(const osd::View& view) override {[pair_ showView:view];if(band_)band_(view);}
+    osd::Recenter recenter() override {return model_->recenter(link_?link_->requestRecenter():pose::RecenterAnswer::NoChannel);}
+    double brightness() override {UIScreen* screen=view_.window.screen;return screen?screen.brightness:0.5;}
+    void setBrightness(double value) override {UIScreen* screen=view_.window.screen;if(screen)screen.brightness=value;}
+    void log(const std::string& line) override {SessionLog::shared().write(line);}
+    void goBack() override {if(back_)back_();}
+private:
+    __weak FHMenuPair* pair_;
+    __weak UIView* view_;
+    std::shared_ptr<PoseLink> link_;
+    const PoseBand* model_;
+    std::function<void(const osd::View&)> band_;
+    std::function<void()> back_;
+};
+// The band's two labels as PoseBand sees them: its text and its quiet state go to both eyes' labels. Its third
+// line is where the person first meets the menu, whenever the band speaks: the volume buttons open it and the
+// phone's volume changes with each press (iOS's rule), or, when the app cannot read the volume, that the buttons cannot
+// open it. When the volume stands where a button or its hold is not seen, the line says that
+// instead, with what to press, from the start of the session on; not while the open menu says it (osd::bandSaysVolume).
+class EyePairLabels final : public PoseBand::Labels {
+public:
+    explicit EyePairLabels(FHEyePair* pair):pair_(pair){}
+    void show(pose::StatusText text,std::uint16_t source,std::uint16_t rate) override {
+        text_=text;source_=source;rate_=rate;shown_=true;draw();
+    }
+    void setQuiet(bool quiet) override {pair_.quiet=quiet;}
+    void setRecovery(pose::Recovery what) override {if(what==recovery_)return;recovery_=what;draw();}
+    void setCancelled(bool said,bool alone) override {if(said==cancelled_ && alone==alone_)return;cancelled_=said;alone_=alone;draw();}
+    void setVolumeReadable(bool readable){readable_=readable;if(shown_)draw();}
+    // RAISED: where the volume stands if the app put it above his own; else 0.
+    void setVolumeKept(bool kept,double raised){const int percent=static_cast<int>(std::lround(raised*100));if(kept==kept_ && percent==raised_)return;kept_=kept;raised_=percent;if(shown_)draw();}
+    void setMenu(const osd::View& view) {
+        const bool says=osd::bandSaysVolume(view);
+        if(view.notice==notice_ && says==says_)return;
+        notice_=view.notice;says_=says;if(shown_)draw();
+    }
+private:
+    NSString* volumeLine() const {
+        if(!readable_)return FHText(@"osd_volume_unreadable");
+        if(NSString* notice=noticeText(notice_))return notice;
+        if(raised_)return [NSString stringWithFormat:FHText(@"osd_volume_raised_band"),raised_];
+        return kept_?FHText(@"osd_volume_kept_band"):FHText(@"osd_volume_band");
+    }
+    // The state (followed by what brings head
+    // tracking back, for the ends where something does), the source, the volume line unless the open menu says it; first a
+    // cancelled recenter's reason, alone while head tracking works.
+    void draw() {
+        pair_.tone=cancelled_?EyeTone::Failure:toneOf(text_);
+        if(cancelled_ && alone_){[pair_ showTitle:poseText(pose::StatusText::PcMissing) rest:nil];return;}
+        NSString* state=poseText(text_);
+        if(recovery_==pose::Recovery::NewSession)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_reconnect")];
+        if(recovery_==pose::Recovery::Update)state=[NSString stringWithFormat:@"%@\n%@",state,FHText(@"stereopose_update")];
+        if(cancelled_)state=[NSString stringWithFormat:@"%@\n%@",poseText(pose::StatusText::PcMissing),state];
+        NSString* rest=poseSource(source_,rate_);
+        if(says_)rest=[NSString stringWithFormat:@"%@\n%@",rest,volumeLine()];
+        [pair_ showTitle:state rest:rest];
+    }
+    __weak FHEyePair* pair_;
+    pose::StatusText text_=pose::StatusText::Pending;std::uint16_t source_=0,rate_=0;int raised_=0;bool shown_=false,readable_=true,kept_=false,says_=true,cancelled_=false,alone_=false;pose::Recovery recovery_=pose::Recovery::None;
+    osd::Notice notice_=osd::Notice::None;
+};
+// Seconds on the menu's one steady clock, the one the computer's keys are stamped on as they arrive (osd::MessageKeys).
+double menuClock(){return osd::steadySeconds();}
+}
 @interface FHDesktopController () <MTKViewDelegate>
 @end
 @implementation FHDesktopController {
@@ -89,6 +330,23 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     FHEyePair* _status;
     FHEyePair* _notice;
     FHEyePair* _band;
+    // The tracked mode's end screen adds "Press a volume button to go back." in both eyes,
+    // and a volume button then goes back; _leaving: the screen is going (Go back, by hand or by a key, acts once).
+    FHEyePair* _endKeys;
+    BOOL _leaving;
+    PoseBand _bandModel;                       // The band's state, kept from the first status on (PoseBand.hpp).
+    std::unique_ptr<EyePairLabels> _bandLabels;
+    // iStereoVR only: the on-screen menu, its view in both eyes, and a game controller as its two keys:
+    // the volume buttons as iOS shows them (the output volume observed), the computer's controller (MENU_KEY), the
+    // controller followed (one at a time), and the menu's own timer (not the drawn frames).
+    osd::Menu _menu;
+    std::unique_ptr<MenuScreen> _menuScreen;
+    std::unique_ptr<osd::Controller> _menuKeys;
+    FHVolumeWatch* _volume; // The volume buttons, and the phone's volume kept while the desktop is open.
+    std::shared_ptr<osd::MessageKeys> _messageKeys;
+    GCController* _menuController;
+    NSTimer* _menuTimer;
+    FHMenuPair* _menuPair;
     id<MTLBuffer> _vertices[2];
     id<MTLBuffer> _indices[2];
     UIButton* _software;
@@ -100,8 +358,13 @@ NSString* poseSource(std::uint16_t source,std::uint16_t rate) {
     id<MTLTexture> _testPicture;
     dispatch_semaphore_t _slots;
     NSUInteger _presentationEpoch;
-    BOOL _failed, _showedFrame, _oldIdleDisabled, _holdingIdle, _offeringSoftware, _toldCodec, _visible;
+    BOOL _failed, _showedFrame, _oldIdleDisabled, _holdingIdle, _offeringSoftware, _visible;
     std::chrono::steady_clock::time_point _started;
+    // The main thread's share of each picture: a new texture and the picture copied into it; a line every
+    // 300 pictures beside the HEVC channel's and the head tracking's lines.
+    meter::Durations _uploadMs, _betweenMs;
+    std::chrono::steady_clock::time_point _lastPicture;
+    std::uint64_t _pictures;
 }
 - (instancetype)initWithFrames:(std::shared_ptr<Frames>)frames decoderChoice:(std::shared_ptr<DecoderChoice>)choice viewer:(std::shared_ptr<const Viewer>)viewer headset:(std::shared_ptr<HeadsetVideo>)headset catchSettings:(const CatchSettings&)settings {
     self=[super initWithNibName:nil bundle:nil];
@@ -114,9 +377,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 // lenses. HEVC chosen and not offered: it stays, and Use H.264 is offered after going back. Automatic: H.264 is
 // shown and the session goes on, so the sentence is said once and leaves after eight seconds (our reading).
 - (void)tellCodec:(NSString*)notice stays:(BOOL)stays {
-    if(_toldCodec)return;_toldCodec=YES;
     SessionLog::shared().write(std::string("told the person: ")+(notice.UTF8String ?: ""));
-    _notice=[[FHEyePair alloc] initWithElement:EyeElement::CodecNotice covering:NO];_notice.text=notice;_notice.frame=self.view.bounds;
+    _notice=[[FHEyePair alloc] initWithElement:EyeElement::CodecNotice covering:NO];_notice.tracked=_pose!=nullptr;[_notice say:notice as:Desk::Notice];_notice.frame=self.view.bounds;
     _notice.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     [self.view insertSubview:_notice belowSubview:_status];
     if(stays){if(self.onCodecNotice)self.onCodecNotice(notice);return;}
@@ -124,16 +386,22 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,8*NSEC_PER_SEC),dispatch_get_main_queue(),^{[shown removeFromSuperview];});
 }
 - (void)checkCodec {
-    if(!_headset || _toldCodec)return;
-    std::string reason;
-    if(_headset->offerMissing(sessionMilliseconds())) {
-        if(_headset->codec()==HeadsetVideo::Codec::Automatic)[self tellCodec:NSLocalizedString(@"codec_automatic_no_offer",nil) stays:NO];
-        else [self tellCodec:NSLocalizedString(@"headset_hevc_no_offer",nil) stays:YES];
-    } else if(_headset->declinedNotice(reason)) {
-        [self tellCodec:[NSString stringWithFormat:NSLocalizedString(@"codec_automatic_declined",nil),[NSString stringWithUTF8String:reason.c_str()] ?: @""] stays:NO];
+    if(!_headset)return;
+    std::string reason;const auto what=_headset->tell(sessionMilliseconds(),reason);NSString* notice=nil;
+    switch(what) {
+        case HeadsetVideo::Tell::Nothing:return;
+        case HeadsetVideo::Tell::AutomaticNoOffer:notice=NSLocalizedString(@"codec_automatic_no_offer",nil);break;
+        case HeadsetVideo::Tell::HevcNoOffer:notice=NSLocalizedString(@"headset_hevc_no_offer",nil);break;
+        case HeadsetVideo::Tell::AutomaticDeclined:notice=[NSString stringWithFormat:NSLocalizedString(@"codec_automatic_declined",nil),[NSString stringWithUTF8String:reason.c_str()] ?: @""];break;
     }
+    [self tellCodec:notice stays:HeadsetVideo::stays(what)];
 }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations {return UIInterfaceOrientationMaskLandscape;}
+// A Custom viewer's profile is used only the way round it was made: the session keeps that side.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    if(_viewer && _viewer->mode==LensMode::Custom)
+        return _viewer->customOrientation==custom::Orientation::LandscapeLeft?UIInterfaceOrientationMaskLandscapeLeft:UIInterfaceOrientationMaskLandscapeRight;
+    return UIInterfaceOrientationMaskLandscape;
+}
 - (BOOL)prefersStatusBarHidden {return YES;}
 - (BOOL)prefersHomeIndicatorAutoHidden {return YES;}
 - (void)viewDidLoad {
@@ -141,7 +409,7 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     _started=std::chrono::steady_clock::now();_slots=dispatch_semaphore_create(2);
     _status=[[FHEyePair alloc] initWithElement:EyeElement::Status covering:YES];_status.frame=self.view.bounds;
     _status.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    _status.text=NSLocalizedString(@"waiting_picture",nil);
+    _status.tracked=_pose!=nullptr;[_status say:NSLocalizedString(@"waiting_picture",nil) as:Desk::Waiting];
     id<MTLDevice> device=MTLCreateSystemDefaultDevice();
     _metal=[[MTKView alloc] initWithFrame:self.view.bounds device:device];_metal.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
     _metal.colorPixelFormat=MTLPixelFormatBGRA8Unorm;_metal.autoResizeDrawable=NO;_metal.opaque=YES;
@@ -149,18 +417,18 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     [self.view addSubview:_metal];[self.view addSubview:_status];
     if(_pose)[self addBand];
     _software=[UIButton buttonWithType:UIButtonTypeSystem];_software.hidden=YES;
-    [_software setTitle:NSLocalizedString(@"continue_software",nil) forState:UIControlStateNormal];
-    _software.titleLabel.numberOfLines=0;_software.titleLabel.textAlignment=NSTextAlignmentCenter;
+    _software.configuration=FHViewerButton(NSLocalizedString(@"continue_software",nil),YES);
     [_software addTarget:self action:@selector(chooseSoftware) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_software];
     _back=[UIButton buttonWithType:UIButtonTypeSystem];_back.hidden=YES;
-    [_back setTitle:NSLocalizedString(@"decoder_go_back",nil) forState:UIControlStateNormal];
+    _back.configuration=FHViewerButton(NSLocalizedString(@"decoder_go_back",nil),NO);
     [_back addTarget:self action:@selector(stopDesktop) forControlEvents:UIControlEventTouchUpInside];[self.view addSubview:_back];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activityChanged) name:UIApplicationWillResignActiveNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(activityChanged) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(appWasLeft) name:UIApplicationDidEnterBackgroundNotification object:nil];
     if(!device){[self failWithKey:@"metal_unavailable"];return;}
     _queue=[device newCommandQueue];id<MTLLibrary> library=[device newDefaultLibrary];
     MTLRenderPipelineDescriptor* descriptor=[MTLRenderPipelineDescriptor new];descriptor.vertexFunction=[library newFunctionWithName:_viewer->mode==LensMode::Cardboard?@"lensVertex":@"fullPanel"];
-    NSString* fragment=_viewer->mode==LensMode::None?@"desktopPixel":_viewer->mode==LensMode::ShineconFitD?@"fittedPixel":@"lensPixel";
+    NSString* fragment=_viewer->mode==LensMode::None?@"desktopPixel":_viewer->mode==LensMode::ShineconFitD?@"fittedPixel":_viewer->mode==LensMode::Custom?@"customPixel":@"lensPixel";
     descriptor.fragmentFunction=[library newFunctionWithName:fragment];descriptor.colorAttachments[0].pixelFormat=_metal.colorPixelFormat;
     if(!_queue || !descriptor.vertexFunction || !descriptor.fragmentFunction){[self failWithKey:@"renderer_failed"];return;}
     NSError* error=nil;_pipeline=[device newRenderPipelineStateWithDescriptor:descriptor error:&error];
@@ -190,35 +458,90 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     if(_band || !self.isViewLoaded)return;
     _band=[[FHEyePair alloc] initWithElement:EyeElement::PoseBand covering:NO];_band.frame=self.view.bounds;
     _band.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    _band.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(pose::State::Pending,pose::Reason::None),poseSource(pose::GameRotationVector,60),NSLocalizedString(@"stereopose_recenter_action",nil)];
-    // As the Android arm: a tap on the band asks to recenter; no touch reaches the desktop.
-    const auto link=_pose;_band.onTap=^{if(link)link->requestRecenter();};
+    // A status that came before the view loaded is shown now.
+    _bandLabels=std::make_unique<EyePairLabels>(_band);_bandModel.attach(_bandLabels.get());
+    // The band takes no touch; the menu recenters.
     [self.view addSubview:_band];
+    // The menu (recenter, brightness). Its two keys are volume up and volume down, pressed three ways: the volume buttons, read from the output volume iOS lets an app observe (the phone's volume changes with
+    // each press, and a key at the end of the range is not seen, which the menu says); a game controller connected to the
+    // phone (its Menu button held with the pad's up or down); and the controller connected to the computer (MENU_KEY).
+    _menuPair=[[FHMenuPair alloc] initWithFrame:self.view.bounds];_menuPair.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    _menuPair.band=_band;__weak FHMenuPair* above=_menuPair;_band.onBand=^{[above setNeedsLayout];};
+    [self.view addSubview:_menuPair];
+    EyePairLabels* labels=_bandLabels.get();
+    __weak FHDesktopController* back=self;
+    _menuScreen=std::make_unique<MenuScreen>(_menuPair,self.view,_pose,&_bandModel,[labels](const osd::View& view){labels->setMenu(view);},[back]{[back stopDesktop];});
+    _menu.attach(_menuScreen.get());
+    _menuKeys=std::make_unique<osd::Controller>(_menu);
+    _volume=[[FHVolumeWatch alloc] initWithMenu:&_menu on:self.view readable:^(BOOL heard){FHDesktopController* on=back;if(on && on->_bandLabels)on->_bandLabels->setVolumeReadable(heard);}];
+    _volume.visible=_visible;[_volume opened];
+    // The menu's holds and its five seconds run on a timer of their own, so the menu never stays frozen when the
+    // picture stops drawing. The block holds the screen weakly; the timer ends with the screen.
+    __weak FHDesktopController* weak=self;
+    _menuTimer=[NSTimer scheduledTimerWithTimeInterval:1.0/30 repeats:YES block:^(NSTimer*){[weak pollMenu];}];
+    SessionLog::shared().write(std::string("menu: ready; its keys: the volume buttons")+(_volume.listening?"":" (not readable now)")+
+        ", a game controller's Menu button held with the pad's up or down, and the computer's controller (MENU_KEY)"+(_messageKeys?"":" (no pose link)"));
 }
-- (void)usePose:(std::shared_ptr<PoseLink>)pose {_pose=std::move(pose);if(self.isViewLoaded)[self addBand];[self activityChanged];}
+// The app was left (Home button, another app): the person's own brightness comes back if it is still the menu's;
+// the volume is no longer read. FHComputersController calls this before it takes the screen away, so the
+// log says "(the app was left)" whichever background observer iOS calls first.
+- (void)appWasLeft {_menu.giveBack("the app was left");[_volume appLeft];}
+// On the menu's timer, not on drawn frames: the computer's keys, the volume's pending touch, and one game
+// controller: the one whose Menu button went down first, followed until its keys are all up; one that leaves with
+// a key down makes no press. Apple's GCController page: "get the values of input elements on each iteration of your game
+// loop".
+- (void)pollMenu {
+    if(!_menuKeys || _failed)return;
+    const double t=menuClock();
+    _bandModel.tick(t);
+    if(_messageKeys)_messageKeys->apply(_menu,t);
+    [_volume tick:t];_bandLabels->setVolumeKept(_volume.kept,_volume.raised);
+    NSArray<GCController*>* controllers=GCController.controllers;
+    if(_menuController && ![controllers containsObject:_menuController]){_menuKeys->cancel();_menuController=nil;SessionLog::shared().write("menu: the controller in use left; a key it held makes no press");}
+    if(!_menuController)for(GCController* controller in controllers)if(controller.extendedGamepad.buttonMenu.pressed){_menuController=controller;break;}
+    bool menu=false,up=false,down=false;
+    if(GCExtendedGamepad* pad=_menuController.extendedGamepad){menu=pad.buttonMenu.pressed;up=pad.dpad.up.pressed;down=pad.dpad.down.pressed;}
+    _menuKeys->state(menu,up,down,t);
+    if(_menuController && !menu && !up && !down)_menuController=nil;
+}
+- (void)endMenu:(const char*)why {
+    [_menuTimer invalidate];_menuTimer=nil;
+    _menu.suspend(osd::Cause::Ended,why);_menu.giveBack(why);[_volume closed:why];
+}
+- (void)usePose:(std::shared_ptr<PoseLink>)pose menuKeys:(std::shared_ptr<osd::MessageKeys>)menuKeys {
+    _pose=std::move(pose);_messageKeys=std::move(menuKeys);_status.tracked=YES;if(self.isViewLoaded)[self addBand];[self activityChanged];
+}
+// No text over the picture while tracking works; every other state is said (PoseBand). The menu recenters.
+// Kept before the view loads. No pose state turns the menu off; while the
+// screen shows a picture it opens and Brightness works, and Recenter is answered by the band's model (PoseBand::recenter).
 - (void)showPoseState:(pose::State)state reason:(pose::Reason)reason source:(uint16_t)source rate:(uint16_t)rate {
-    if(!_band)return;
-    _band.text=[NSString stringWithFormat:@"%@\n%@\n%@",poseText(state,reason),poseSource(source,rate),NSLocalizedString(@"stereopose_recenter_action",nil)];
+    _bandModel.status(state,reason,source,rate);
 }
+- (void)recenterCancelled {if(_visible && !_failed && UIApplication.sharedApplication.applicationState==UIApplicationStateActive)_bandModel.recenterCancelled(menuClock());}
 // Android's "resumed": poses are published only while the desktop is in front and the app active.
 - (void)activityChanged {
     if(_pose)_pose->setResumed(_visible && !_failed && UIApplication.sharedApplication.applicationState==UIApplicationStateActive);
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];[self.navigationController setNavigationBarHidden:YES animated:NO];
+    // UIKit asks for the supported orientations again when told they changed (Apple's
+    // setNeedsUpdateOfSupportedInterfaceOrientations, iOS 16): a Custom viewer's side holds from the moment the desktop is
+    // shown, not only from the next turn of the phone. Not proven until the phone.
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];[self.navigationController setNeedsUpdateOfSupportedInterfaceOrientations];
     if(!_failed){_oldIdleDisabled=UIApplication.sharedApplication.idleTimerDisabled;UIApplication.sharedApplication.idleTimerDisabled=YES;_holdingIdle=YES;}
 }
-- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_visible=YES;[self activityChanged];}
+- (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];_visible=_volume.visible=YES;[self activityChanged];}
 - (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];_visible=NO;[self activityChanged];_metal.paused=YES;_frames->close();
+    [super viewWillDisappear:animated];_visible=_volume.visible=NO;[self activityChanged];_metal.paused=YES;_frames->close();
+    [self endMenu:"the desktop screen was left"];
     [self releaseIdle];
     [self.navigationController setNavigationBarHidden:NO animated:NO];if(self.onStop)self.onStop();
 }
-- (void)dealloc {[[NSNotificationCenter defaultCenter] removeObserver:self];}
+- (void)dealloc {[_menuTimer invalidate];[[NSNotificationCenter defaultCenter] removeObserver:self];}
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     const CGFloat w=self.view.bounds.size.width,h=self.view.bounds.size.height;
-    _software.frame=CGRectMake(20,h*0.60,w-40,h*0.20);_back.frame=CGRectMake(20,h*0.82,w-40,h*0.14);
+    _software.frame=frameOf(handPlace(HandControl::Software,w,h));_back.frame=frameOf(handPlace(HandControl::GoBack,w,h));
     if(_choice->state()==DecoderChoice::State::Waiting){[self showDecoderChoice];return;}
     if(_failed || !self.view.window || self.view.bounds.size.width<self.view.bounds.size.height)return;
     UIScreen* screen=self.view.window.screen;CGRect native=screen.nativeBounds;
@@ -230,34 +553,49 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
 - (void)showDecoderChoice {
     if(!_offeringSoftware){++_presentationEpoch;_offeringSoftware=YES;}
     _texture=nil;_metal.hidden=YES;_metal.paused=YES;[self releaseIdle];_band.hidden=YES;
-    _status.element=EyeElement::DecoderQuestion;_status.hidden=NO;_status.text=NSLocalizedString(@"hardware_decode_failed",nil);
+    _menu.suspend(osd::Cause::Question,"a question holds the screen");
+    _status.element=EyeElement::DecoderQuestion;_status.hidden=NO;[_status say:NSLocalizedString(@"hardware_decode_failed",nil) as:Desk::Question];
     _software.hidden=NO;_back.hidden=NO;
 }
 - (void)chooseSoftware {
     if(!_choice->useSoftware())return;
-    ++_presentationEpoch;_offeringSoftware=NO;_software.hidden=YES;_back.hidden=YES;_band.hidden=NO;
-    _status.element=EyeElement::Status;_status.text=NSLocalizedString(@"software_decoding",nil);_started=std::chrono::steady_clock::now();
+    ++_presentationEpoch;_offeringSoftware=NO;_software.hidden=YES;_back.hidden=YES;_band.hidden=NO;_menu.resume(osd::Cause::Question,menuClock());
+    _status.element=EyeElement::Status;[_status say:NSLocalizedString(@"software_decoding",nil) as:Desk::Waiting];_started=std::chrono::steady_clock::now();
     _showedFrame=NO;_metal.hidden=NO;_metal.paused=NO;
     if(!_holdingIdle){_oldIdleDisabled=UIApplication.sharedApplication.idleTimerDisabled;UIApplication.sharedApplication.idleTimerDisabled=YES;_holdingIdle=YES;}
 }
-- (void)stopDesktop {[self.navigationController popViewControllerAnimated:YES];}
+// Go back, by hand or by a volume button once the session ended: once.
+- (void)stopDesktop {if(_leaving)return;_leaving=YES;[self.navigationController popViewControllerAnimated:YES];}
 // The session ended: its reason in both eyes, and Go back for the hand once the phone is out of the viewer.
-- (void)ended:(NSString*)text {
+// In the tracked mode the screen stays (it is not dismissed) and adds one line in both eyes, "Press a
+// volume button to go back."; the volume is read again and a press of either button does what Go back does (the menu's
+// end key, OsdMenu.hpp). The Flat Headset mode is as before.
+- (void)ended:(NSString*)text as:(Desk)what {
     _choice->cancel();_software.hidden=YES;[self releaseIdle];_failed=YES;_metal.paused=YES;_metal.hidden=YES;_texture=nil;_band.hidden=YES;
-    _status.element=EyeElement::Status;_status.hidden=NO;_status.text=text;_back.hidden=NO;_frames->close();[self activityChanged];
+    [self endMenu:"the tracked session ended"];_menuPair.hidden=YES;
+    _status.element=EyeElement::Status;_status.hidden=NO;[_status say:text as:what];_back.hidden=NO;_frames->close();[self activityChanged];
+    if(_volume && !_leaving) {
+        if(!_endKeys) {
+            _endKeys=[[FHEyePair alloc] initWithElement:EyeElement::EndKeys covering:NO];_endKeys.frame=self.view.bounds;
+            _endKeys.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[self.view addSubview:_endKeys];
+        }
+        _endKeys.text=FHText(@"end_press_volume");_endKeys.hidden=NO;
+        SessionLog::shared().write("menu: the session ended; the end screen stays, and a volume button goes back");
+        [_volume endScreen];
+    }
 }
 - (void)failWithKey:(NSString*)key {
-    if(_failed)return;[self ended:NSLocalizedString(key,nil)];if(self.onStop)self.onStop();
+    if(_failed)return;[self ended:NSLocalizedString(key,nil) as:Desk::Failed];if(self.onStop)self.onStop();
 }
-- (void)showSessionStatus:(NSString*)status terminal:(BOOL)terminal {
+- (void)showSessionStatus:(NSString*)status terminal:(BOOL)terminal failed:(BOOL)failed {
     if(_failed)return;
-    if(terminal)[self ended:status];
-    else if(!_showedFrame && _choice->state()==DecoderChoice::State::Hardware)_status.text=NSLocalizedString(@"waiting_picture",nil);
+    if(terminal)[self ended:status as:failed?Desk::Failed:Desk::Stopped];
+    else if(!_showedFrame && _choice->state()==DecoderChoice::State::Hardware)[_status say:NSLocalizedString(@"waiting_picture",nil) as:Desk::Waiting];
 }
 - (void)mtkView:(MTKView*)view drawableSizeWillChange:(CGSize)size {}
 - (void)drawInMTKView:(MTKView*)view {
     if(_failed || !_pipeline)return;
-    if(!_frames->active()){[self releaseIdle];_metal.hidden=YES;_metal.paused=YES;_texture=nil;return;}
+    if(!_frames->active()){[self releaseIdle];_metal.hidden=YES;_metal.paused=YES;_texture=nil;_menu.suspend(osd::Cause::Picture,"the picture stopped");return;}
     [self checkCodec];
     if(_choice->state()==DecoderChoice::State::Waiting) {
         [self showDecoderChoice];[self.view setNeedsLayout];return;
@@ -273,10 +611,17 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
         else {
             MTLTextureDescriptor* descriptor=[MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:frame->width height:frame->height mipmapped:NO];
             descriptor.usage=MTLTextureUsageShaderRead;descriptor.storageMode=MTLStorageModeShared;
+            const auto uploadStarted=std::chrono::steady_clock::now();
             id<MTLTexture> next=[view.device newTextureWithDescriptor:descriptor];
             if(!next){dispatch_semaphore_signal(_slots);[self failWithKey:@"render_failed"];return;}
             [next replaceRegion:MTLRegionMake2D(0,0,frame->width,frame->height) mipmapLevel:0 withBytes:frame->pixels.data() bytesPerRow:static_cast<NSUInteger>(frame->width)*4];
             _texture=next;
+            const auto uploaded=std::chrono::steady_clock::now();
+            _uploadMs.add(std::chrono::duration<double,std::milli>(uploaded-uploadStarted).count());
+            if(_pictures)_betweenMs.add(std::chrono::duration<double,std::milli>(uploaded-_lastPicture).count());
+            _lastPicture=uploaded;
+            if(++_pictures%300==0)SessionLog::shared().write("presentation: "+std::to_string(_pictures)+" pictures; on the main thread, a new texture and the copy p50/p95/max "+
+                _uploadMs.p50p95max()+" ms; between pictures p10/p50/p90 "+_betweenMs.three()+" ms");
         }
     }
     if(!_texture){dispatch_semaphore_signal(_slots);return;}
@@ -294,6 +639,8 @@ static std::int64_t sessionMilliseconds(){return std::chrono::duration_cast<std:
     }else {
         // The fitted viewer takes the Catch's fit (built in, or the hidden Catch settings).
         if(_viewer->mode==LensMode::ShineconFitD)[encoder setFragmentBytes:&_settings.fit length:sizeof(FHFit) atIndex:0];
+        // The Custom viewer takes its saved profile; the hidden Catch settings' fit is the fitted viewer's.
+        if(_viewer->mode==LensMode::Custom)[encoder setFragmentBytes:&_viewer->custom length:sizeof(FHCustom) atIndex:0];
         [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
     }
     [encoder endEncoding];[command presentDrawable:drawable];

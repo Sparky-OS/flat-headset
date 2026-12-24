@@ -4,7 +4,6 @@
 "computers" = "コンピューター";
 "finding_computers" = "KDE Connect のコンピューターを検索中…";
 "disconnected" = "切断済み";
-"pairing_failed" = "ペアリングに失敗しました。ローカルネットワークへのアクセス、コンピューター、保存されたペアリングを確認してください。";
 "choose_computer" = "ペアリングするコンピューターを選択してください。";
 "connecting" = "接続中…";
 "disconnect" = "切断";
@@ -66,12 +65,9 @@
 "stereopose_version" = "未対応の姿勢バージョン";
 "stereopose_denied" = "頭部追跡の許可がありません";
 "stereopose_timing" = "時刻同期を利用できません";
-"stereopose_stale" = "頭部姿勢を固定中";
-"stereopose_lost" = "頭部追跡が失われました";
 "stereopose_invalid" = "無効な姿勢メッセージ";
 "stereopose_recenter" = "正面を向いて再センタリング";
 "stereopose_disconnected" = "PCとの接続が切れました";
-"stereopose_recenter_action" = "タップして再センタリング";
 "stereopose_pc_missing" = "PCの姿勢受信機能が利用不可";
 "stereopose_source_game" = "ゲーム回転ベクトル · %d Hz";
 "stereopose_source_compass" = "コンパス方位 · %d Hz";

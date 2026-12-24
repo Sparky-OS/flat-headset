@@ -6,7 +6,7 @@ using namespace flatheadset;
 int main() {
     const std::string peer(64,'a'),local(64,'b'),rdp(64,'c');
     const auto caps=packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","capabilities"},{"supports_remote_desktop",true},{"supports_virt_mon",true},{"nativePanelVersion",1}});
-    for(const auto* profile:{"none","shinecon-fit-d","cardboard-default"})for(bool altered:{false,true}){
+    for(const auto* profile:{"none","shinecon-fit-d","cardboard-default","custom"})for(bool altered:{false,true}){
         SessionControl control("paired-device",peer,local,"192.0.2.1",{1920,1080,60000,profile});
         assert(control.request(0).is_null());
         bool rejected=false;try{control.authorize(local);}catch(const std::exception&){rejected=true;}assert(rejected);
@@ -33,5 +33,5 @@ int main() {
         control.receive(reply,2);auto grant=control.takeGrant();
         assert(dropped && tracked?!grant:static_cast<bool>(grant));
     }
-    std::cout<<"PASS: all three profile IDs require paired identity; exact echo accepted, altered echo refused, revocation invalidates grant; iStereoVR's panel asks for tracking and refuses an echo without it; no sockets opened\n";
+    std::cout<<"PASS: all four profile IDs require paired identity; exact echo accepted, altered echo refused, revocation invalidates grant; iStereoVR's panel asks for tracking and refuses an echo without it; no sockets opened\n";
 }

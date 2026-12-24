@@ -24,6 +24,11 @@ bool flag(const Json& object,const char* name) {
     return object.at(name).get<bool>();
 }
 }
+CatchSettings settingsAtCatch(bool there,const std::optional<std::string>& contents,FHFit builtIn) {
+    if(!there){CatchSettings settings;settings.fit=builtIn;return settings;}
+    if(!contents)throw std::invalid_argument("the file cannot be read");
+    return parseCatchSettings(*contents,builtIn);
+}
 CatchSettings parseCatchSettings(const std::string& text,FHFit builtIn) {
     Json root;
     try{root=Json::parse(text);}catch(const std::exception& error){refuse(std::string("not JSON: ")+error.what());}

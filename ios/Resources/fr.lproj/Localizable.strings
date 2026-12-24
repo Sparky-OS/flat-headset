@@ -4,7 +4,6 @@
 "computers" = "Ordinateurs";
 "finding_computers" = "Recherche des ordinateurs avec KDE Connect…";
 "disconnected" = "Déconnecté";
-"pairing_failed" = "Échec de l’association. Vérifiez le réseau local, l’ordinateur et l’association enregistrée.";
 "choose_computer" = "Choisissez un ordinateur à associer.";
 "connecting" = "Connexion…";
 "disconnect" = "Déconnecter";
@@ -66,12 +65,9 @@
 "stereopose_version" = "Version de pose non prise en charge";
 "stereopose_denied" = "Autorisation de suivi refusée";
 "stereopose_timing" = "Synchronisation indisponible";
-"stereopose_stale" = "Orientation figée";
-"stereopose_lost" = "Suivi de tête perdu";
 "stereopose_invalid" = "Message de pose invalide";
 "stereopose_recenter" = "Regardez devant et recentrez";
 "stereopose_disconnected" = "PC déconnecté";
-"stereopose_recenter_action" = "Touchez ici pour recentrer";
 "stereopose_pc_missing" = "Récepteur de pose du PC indisponible";
 "stereopose_source_game" = "Rotation sans boussole · %d Hz";
 "stereopose_source_compass" = "Cap de boussole · %d Hz";

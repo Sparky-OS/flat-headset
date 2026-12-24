@@ -5,6 +5,10 @@
 #include "../../Session/PictureFit.hpp"
 #include "../../Session/RdpSession.hpp"
 #include "../MotionFixture.hpp"
+#include "../../Sources/OsdMenu.hpp"
+#include "../../Sources/PoseBand.hpp"
+#include "../../Sources/VolumeKeys.hpp"
+#include "../MenuKeyStandIn.hpp"
 #include <algorithm>
 #include <vector>
 #include <atomic>
@@ -126,6 +130,45 @@ private:
     }
 };
 std::uint64_t phoneClock(){timespec now{};clock_gettime(CLOCK_MONOTONIC_RAW,&now);return static_cast<std::uint64_t>(now.tv_sec)*1000000000ULL+static_cast<std::uint64_t>(now.tv_nsec);}
+// --menu=message: the rig's stand-in for a computer that has the menu keys. KRdp's own session is the
+// computer; this sits where FreeRDP hands the pose channel to the phone's code and does what MenuKeyStandIn.hpp says: it
+// reads the phone's HELLO, marks KRdp's SELECT as choosing the menu keys when the phone offered them, numbers everything
+// toward the phone again, and sends the keys of the computer's controller between KRdp's messages. ORDER_ keeps the
+// deliveries to the phone in one sequence (KRdp's bytes and the keys); STATE_ guards the sender, which the phone's
+// writes reach from the client's worker.
+class StandInLink final : public PoseLink {
+public:
+    using PoseLink::PoseLink;
+    bool opened(const void* channel,Writer writer) override {
+        {std::lock_guard<std::mutex> lock(state_);if(channel_ && channel_!=channel)return PoseLink::opened(channel,std::move(writer));sender_.reset();channel_=channel;}
+        // The writer is the channel's (it holds FreeRDP's channel, dropped by PoseLink at closed()); THIS outlives it.
+        auto observed=[this,writer](const std::vector<std::uint8_t>& m){{std::lock_guard<std::mutex> lock(state_);sender_.fromPhone(m.data(),m.size());}return writer(m);};
+        const bool taken=PoseLink::opened(channel,observed);
+        if(!taken){std::lock_guard<std::mutex> lock(state_);if(channel_==channel)channel_=nullptr;}
+        return taken;
+    }
+    void received(const void* channel,const std::uint8_t* data,std::size_t size) override {
+        std::lock_guard<std::mutex> order(order_);std::vector<std::uint8_t> out;
+        {std::lock_guard<std::mutex> lock(state_);if(channel!=channel_)out.assign(data,data+size);else out=sender_.toPhone(data,size);}
+        if(!out.empty())PoseLink::received(channel,out.data(),out.size());
+    }
+    void closed(const void* channel) override {{std::lock_guard<std::mutex> lock(state_);if(channel==channel_)channel_=nullptr;}PoseLink::closed(channel);}
+    // A key of the computer's controller; false when this session did not choose the menu keys (nothing is sent).
+    bool key(test::MenuKeySender::Key k,bool pressed,std::uint64_t timeNs) {
+        std::lock_guard<std::mutex> order(order_);std::vector<std::uint8_t> m;const void* channel=nullptr;
+        {std::lock_guard<std::mutex> lock(state_);channel=channel_;if(channel)m=sender_.key(k,pressed,timeNs);}
+        if(m.empty())return false;
+        PoseLink::received(channel,m.data(),m.size());return true;
+    }
+    bool chosen() const {std::lock_guard<std::mutex> lock(state_);return sender_.chosen();}
+    std::uint64_t sent() const {std::lock_guard<std::mutex> lock(state_);return sender_.sent();}
+private:
+    std::mutex order_;
+    mutable std::mutex state_;
+    test::MenuKeySender sender_;
+    const void* channel_=nullptr;
+};
+std::string rectText(const EyeRect& r){char b[96];std::snprintf(b,sizeof(b),"%.1f,%.1f,%.1f,%.1f",r.x,r.y,r.width,r.height);return b;}
 }
 int main(int argc,char** argv) {
     std::map<std::string,std::string> a;
@@ -149,6 +192,7 @@ int main(int argc,char** argv) {
     // through rig-acquire (row.sh) with the descriptor this receiver wrote, as the KDE Connect plugin would pass it.
     const bool tracked=a.count("tracked") && a["tracked"]=="1";
     PanelSize panelSize{width,height,std::stoi(a["millihz"])};panelSize.tracked=tracked;
+    if(a.count("lens"))panelSize.lensProfile=a["lens"]; // FH_RIG_LENS: the viewer's id in the descriptor (custom).
     SessionControl control(peer.id,peerPin,localPin,"127.0.0.1",panelSize);
     control.authorize(peerPin);
     control.receive(packet("kdeconnect.virtualmonitor",{{"protocolVersion",2},{"action","capabilities"},{"supports_remote_desktop",true},{"supports_virt_mon",true},{"nativePanelVersion",1}}),0);
@@ -176,19 +220,115 @@ int main(int argc,char** argv) {
     if(a.count("codec"))codec=a["codec"]=="automatic"?HeadsetVideo::Codec::Automatic:a["codec"]=="hevc"?HeadsetVideo::Codec::Hevc:HeadsetVideo::Codec::H264;
     const bool hevc=codec!=HeadsetVideo::Codec::H264;
     // iStereoVR's head tracking: the motion file stands in for Core Motion, on this host's raw monotonic clock.
-    std::shared_ptr<test::FixtureSensor> sensor;std::shared_ptr<PoseLink> link;std::unique_ptr<PoseSink> sink;
+    struct BandLabels : PoseBand::Labels {
+        pose::StatusText text=pose::StatusText::Pending;bool quiet=false;
+        void show(pose::StatusText t,std::uint16_t,std::uint16_t) override {text=t;}
+        void setQuiet(bool q) override {quiet=q;}
+        void setRecovery(pose::Recovery) override {}
+        void setCancelled(bool,bool) override {}
+    } bandLabels;
+    PoseBand band;
     std::mutex toldMutex;std::vector<std::pair<long long,std::string>> told;
+    // Declared after what the link's listener takes in by reference (band, told), so the link is destroyed first.
+    std::shared_ptr<test::FixtureSensor> sensor;std::shared_ptr<PoseLink> link;std::shared_ptr<StandInLink> standIn;std::unique_ptr<PoseSink> sink;
+    // --menu=1 works the menu with a game controller on the phone, --menu=message with the
+    // computer's controller through MENU_KEY (the stand-in above), --menu=volume with the volume buttons as iOS shows them
+    // (VolumeKeys.hpp). The computer's keys reach the menu as the app takes them: the pose worker hands them over, the
+    // loop applies them; the queue is shared with the link's listener, never taken in by reference.
+    const std::string menuWay=tracked && a.count("menu")?a["menu"]:std::string();
+    // Stamped as they arrive on the row's menu clock (seconds from the script's start), as the app stamps them on
+    // its own; the start is known once the session runs, before the first key can come.
+    auto menuStartNs=std::make_shared<std::atomic<long long>>(0);
+    const auto messageKeys=std::make_shared<osd::MessageKeys>([menuStartNs]{return static_cast<double>(monotonic()-menuStartNs->load())/1e9;});
     if(tracked) {
         const char* runtime=std::getenv("XDG_RUNTIME_DIR");
         sink=std::make_unique<PoseSink>(a.count("pose-socket")?a["pose-socket"]:std::string(runtime?runtime:"/tmp")+"/stereodroidvr/pose");
         sensor=std::make_shared<test::FixtureSensor>(test::readMotion(a["motion"]));
-        link=std::make_shared<PoseLink>(sensor,phoneClock,[&](pose::State st,pose::Reason r,std::uint16_t source,std::uint16_t rate){
+        // The band as the app runs it (PoseBand): "drawn" is its labels' hidden state, so a build that drew the
+        // band while tracking works fails check.py's tracked-pose.
+        band.attach(&bandLabels);
+        auto listener=[&](pose::State st,pose::Reason r,std::uint16_t source,std::uint16_t rate){
             std::lock_guard<std::mutex> lock(toldMutex);
-            told.push_back({monotonic(),std::to_string(static_cast<int>(st))+"/"+std::to_string(static_cast<int>(r))+" text "+std::to_string(static_cast<int>(pose::statusText(st,r)))
-                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz"});
-        });
+            band.status(st,r,source,rate);
+            told.push_back({monotonic(),std::to_string(static_cast<int>(st))+"/"+std::to_string(static_cast<int>(r))+" text "+std::to_string(static_cast<int>(bandLabels.text))
+                +" source "+std::to_string(source)+" "+std::to_string(rate)+" Hz drawn "+(bandLabels.quiet?"no":"yes")});
+        };
+        if(menuWay=="message"){standIn=std::make_shared<StandInLink>(sensor,phoneClock,listener);link=standIn;}
+        else link=std::make_shared<PoseLink>(sensor,phoneClock,listener);
+        // As the app in the tracked mode: its menu takes the computer's keys, so HELLO offers them in every tracked row.
+        link->setMenuKeys([messageKeys](const pose::MenuKeyEvent& e){messageKeys->push(e.key==pose::MenuKeyCode::Up?osd::Key::Up:osd::Key::Down,e.pressed,e.cancelled);});
         link->setResumed(true);
     }
+    // --menu=1: iStereoVR's on-screen menu (OsdMenu.hpp, the app's own code) worked as a person works it with a
+    // game controller (its Menu button held with the pad's up or down, osd::Controller), on a fixed script from 30% of the
+    // row: open, hold up to recenter; open, down, hold up for brightness, up three times, hold down back, hold down to
+    // close; open once more and leave it to close by itself. The screen's brightness starts at 0.5 here. The same
+    // script as the computer's MENU_KEY (--menu=message), and its acts by the volume buttons (--menu=volume, below).
+    const bool menuRow=tracked && (menuWay=="1" || menuWay=="message" || menuWay=="volume");
+    const int panelWidth=size(a["panel"],'w'),panelHeight=size(a["panel"],'h');
+    struct MenuScreen : osd::Screen {
+        std::vector<std::pair<long long,std::string>> lines;std::shared_ptr<PoseLink> link;bool* recentered=nullptr;
+        double value=0.5;std::vector<double> sets;int opens=0,recenters=0,byHold=0,byTimeout=0,backs=0,noticesShown=0;osd::Page page=osd::Page::Closed;
+        osd::Notice notice=osd::Notice::None;bool noticeCleared=false;double width=0,height=0;std::vector<std::string> noticeNames;
+        void show(const osd::View& v) override {
+            // A notice newly drawn in the open menu (its name kept, in order), and a notice that went while it stayed open.
+            if(v.page!=osd::Page::Closed && v.notice!=osd::Notice::None && (page==osd::Page::Closed || notice!=v.notice)){++noticesShown;noticeNames.push_back(osd::noticeName(v.notice));}
+            if(v.page!=osd::Page::Closed && page!=osd::Page::Closed && notice!=osd::Notice::None && v.notice==osd::Notice::None)noticeCleared=true;
+            page=v.page;notice=v.notice;
+            // What is drawn, as the app lays it out (Desktop.mm's FHMenuPair: the menu's box in each eye from
+            // inBothEyes, its parts from osd::parts, the notice's strip only with a notice; nothing while closed).
+            std::string at=" at none";
+            if(v.page!=osd::Page::Closed) {
+                const auto eyes=inBothEyes(EyeElement::Menu,width,height);
+                at=" at L "+rectText(eyes[0])+" R "+rectText(eyes[1]);
+                if(v.notice!=osd::Notice::None){const auto l=osd::parts(v,eyes[0]),r=osd::parts(v,eyes[1]);at+=" notice L "+rectText(l.notice)+" R "+rectText(r.notice);}
+            }
+            lines.push_back({monotonic(),"shown "+osd::describe(v)+" drawn "+(v.page==osd::Page::Closed?"no":"yes")+at});
+        }
+        // The pose channel answers; the rig's rows run while tracking is active, so the
+        // answer is "requested" there and no reason is drawn (the refusal is the tests' row, TrackedOverlayTest).
+        osd::Recenter recenter() override {
+            ++recenters;if(recentered)*recentered=true;
+            const auto answer=link?link->requestRecenter():pose::RecenterAnswer::NoChannel;
+            if(answer==pose::RecenterAnswer::Requested)return {};
+            lines.push_back({monotonic(),std::string("recenter refused: ")+pose::recenterAnswerName(answer)});
+            return {false,static_cast<unsigned>(pose::StatusText::Unavailable),pose::recenterAnswerName(answer)};
+        }
+        void goBack() override {lines.push_back({monotonic(),"go back"});}
+        double brightness() override {return value;}
+        void setBrightness(double v) override {value=v;sets.push_back(v);}
+        void log(const std::string& line) override {
+            lines.push_back({monotonic(),line});SessionLog::shared().write(line);
+            if(line.find("opened with")!=std::string::npos)++opens;
+            if(line.find("closed with a hold")!=std::string::npos)++byHold;
+            if(line.find("closed by itself")!=std::string::npos)++byTimeout;
+            if(line.find("back with a hold")!=std::string::npos)++backs;
+        }
+    } menuScreen;
+    menuScreen.width=panelWidth;menuScreen.height=panelHeight;
+    osd::Menu menu;osd::Controller menuKeys(menu);
+    osd::VolumeKeys volumeKeys(menu,[&menuScreen](const std::string& line){menuScreen.log(line);});
+    // Offset in seconds, then the Menu button, the pad's up and down.
+    struct Step { double at; bool menu, up, down; };
+    const std::vector<Step> menuScript{{0.0,1,1,0},{0.1,1,0,0},{1.0,1,1,0},{1.7,1,0,0},{3.0,1,0,1},{3.1,1,0,0},{3.6,1,0,1},{3.7,1,0,0},
+        {4.2,1,1,0},{4.9,1,0,0},{5.5,1,1,0},{5.6,1,0,0},{6.0,1,1,0},{6.1,1,0,0},{6.5,1,1,0},{6.6,1,0,0},{7.0,1,0,1},{7.7,1,0,0},
+        {8.5,1,0,1},{9.2,1,0,0},{9.5,0,0,0},{10.0,1,1,0},{10.1,1,0,0},{10.2,0,0,0}};
+    std::size_t menuNext=0;Step menuNow{0,0,0,0};bool messageUp=false,messageDown=false;
+    // --menu=volume: the same acts by the volume buttons, as the volume they change (from 6/16, the steps 1/16): open with
+    // up, hold up to recenter; open with down, down, hold up for brightness, up three times, hold down back, hold down to
+    // close; then a hold of up from 8/16 to the top, which opens the menu; one step below the top it shows that a hold of up
+    // is not seen there, at the top that up is not seen; down once brings the first notice back, down
+    // again, as the notice asks, takes it away; the menu is left to close by itself. A held button repeats as iOS did on
+    // the measured phone (the first repeat MeasuredRepeatDelay after the first step, then every MeasuredRepeatCadence).
+    // The row runs 40 s. On the brightness page each step is a click, so the held down that goes back sets 0.7 and 0.6 before its
+    // third step, the hold, puts the screen's 0.8 back and goes back. At 14/16 on the brightness page nothing is
+    // said of a hold of up, which does nothing there.
+    struct VolumeStep { double at; int steps; };
+    const double d=osd::MeasuredRepeatDelay,c=osd::MeasuredRepeatCadence;
+    const std::vector<VolumeStep> volumeScript{{0.0,1},{1.0,1},{1.0+d,1},{1.0+d+c,1},{2.5,-1},{3.5,-1},{4.5,1},{4.5+d,1},{4.5+d+c,1},{6.0,1},{7.0,1},{8.0,1},
+        {9.0,-1},{9.0+d,-1},{9.0+d+c,-1},{10.5,-1},{10.5+d,-1},{10.5+d+c,-1},{12.0,1},{12.0+d,1},{12.0+d+c,1},{12.0+d+2*c,1},{12.0+d+3*c,1},
+        {12.0+d+4*c,1},{12.0+d+5*c,1},{12.0+d+6*c,1},{14.0,-1},{15.0,-1}};
+    std::size_t volumeNext=0;double volume=6.0/16;int volumeSteps=0;bool volumeStarted=false;
     // FH_RIG_DECODER_REFUSES=WxH: the rig's decoder stands in for a phone whose decoder takes pictures up to WxH and
     // refuses to open a larger one, so a refusal and the stop that tells the computer why can be run.
     HeadsetVideo::DecoderFactory decoders=hevc?HeadsetVideo::DecoderFactory(makeSoftwareHevcDecoderForTests):HeadsetVideo::DecoderFactory();
@@ -246,10 +386,33 @@ int main(int argc,char** argv) {
     std::atomic<bool> feeding{tracked};std::thread feeder;
     if(tracked)feeder=std::thread([&]{while(feeding){sensor->feed(*link,phoneClock());std::this_thread::sleep_for(std::chrono::milliseconds(1));}});
     bool recentered=false;
+    if(menuRow){menuScreen.link=link;menuScreen.recentered=&recentered;menu.attach(&menuScreen);}
+    const long long menuStart=started+(until-started)*3/10;menuStartNs->store(menuStart);
     int lastRead=-1;long fittedReads=0;
     while(monotonic()<until) {
-        // Half way, the person recenters (the band's tap): KRdp starts a new origin.
-        if(tracked && !recentered && monotonic()>started+(until-started)/2){recentered=true;link->requestRecenter();SessionLog::shared().write("rig: recenter requested");}
+        // Half way, the person recenters (as the menu's Recenter asks): KRdp starts a new origin. A menu row recenters
+        // through the menu.
+        if(tracked && !menuRow && !recentered && monotonic()>started+(until-started)/2){recentered=true;link->requestRecenter();SessionLog::shared().write("rig: recenter requested");}
+        if(menuRow) {
+            const double s=(monotonic()-menuStart)/1e9;
+            // The computer's keys are applied every pass, as the app applies them on its menu timer.
+            messageKeys->apply(menu,s);
+            // The volume is observed from a second before the script, as the app observes it from the screen's start.
+            if(menuWay=="volume" && !volumeStarted && s>=-1){volumeStarted=true;volumeKeys.start(volume,s);}
+            if(s>=0 && menuWay=="1") {
+                while(menuNext<menuScript.size() && menuScript[menuNext].at<=s)menuNow=menuScript[menuNext++];
+                menuKeys.state(menuNow.menu,menuNow.up,menuNow.down,s);
+            } else if(s>=0 && menuWay=="message") {
+                // The person's combination on the computer's controller, as the computer sends it: each key's press and release.
+                while(menuNext<menuScript.size() && menuScript[menuNext].at<=s)menuNow=menuScript[menuNext++];
+                const bool up=menuNow.menu && menuNow.up,down=menuNow.menu && menuNow.down;
+                if(up!=messageUp){messageUp=up;standIn->key(test::MenuKeySender::Key::Up,up,phoneClock());}
+                if(down!=messageDown){messageDown=down;standIn->key(test::MenuKeySender::Key::Down,down,phoneClock());}
+            } else if(volumeStarted) {
+                while(s>=0 && volumeNext<volumeScript.size() && volumeScript[volumeNext].at<=s){volume=std::clamp(volume+volumeScript[volumeNext++].steps/16.0,0.0,1.0);++volumeSteps;volumeKeys.changed(volume,s);}
+                volumeKeys.tick(s);
+            }
+        }
         const auto state=session.state();
         if(state!=RdpSession::State::Connecting && state!=RdpSession::State::Connected)break;
         // The host has no VideoToolbox: H.264 reaches FreeRDP's FFmpeg software decoder only after the person allows it.
@@ -309,7 +472,12 @@ int main(int argc,char** argv) {
     if(tracked) {
         const auto records=sink->records();
         std::ofstream sdvr(out+"/sdvr-records.log");
-        unsigned registered=0,poses=0,invalidated=0,unregistered=0;double maxError=0;std::uint64_t maxOrigin=0;unsigned unmatched=0;
+        unsigned registered=0,poses=0,invalidated=0,unregistered=0;double maxError=0,recenterYaw=0;
+        // A Recenter turns the origin by the head's yaw at that moment, so what is expected after it is the path turned back by that
+        // yaw (until then the path itself was expected, and a row whose Recenter fell while pitch and
+        // roll gave the head a yaw of 0.9 degrees failed on it). TURNS: each later origin's turn, from its first pose: it must be a
+        // turn about the vertical alone (what is not counts as error), and that pose must look forward (recenterYaw).
+        std::map<std::uint64_t,motion::Quaternion> turns;std::uint64_t maxOrigin=0;unsigned unmatched=0;
         for(const auto& r:records) {
             sdvr<<r.kind<<' '<<r.capture<<' '<<r.source<<' '<<r.uncertainty<<' '<<r.origin<<' '<<r.xyzw[0]<<' '<<r.xyzw[1]<<' '<<r.xyzw[2]<<' '<<r.xyzw[3]
                 <<' '<<r.epoch<<' '<<r.mounting<<' '<<r.valid<<' '<<r.reason<<'\n';
@@ -318,15 +486,39 @@ int main(int argc,char** argv) {
             ++poses;maxOrigin=std::max(maxOrigin,r.origin);
             const auto* sample=sensor->sampleAt(r.source);
             if(!sample){++unmatched;continue;}
-            maxError=std::max(maxError,test::angleBetween({r.xyzw[0],r.xyzw[1],r.xyzw[2],r.xyzw[3]},sample->canonical));
+            const motion::Quaternion got{r.xyzw[0],r.xyzw[1],r.xyzw[2],r.xyzw[3]};
+            auto turn=turns.find(r.origin);
+            if(turn==turns.end()) {
+                const auto by=turns.empty()?motion::Quaternion{0,0,0,1}:motion::multiply(got,motion::conjugate(sample->canonical));
+                turn=turns.emplace(r.origin,by).first;
+                if(turns.size()>1) {
+                    maxError=std::max(maxError,2*std::asin(std::min(1.0,std::hypot(by[0],by[2])))*180/M_PI);
+                    const auto back=motion::rotate(got,{0,0,1});recenterYaw=std::max(recenterYaw,std::fabs(std::atan2(back[0],back[2]))*180/M_PI);
+                }
+            }
+            maxError=std::max(maxError,test::angleBetween(got,motion::multiply(turn->second,sample->canonical)));
         }
         std::ofstream statuses(out+"/pose-statuses.log");
         {std::lock_guard<std::mutex> lock(toldMutex);for(const auto& [t,line]:told)statuses<<(t-started)/1000000<<" ms "<<line<<'\n';}
         const auto facts=link->facts();
         poseSummary<<", \"pose\": {\"socketConnections\": "<<sink->connections()<<", \"registered\": "<<registered<<", \"poses\": "<<poses<<", \"invalidated\": "<<invalidated
-            <<", \"unregistered\": "<<unregistered<<", \"unmatched\": "<<unmatched<<", \"maxErrorDegrees\": "<<maxError<<", \"maxOrigin\": "<<maxOrigin
+            <<", \"unregistered\": "<<unregistered<<", \"unmatched\": "<<unmatched<<", \"maxErrorDegrees\": "<<maxError<<", \"recenterYawDegrees\": "<<recenterYaw<<", \"maxOrigin\": "<<maxOrigin
             <<", \"selected\": "<<(facts.selected?"true":"false")<<", \"rate\": "<<facts.rate<<", \"mounting\": "<<facts.mounting<<", \"published\": "<<facts.published
-            <<", \"sensorStarts\": "<<sensor->starts()<<", \"recentered\": "<<(recentered?"true":"false")<<"}";
+            <<", \"sensorStarts\": "<<sensor->starts()<<", \"recentered\": "<<(recentered?"true":"false")
+            <<", \"menuKeysOffered\": "<<(facts.menuKeysOffered?"true":"false")<<", \"menuKeysChosen\": "<<(facts.menuKeysSelected?"true":"false")<<", \"menuKeys\": "<<facts.menuKeys<<"}";
+    }
+    if(menuRow) {
+        // The tracked session ended, so the menu gives the person's own brightness back, as the app does.
+        const double brightnessEnd=menuScreen.value;const auto setsByMenu=menuScreen.sets;
+        menu.giveBack("the tracked session ended");
+        std::ofstream menuLog(out+"/menu.log");
+        for(const auto& [t,line]:menuScreen.lines)menuLog<<(t-started)/1000000<<" ms "<<line<<'\n';
+        poseSummary<<", \"menu\": {\"opens\": "<<menuScreen.opens<<", \"recenters\": "<<menuScreen.recenters<<", \"closedByHold\": "<<menuScreen.byHold
+            <<", \"closedByTimeout\": "<<menuScreen.byTimeout<<", \"backs\": "<<menuScreen.backs<<", \"brightnessEnd\": "<<brightnessEnd<<", \"brightnessGivenBack\": "<<menuScreen.value<<", \"brightnessSets\": [";
+        for(std::size_t k=0;k<setsByMenu.size();++k)poseSummary<<(k?", ":"")<<setsByMenu[k];
+        poseSummary<<"], \"finalPage\": \""<<osd::pageName(menuScreen.page)<<"\", \"scriptSteps\": "<<(menuWay=="volume"?volumeNext:menuNext)<<", \"way\": \""<<menuWay
+            <<"\", \"panel\": ["<<panelWidth<<", "<<panelHeight<<"], \"noticesShown\": "<<menuScreen.noticesShown<<", \"noticeCleared\": "<<(menuScreen.noticeCleared?"true":"false")
+            <<", \"noticeNames\": ["<<[&]{std::string j;for(const auto& name:menuScreen.noticeNames)j+=(j.empty()?"\"":", \"")+name+"\"";return j;}()<<"]"<<", \"volumeSteps\": "<<volumeSteps<<", \"keysSent\": "<<(standIn?standIn->sent():0)<<", \"keysChosen\": "<<(standIn && standIn->chosen()?"true":"false")<<"}";
     }
     session.stop();
     headset->record({});

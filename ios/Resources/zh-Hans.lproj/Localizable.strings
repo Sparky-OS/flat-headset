@@ -4,7 +4,6 @@
 "computers" = "计算机";
 "finding_computers" = "正在查找 KDE Connect 计算机…";
 "disconnected" = "已断开连接";
-"pairing_failed" = "配对失败。请检查本地网络权限、计算机和已保存的配对。";
 "choose_computer" = "请选择要配对的计算机。";
 "connecting" = "正在连接…";
 "disconnect" = "断开连接";
@@ -66,12 +65,9 @@
 "stereopose_version" = "不支持的姿态版本";
 "stereopose_denied" = "头部跟踪权限被拒绝";
 "stereopose_timing" = "时间同步不可用";
-"stereopose_stale" = "头部朝向已冻结";
-"stereopose_lost" = "头部跟踪已丢失";
 "stereopose_invalid" = "无效的姿态消息";
 "stereopose_recenter" = "请面向前方并重新居中";
 "stereopose_disconnected" = "电脑已断开连接";
-"stereopose_recenter_action" = "点按此处重新居中";
 "stereopose_pc_missing" = "电脑的姿态接收功能不可用";
 "stereopose_source_game" = "游戏旋转向量 · %d Hz";
 "stereopose_source_compass" = "指南针朝向 · %d Hz";

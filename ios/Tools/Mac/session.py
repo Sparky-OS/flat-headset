@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Build the pinned iPhone sources on a Mac; optionally sign and install over USB.
+"""Build the pinned iPhone sources on a Mac; optionally sign and install over USB; or copy Flat Headset's log from the phone.
 
 No credentials are accepted. Add the account in Xcode itself before a signed run.
 Logs and provisioning results stay in the private session directory on the Mac.
+--logs copies Flat Headset's two log files, and nothing else of the phone, over its cable into a new folder of that directory with
+the USB tool a session already built there; it fetches, builds and installs nothing.
 """
 import argparse
 from datetime import datetime, timezone
@@ -14,6 +16,7 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,7 +29,8 @@ class Stop(Exception):
     pass
 
 
-def run(argv, *, cwd=None, log=None, quiet=False, failure=None):
+def run(argv, *, cwd=None, log=None, quiet=False, failure=None, masked=None):
+    """MASKED (the phone's identifier and name): the tool's output is masked before LOG keeps it, and added to LOG."""
     if failure is None:
         failure = f'{Path(str(argv[0])).name} failed; ' + (f'inspect {Path(log).name} and retry.' if log else 'check this tool and the private session directory, then retry.')
     try:
@@ -35,7 +39,10 @@ def run(argv, *, cwd=None, log=None, quiet=False, failure=None):
                                 stderr=subprocess.DEVNULL if quiet else subprocess.PIPE, timeout=3600)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise Stop(failure) from error
-    if log:
+    if log and masked is not None:
+        with Path(log).open('a', encoding='utf-8') as kept:
+            kept.write(mask((result.stdout or b'').decode('utf-8', errors='replace') + (result.stderr or b'').decode('utf-8', errors='replace'), masked))
+    elif log:
         Path(log).write_bytes(result.stdout + result.stderr)
     if result.returncode:
         raise Stop(failure)
@@ -186,6 +193,116 @@ def check_phone(installer):
     return uid
 
 
+LOG_APP = 'org.sparkyos.flatheadset'
+LOG_FILES = ('flat-headset.log', 'flat-headset.previous.log')
+LOG_TAIL = 20
+# What --logs prints, and the tool's output it keeps (phone-logs-copy.log), is masked: the phone's identifier and name,
+# addresses, hardware identifiers, mail addresses. The two copied logs are kept as the phone wrote them, in the private
+# session directory.
+MASKS = [
+    (re.compile(r'[\w.+-]+@[\w-]+(?:\.[\w-]+)+'), '[address]'),
+    (re.compile(r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b'), '[identifier]'),
+    (re.compile(r'\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16}\b'), '[identifier]'),
+    (re.compile(r'(?<![\w-])_?[0-9A-Fa-f]{8}_[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4}_[0-9A-Fa-f]{4}_[0-9A-Fa-f]{12}_?(?![\w-])'), '[identifier]'),
+    (re.compile(r'\b[0-9A-Fa-f]{24,}\b'), '[identifier]'),
+    (re.compile(r'\b[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5,}\b'), '[identifier]'),
+    (re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b'), '[address]'),
+    (re.compile(r'(?<![\w:])(?:[0-9A-Fa-f]{0,4}:){3,7}[0-9A-Fa-f]{0,4}(?:%[\w.]+)?(?![\w:])'), '[address]'),  # three colons or more: never a clock time
+    # IPv6's short forms with "::" and fewer colons (fe80::1, ::1, ::), a zone too: a clock time has no "::".
+    (re.compile(r'(?<![\w:])(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?::(?:[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*)?(?:%[\w.]+)?(?![\w:])'), '[address]'),
+]
+
+
+def mask(text, known=()):
+    for value in sorted({v for v in known if v}, key=len, reverse=True):
+        text = text.replace(value, '[the phone]')
+    for pattern, word in MASKS:
+        text = pattern.sub(word, text)
+    return text
+
+
+def log_phone(events):
+    """The one USB phone to read. No version or Developer Mode check: copying the app's files works while
+    the phone is locked or in a headset session, when those checks fail (skill 3d-to-vr, iPhone arm, trap 13)."""
+    ids = {e['Device']['DeviceIdentifier'] for e in events
+           if e.get('Event') == 'DeviceDetected' and e.get('Interface') == 'USB'
+           and e.get('Device', {}).get('DeviceIdentifier')}
+    if not ids:
+        raise Stop('No phone was found on the cable; connect the phone by its cable, accept Trust on its screen if it asks, and retry.')
+    if len(ids) != 1:
+        raise Stop('More than one device is on a cable; leave only the phone with Flat Headset connected and retry.')
+    return next(iter(ids))
+
+
+def phone_name(events, uid):
+    """The name the phone was given (ios-deploy's DeviceName), masked like its identifier."""
+    for e in events:
+        device = e.get('Device', {})
+        if device.get('DeviceIdentifier') == uid and device.get('DeviceName'):
+            return device['DeviceName']
+    return ''
+
+
+def built_tool(root):
+    """The USB tool a session already built in ROOT (build_installer, in each session- folder): the newest that runs and
+    carries its Developer Mode check. A copy fetches and compiles nothing."""
+    tools = [p for p in root.glob('session-*/ios-deploy') if p.is_file() and os.access(p, os.X_OK)]
+    for tool in sorted(tools, key=lambda p: p.stat().st_mtime, reverse=True):
+        if b'--check-developer-mode' not in tool.read_bytes():
+            continue
+        try:
+            run([tool, '--version'], quiet=True)
+        except Stop:
+            continue
+        return tool
+    raise Stop(f'The USB tool that a session builds is not in {root}; run the session once with this same --work '
+               '(an --unsigned run is enough: it builds the tool and installs nothing), then retry the copy.')
+
+
+def fetch_logs(installer, work):
+    events = json_events(run([installer, '--detect', '--no-wifi', '--json', '--timeout', '5'],
+        failure='Looking for the phone on the cable failed; connect it by its cable, accept Trust on its screen if it asks, and retry.'))
+    uid = log_phone(events)
+    known = (uid, phone_name(events, uid))
+    staging = work / 'phone-logs-staging'
+    staging.mkdir()
+    try:
+        folder = work / 'phone-logs'
+        folder.mkdir()
+        kept = []
+        for name in LOG_FILES:
+            # The pinned ios-deploy fetches the one file a path names and nothing beside it (ios-deploy.m at its pin:
+            # read_dir calls copy_file_callback once for a path that is not a folder, and copies nothing for a path the
+            # phone does not have), to the same path under --to.
+            run([installer, '--id', uid, '--no-wifi', '--bundle_id', LOG_APP, f'--download=/Documents/{name}', '--to', staging],
+                log=work / 'phone-logs-copy.log', masked=known,
+                failure="Flat Headset's log could not be copied from the phone; check that Flat Headset is installed and the phone is on its cable, then retry.")
+            arrived = sorted(str(p.relative_to(staging)) for p in staging.rglob('*') if p.is_file())
+            if any(a not in [f'Documents/{n}' for n in LOG_FILES] for a in arrived):
+                raise Stop('The copy from the phone brought more than its log; nothing is kept. Inspect phone-logs-copy.log before retrying.')
+            found = staging / 'Documents' / name
+            if found.is_file():
+                shutil.copy2(found, folder / name)
+                kept.append(folder / name)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    if not kept or kept[0].name != LOG_FILES[0]:
+        raise Stop('Flat Headset on the phone has no log yet; open Flat Headset once on the phone, then retry.')
+    print("Flat Headset's log, copied from the phone (the phone's identifier is not shown):", folder)
+    if len(kept) == 1:
+        print(f'{LOG_FILES[1]}: none on the phone (it is made only when the log grows past its size).')
+    for path in kept:
+        lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+        first = lines[0].split(' ', 1)[0] if lines else '-'
+        last = lines[-1].split(' ', 1)[0] if lines else '-'
+        print(f'{path.name}: {len(lines)} lines, {path.stat().st_size} bytes, from {first} to {last}')
+    lines = kept[0].read_text(encoding='utf-8', errors='replace').splitlines()
+    print(f'The last {min(LOG_TAIL, len(lines))} lines of {LOG_FILES[0]}, with addresses and identifiers masked:')
+    for line in lines[-LOG_TAIL:]:
+        print(mask(line, known))
+    return kept
+
+
 def signing_flags(team, uid, entitlements):
     if not re.fullmatch('[A-Z0-9]{10}', team):
         raise Stop('The Personal Team ID is missing or invalid; copy its ten-character ID from Xcode, not an account name.')
@@ -220,8 +337,75 @@ def verify_profile(profile, entitlements, bundle, team, uid, now):
     return prefix
 
 
+# Where Xcode 26.3 keeps the profiles automatic signing fetched. While one there is still valid, a build signs with it and its end.
+PROFILES = Path('~/Library/Developer/Xcode/UserData/Provisioning Profiles')
+BUNDLES = ('org.sparkyos.kdeconnect', 'org.sparkyos.cardboard', 'org.sparkyos.flatheadset')
+
+
+def profile_at(path):
+    return plistlib.loads(run(['security', 'cms', '-D', '-i', path], failure=f'{Path(path).name} could not be read as a signing profile.').encode())
+
+
+def profile_bundle(profile):
+    """The one app a profile is for, or '' (a profile for many apps names a pattern, and is nobody's)."""
+    named = profile.get('Entitlements', {}).get('application-identifier', '')
+    return next((named[len(p) + 1:] for p in profile.get('ApplicationIdentifierPrefix', []) if named.startswith(p + '.')), '')
+
+
+MOVED = []  # The folder the profiles were moved to and the one they came from, until apps signed with new ones are verified.
+
+
+def put_back(folder, cache):
+    """One command for the Mac's shell; a profile Xcode fetched since under the same name stays."""
+    return f'mv -n {shlex.quote(str(folder))}/*.mobileprovision {shlex.quote(str(cache))}/'
+
+
+def move_profiles(cache, root, now):
+    """Moves the cached profiles of our three apps, and no other, into a new dated folder of ROOT, so that Xcode fetches new
+    ones. Nothing is deleted. Returns the end each app's newest moved profile had."""
+    ends, ours = {}, []
+    for path in sorted(cache.glob('*.mobileprovision')) if cache.is_dir() else []:
+        try:
+            profile = profile_at(path)
+        except (Stop, ValueError):
+            print(f'{path.name}: not readable as a signing profile; left where it is.')
+            continue
+        bundle, end = profile_bundle(profile), profile.get('ExpirationDate')
+        if bundle in BUNDLES:
+            ours.append((path, bundle, end))
+            if end and (bundle not in ends or end > ends[bundle]):
+                ends[bundle] = end
+    if not ours:
+        print('Xcode keeps no signing profile of our three apps; the build fetches new ones.')
+        return ends
+    base, number = f'profiles-moved-{now:%Y%m%d}', 1
+    while True:
+        folder = root / (base if number == 1 else f'{base}-{number}')
+        try:
+            folder.mkdir()
+            break
+        except FileExistsError:
+            number += 1
+    MOVED.append((folder, cache))
+    for path, bundle, end in ours:
+        shutil.move(path, folder / path.name)
+        print(f'{bundle}: profile until {end.isoformat() if end else "an unknown time"} UTC moved.')
+    print('The moved profiles are kept in', folder)
+    return ends
+
+
+def tell_ends(built, before):
+    """The end of each app's profile as signed now, beside the end it had."""
+    for title, suffix, app in built:
+        bundle = 'org.sparkyos.' + suffix
+        end, old = profile_at(app / 'embedded.mobileprovision')['ExpirationDate'], before.get(bundle)
+        print(f'{title}: works until {end.isoformat()} UTC' + (f' (before: {old.isoformat()} UTC).' if old else '.'))
+        if old and end <= old:
+            print(f'NOT RENEWED: {title} was signed with a profile that ends no later than the one moved away; check automatic signing in Xcode.')
+
+
 def verify_signed(app, bundle, team, uid):
-    profile = plistlib.loads(run(['security', 'cms', '-D', '-i', app / 'embedded.mobileprovision']).encode())
+    profile = profile_at(app / 'embedded.mobileprovision')
     entitlements = plistlib.loads(run(['codesign', '-d', '--entitlements', ':-', app]).encode())
     run(['codesign', '--verify', '--strict', app], failure='The signed app failed signature verification; inspect its signing log before installing.')
     prefix = verify_profile(profile, entitlements, bundle, team, uid, datetime.now(timezone.utc))
@@ -275,9 +459,28 @@ def main():
     parser.add_argument('--work', type=Path, required=True)
     parser.add_argument('--unsigned', action='store_true', help='build only, no account, signing or device access')
     parser.add_argument('--team', help='non-secret ten-character Personal Team ID from Xcode')
+    parser.add_argument('--fresh-profiles', action='store_true', help="with --team: move Xcode's cached signing profiles of our three apps into a dated folder of --work first, so the build gets new ones")
     parser.add_argument('--check-host', action='store_true')
+    parser.add_argument('--logs', action='store_true', help="copy Flat Headset's two log files from the phone over its cable, with the USB tool a session built in --work; nothing is fetched, built or installed")
     args = parser.parse_args()
     os.umask(0o077)
+    if args.logs:
+        # Only what a copy needs: the tool a session built here, the phone on its cable and room
+        # for two logs; no Xcode or build check, no download, no compiler.
+        if args.unsigned or args.team or args.fresh_profiles:
+            raise Stop('Copying the log builds and signs nothing; remove --unsigned, --team and --fresh-profiles.')
+        root = args.work.expanduser().resolve()
+        if not root.is_dir():
+            raise Stop(f'{root} is not a session directory; pass the --work the session used.')
+        installer = built_tool(root)
+        # Each log is at most SessionLog::open's limit, 256 KiB, and one line (Session/SessionLog.hpp).
+        if shutil.disk_usage(root).free < 4 * 1024**2:
+            raise Stop('Less than 4 MiB is free for the copy; free space on the Mac before retrying.')
+        work = Path(tempfile.mkdtemp(prefix='logs-', dir=root))
+        fetch_logs(installer, work)
+        return
+    if args.fresh_profiles and (args.check_host or not args.team):
+        raise Stop('New signing profiles come only with a signed build; pass --team with --fresh-profiles.')
     host_check()
     if args.check_host:
         return
@@ -297,6 +500,7 @@ def main():
     print('Private build logs:', work)
     installer = build_installer(lock, work)
     uid = None if args.unsigned else check_phone(installer)
+    before = move_profiles(PROFILES.expanduser(), root, datetime.now(timezone.utc)) if args.fresh_profiles else {}
     built = build_apps(repos, work, args.team, uid)
     if args.unsigned:
         for title, suffix, app in built:
@@ -316,18 +520,33 @@ def main():
     prefixes = [verify_signed(app, 'org.sparkyos.' + suffix, args.team, uid) for _, suffix, app in built]
     if len(set(prefixes)) != 1:
         raise Stop('The three profiles use different application prefixes; stop and review the signing team.')
+    MOVED.clear()
+    if args.fresh_profiles:
+        tell_ends(built, before)
     for title, suffix, app in built:
         run([installer, '--id', uid, '--no-wifi', '--timeout', '30', '--bundle', app],
             log=work / f'{suffix}-install.log', failure=f'{title} was not installed; inspect {suffix}-install.log and check USB trust. Keep the apps installed and retry; do not uninstall them.')
         print(f'{title}: installed; open it on the phone to check its first screen.')
 
 
-if __name__ == '__main__':
+def session():
+    """main(), told in plain sentences; the exit status. Whatever ended a build after its profiles were moved, the last lines say
+    how to have them back."""
+    MOVED.clear()
     try:
         main()
+        return 0
     except Stop as error:
         print('STOP:', error, file=sys.stderr)
-        sys.exit(1)
+        return 1
     except (OSError, ValueError, KeyError, tarfile.TarError):
         print('STOP: A session file or tool response could not be read or written; check directory permissions, the reviewed source manifest and the private build logs before retrying.', file=sys.stderr)
-        sys.exit(1)
+        return 1
+    finally:
+        for folder, cache in MOVED:
+            print(f'\nThe new build did not finish. The signing profiles moved for it are in {folder}. Nothing is deleted, and the apps on the phone work as before.\n'
+                  f'To put the profiles back, run:\n{put_back(folder, cache)}', file=sys.stderr)
+
+
+if __name__ == '__main__':
+    sys.exit(session())

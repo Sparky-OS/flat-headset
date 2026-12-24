@@ -16,6 +16,9 @@ int main() {
         check(linkTarget(other)==LaunchTarget::None,(std::string("no route for ")+other).c_str());
     check(shortcutTarget("org.sparkyos.flatheadset.istereovr")==LaunchTarget::IStereoVR,"the quick action");
     check(shortcutTarget("org.sparkyos.flatheadset.catch")==LaunchTarget::None && shortcutTarget("")==LaunchTarget::None,"no other quick action");
+    // The first page is the mode asked for: the quick action, else the link, else the icon's Flat Headset.
+    check(startTarget("org.sparkyos.flatheadset.istereovr","")==LaunchTarget::IStereoVR && startTarget("","flatheadset://vr")==LaunchTarget::IStereoVR && startTarget("","flatheadset://catch")==LaunchTarget::Computers && startTarget("","")==LaunchTarget::None && startTarget("","flatheadset://viewer?p=x")==LaunchTarget::None,"what a cold start asks for");
+    check(trackedAt(LaunchTarget::IStereoVR) && !trackedAt(LaunchTarget::Computers) && !trackedAt(LaunchTarget::None),"only iStereoVR's own entries open iStereoVR");
     {   // Cold start by the link: nothing is shown before the first screen, then iStereoVR once.
         LaunchRouter router;
         check(router.request(linkTarget("flatheadset://vr"))==LaunchTarget::None,"cold start: held");

@@ -2,6 +2,7 @@
 #pragma once
 #include "Frames.hpp"
 #include "HevcDecoder.hpp"
+#include "RateMeter.hpp"
 #include <chrono>
 #include <functional>
 #include <mutex>
@@ -66,6 +67,11 @@ public:
     // True once, when Automatic declined an offer or stopped a stream this phone could not decode in hardware;
     // REASON is the decoder's sentence for the person.
     bool declinedNotice(std::string& reason);
+    // What the person is told of the codec at NOW, once a session: Automatic, or HEVC chosen, and no offer;
+    // Automatic, and declined with REASON. HEVC chosen and not offered is offered again as a question after going back (stays()).
+    enum class Tell { Nothing, AutomaticNoOffer, HevcNoOffer, AutomaticDeclined };
+    Tell tell(std::int64_t nowMilliseconds,std::string& reason);
+    static bool stays(Tell t){return t==Tell::HevcNoOffer;}
     // After receive() returned false: the stop the computer is sent for that message (DATA's header), with the failure's
     // reason after an any-size offer.
     void failedStop(const std::uint8_t* data,std::vector<std::uint8_t>& reply) const;
@@ -100,6 +106,11 @@ private:
     std::vector<std::uint8_t> pendingReady_;
     std::vector<std::uint8_t> picture_;
     Timing timing_;
+    // Where this channel's thread spends a frame (it is FreeRDP's dynamic channel thread, which also brings
+    // the pose channel's SELECT and clock requests): decoding with the copy and conversion, then waiting for the
+    // presentation's take; and the time between frames. A line every 300 frames.
+    meter::Durations decodeMs_,waitMs_,betweenMs_;
+    std::chrono::steady_clock::time_point lastFrame_{};
     std::function<void(const std::uint8_t*,std::size_t)> recorder_;
     bool fail(const std::string& reason);
     // The stop message for DATA's header, with REASON and what this phone takes after an any-size offer.

@@ -187,10 +187,10 @@ void PairingChannel::handshake(const std::string& expectedId,const std::string& 
     require(index>=0 && X509_NAME_get_index_by_NID(subject,NID_commonName,index)<0,"Invalid peer certificate name");
     auto* cn=X509_NAME_ENTRY_get_data(X509_NAME_get_entry(subject,index));
     const auto* bytes=ASN1_STRING_get0_data(cn);const int size=ASN1_STRING_length(cn);
-    require(size==static_cast<int>(expectedId.size()) && std::equal(expectedId.begin(),expectedId.end(),bytes),"Peer identity does not match certificate");
+    if(size!=static_cast<int>(expectedId.size()) || !std::equal(expectedId.begin(),expectedId.end(),bytes))throw OtherPeer("Peer identity does not match certificate");
     Bio pem(BIO_new(BIO_s_mem()),BIO_free);require(pem && PEM_write_bio_X509(pem.get(),cert.get())==1,"Peer certificate encoding failed");peerCertificate_=bioString(pem.get());
     const auto pin=certificatePin(peerCertificate_);
-    require(savedPin.empty() || (savedPin.size()==pin.size() && CRYPTO_memcmp(savedPin.data(),pin.data(),pin.size())==0),"Peer certificate changed");
+    if(!savedPin.empty() && (savedPin.size()!=pin.size() || CRYPTO_memcmp(savedPin.data(),pin.data(),pin.size())!=0))throw OtherPeer("Peer certificate changed");
     send(identityPacket(identity_)); Json remote;require(receive(remote,5000),"Secure identity timeout");
     require(remote["type"]=="kdeconnect.identity" && remote["body"].value("deviceId",std::string())==expectedId && remote["body"].contains("protocolVersion") && remote["body"]["protocolVersion"].is_number_integer() && remote["body"]["protocolVersion"]==8,"Secure identity mismatch or protocol downgrade");
     peerName_=name(remote["body"]);

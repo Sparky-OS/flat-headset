@@ -23,6 +23,20 @@ target_compile_features(launch-test PRIVATE cxx_std_17)
 target_compile_options(launch-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
 add_test(NAME launch-routing COMMAND launch-test)
 
+# The computer last linked, kept across starts and linked again without a tap.
+add_executable(last-computer-test Tests/LastComputerTest.cpp)
+target_compile_features(last-computer-test PRIVATE cxx_std_17)
+target_compile_options(last-computer-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME last-computer COMMAND last-computer-test)
+add_executable(computers-page-test Tests/ComputersPageTest.cpp)
+target_compile_features(computers-page-test PRIVATE cxx_std_17)
+target_compile_options(computers-page-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME computers-page COMMAND computers-page-test)
+add_executable(viewer-menu-test Tests/ViewerMenuTest.cpp)
+target_compile_features(viewer-menu-test PRIVATE cxx_std_17)
+target_compile_options(viewer-menu-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME viewer-menu COMMAND viewer-menu-test)
+
 # The hidden Catch settings (the fit's curve and the picture's size in each eye) and the test picture.
 add_executable(catch-settings-test Sources/CatchSettings.cpp Tests/CatchSettingsTest.cpp)
 target_link_libraries(catch-settings-test PRIVATE pattern)
@@ -46,6 +60,30 @@ target_compile_options(pose-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEB
 target_link_libraries(pose-test PRIVATE Threads::Threads)
 add_test(NAME pose-channel COMMAND pose-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
 
+# The client's pose rate with a worker that pumps as PoseLink's does, and sensors at 100, 60 and 33.3 a second.
+add_executable(pose-rate-test Session/Pose.cpp Session/SessionLog.cpp Tests/PoseRateTest.cpp)
+set_target_properties(pose-rate-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(pose-rate-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(pose-rate-test PRIVATE Threads::Threads)
+add_test(NAME pose-rate COMMAND pose-rate-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
+# Nothing drawn over the picture while head tracking works, every other state said.
+add_executable(tracked-overlay-test Session/Pose.cpp Session/SessionLog.cpp Tests/TrackedOverlayTest.cpp)
+set_target_properties(tracked-overlay-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(tracked-overlay-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(tracked-overlay-test PRIVATE Threads::Threads)
+add_test(NAME tracked-overlay COMMAND tracked-overlay-test)
+# MENU_KEY, the computer's menu keys on the pose channel (docs/pose-channel-menu-keys.md), against the
+# phone's client and PoseLink, byte for byte.
+add_executable(pose-menu-key-test Session/Pose.cpp Session/PoseLink.cpp Session/SessionLog.cpp Tests/PoseMenuKeyTest.cpp)
+set_target_properties(pose-menu-key-test PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(pose-menu-key-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+target_link_libraries(pose-menu-key-test PRIVATE Threads::Threads)
+add_test(NAME pose-menu-keys COMMAND pose-menu-key-test ${CMAKE_CURRENT_SOURCE_DIR}/Tests/head-motion.rec)
+add_executable(rate-meter-test Tests/RateMeterTest.cpp)
+target_compile_features(rate-meter-test PRIVATE cxx_std_17)
+target_compile_options(rate-meter-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME rate-meter COMMAND rate-meter-test)
+
 # The same client against KRdp's own tracking session (src/stereotracking of the KRdp source named here).
 set(FH_KRDP_SOURCE "" CACHE PATH "KRdp source tree with src/stereotracking, for the pose loopback test")
 if(FH_KRDP_SOURCE)
@@ -61,6 +99,54 @@ if(FH_KRDP_SOURCE)
 endif()
 
 add_subdirectory(Viewer)
+# The Custom viewer (geometry, touch, sampling, the calibration scene, the saved profile); which screens fill the fitted viewer's tray.
+add_executable(custom-viewer-test Tests/CustomViewerTest.cpp)
+target_link_libraries(custom-viewer-test PRIVATE viewer)
+target_compile_features(custom-viewer-test PRIVATE cxx_std_17)
+target_compile_options(custom-viewer-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME custom-viewer COMMAND custom-viewer-test)
+# The profiles file against what a person can make, and the pages at the editor's limits.
+add_executable(profile-file-test Tests/ProfileFileTest.cpp)
+target_link_libraries(profile-file-test PRIVATE viewer)
+target_compile_features(profile-file-test PRIVATE cxx_std_17)
+target_compile_options(profile-file-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME profile-file COMMAND profile-file-test)
+
+add_executable(page-touch-test Tests/PageTouchTest.cpp)
+target_link_libraries(page-touch-test PRIVATE viewer)
+target_compile_features(page-touch-test PRIVATE cxx_std_17)
+target_compile_options(page-touch-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)
+add_test(NAME page-touch COMMAND page-touch-test)
+
+add_executable(osd-menu-test Tests/OsdMenuTest.cpp)
+target_compile_features(osd-menu-test PRIVATE cxx_std_17)
+target_compile_options(osd-menu-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME osd-menu COMMAND osd-menu-test)
+# The volume buttons as the menu's keys, from the observed output volume (Sources/VolumeKeys.hpp).
+add_executable(volume-keys-test Tests/VolumeKeysTest.cpp)
+target_compile_features(volume-keys-test PRIVATE cxx_std_17)
+target_compile_options(volume-keys-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-keys COMMAND volume-keys-test)
+# The phone's volume kept and given back (Sources/VolumeKeeper.hpp).
+add_executable(volume-keeper-test Tests/VolumeKeeperTest.cpp)
+target_compile_features(volume-keeper-test PRIVATE cxx_std_17)
+target_compile_options(volume-keeper-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-keeper COMMAND volume-keeper-test)
+# When it is read, kept, given back and let go (Sources/VolumeWatch.hpp).
+add_executable(volume-watch-test Tests/VolumeWatchTest.cpp)
+target_compile_features(volume-watch-test PRIVATE cxx_std_17)
+target_compile_options(volume-watch-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-watch COMMAND volume-watch-test)
+# The volume of each audio output, across the app's screens and its end (Sources/VolumeMemory.hpp).
+add_executable(volume-outputs-test Tests/VolumeOutputsTest.cpp)
+target_compile_features(volume-outputs-test PRIVATE cxx_std_17)
+target_compile_options(volume-outputs-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-outputs COMMAND volume-outputs-test)
+# The press-or-hold rule over a table of iOS repeat timings (first delay and cadence), clicks and holds.
+add_executable(volume-timing-test Tests/VolumeTimingTest.cpp)
+target_compile_features(volume-timing-test PRIVATE cxx_std_17)
+target_compile_options(volume-timing-test PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+add_test(NAME volume-timing COMMAND volume-timing-test)
 add_executable(viewer-test Tests/ViewerTest.cpp)
 target_link_libraries(viewer-test PRIVATE viewer)
 target_compile_options(viewer-test PRIVATE -Wall -Wextra -Werror -UNDEBUG)

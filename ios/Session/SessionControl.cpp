@@ -38,7 +38,8 @@ SessionControl::SessionControl(std::string id,std::string pin,std::string local,
     if(peerId_.empty() || !hexPin(peerPin_) || !hexPin(localPin_) || !numericHost(address_) ||
        size.width<320 || size.width>7680 || size.width%2 || size.height<240 || size.height>4320 ||
        size.refreshMilliHz<=0 || size.refreshMilliHz>1000000 ||
-       (size.lensProfile!="none" && size.lensProfile!="shinecon-fit-d" && size.lensProfile!="cardboard-default"))throw std::runtime_error("Invalid paired panel");
+       // "custom": the Custom viewer; the computer's panel service takes the id as it is and echoes it.
+       (size.lensProfile!="none" && size.lensProfile!="shinecon-fit-d" && size.lensProfile!="cardboard-default" && size.lensProfile!="custom"))throw std::runtime_error("Invalid paired panel");
     panel_={{"version",1},{"identity",localPin_},{"name",size.tracked?"iStereoVR":"Flat Headset"},{"width",size.width},{"height",size.height},
             {"refreshMilliHz",size.refreshMilliHz},{"scale",1.0},{"widthMm",0},{"heightMm",0},{"splitEye",true},{"lensProfile",size.lensProfile},
             // This app takes a picture of any size up to its panel on HEVC and H.264, each eye fitted by one
@@ -54,7 +55,7 @@ void SessionControl::authorize(const std::string& pin) {
     }
     trusted_=true;status_=SessionStatus::Idle;
 }
-void SessionControl::revoke(){invalidate();trusted_=false;available_=false;sessionId_.clear();status_=SessionStatus::Untrusted;}
+void SessionControl::revoke(){invalidate();trusted_=false;available_=false;answered_=false;asked_=false;sessionId_.clear();status_=SessionStatus::Untrusted;}
 Json SessionControl::command(const char* action) const {
     return packet(requestType,{{"protocolVersion",2},{"action",action},{"sessionId",sessionId_}});
 }
@@ -72,13 +73,29 @@ Json SessionControl::capabilityRequest() const {
 Json SessionControl::request(int64_t now) {
     if(!trusted_){status_=SessionStatus::Untrusted;return nullptr;}
     if(!sessionId_.empty())return nullptr;
+    // Asked before the computer has said what it offers. "Offers no headset desktop" is said
+    // only for an answer that says so; until the answer, the ask is kept and the question goes again now.
+    if(!answered_) {
+        if(asked_)return nullptr;
+        invalidate();asked_=true;deadline_=now+RequestSeconds;nextAsk_=now+AskSeconds;status_=SessionStatus::Asking;
+        return capabilityRequest();
+    }
     if(!available_){status_=SessionStatus::Unavailable;return nullptr;}
-    invalidate();sessionId_=nonce();deadline_=now+45;status_=SessionStatus::Waiting;
+    asked_=false;
+    invalidate();sessionId_=nonce();deadline_=now+RequestSeconds;status_=SessionStatus::Waiting;
     auto value=command("request");auto& b=value["body"];
     b["mode"]="virtualMonitor";b["width"]=panel_["width"];b["height"]=panel_["height"];b["scale"]=1.0;b["quality"]=70;b["panel"]=panel_;
     return value;
 }
-void SessionControl::fail(SessionStatus reason){invalidate();status_=reason;}
+Json SessionControl::poll(int64_t now) {
+    if(!trusted_ || !asked_ || !sessionId_.empty())return nullptr;
+    // The answer came and says yes: the kept ask becomes the request (receive() already said a no).
+    if(answered_)return available_?request(now):nullptr;
+    if(now>=nextAsk_){nextAsk_=now+AskSeconds;return capabilityRequest();}
+    return nullptr;
+}
+// A failure ends a kept ask too: nothing is asked or requested until the next Catch.
+void SessionControl::fail(SessionStatus reason){invalidate();asked_=false;status_=reason;}
 void SessionControl::receive(const Json& value,int64_t now) {
     if(!trusted_){fail(SessionStatus::Untrusted);return;}
     try {
@@ -88,8 +105,13 @@ void SessionControl::receive(const Json& value,int64_t now) {
         const auto action=b.at("action");
         if(type==monitor && action=="capabilities") {
             const bool supported=b.value("supports_remote_desktop",false) && b.value("supports_virt_mon",false) && b.contains("nativePanelVersion") && b["nativePanelVersion"]==1;
-            available_=supported;
-            if(sessionId_.empty())status_=supported?SessionStatus::Idle:SessionStatus::Unavailable;
+            available_=supported;answered_=true;
+            // A kept ask: yes leaves it to poll(), which sends the request; no ends it with the answer's sentence.
+            if(sessionId_.empty() && asked_){if(!supported){asked_=false;fail(SessionStatus::Unavailable);}}
+            // A yes with nothing asked changes only the idle sentences; a
+            // session's end (Stop, a failure, a time-out) stays on the status line, and the yes is kept for the next Catch.
+            // A no with nothing asked says the computer cannot, as before.
+            else if(sessionId_.empty()){if(!supported || status_==SessionStatus::Idle || status_==SessionStatus::Unavailable)status_=supported?SessionStatus::Idle:SessionStatus::Unavailable;}
             else if(!supported)fail(SessionStatus::Unavailable);
             return;
         }
@@ -125,14 +147,19 @@ Json SessionControl::connected() {
     if(!trusted_ || !live_ || !live_->load() || status_!=SessionStatus::Connecting)return nullptr;
     deadline_=0;status_=SessionStatus::Connected;return command("clientConnected");
 }
+// Stop ends a kept ask as well as a session: a later yes requests nothing.
 Json SessionControl::stop(SessionStatus reason) {
-    Json value=sessionId_.empty()?Json():command("stop");invalidate();sessionId_.clear();status_=reason;return value;
+    Json value=sessionId_.empty()?Json():command("stop");invalidate();asked_=false;sessionId_.clear();status_=reason;return value;
 }
 void SessionControl::waitingForDecoderChoice(int64_t now) {
     if(status_==SessionStatus::Connecting && deadline_)deadline_=now+30;
 }
+// The request's time ran out: a kept ask the computer never answered says so (NoAnswer); a request already sent, Timeout.
+// A kept ask whose yes was received has been answered in time: its request goes at the next poll().
 bool SessionControl::expire(int64_t now) {
-    if(deadline_ && now>=deadline_){fail(SessionStatus::Timeout);return true;}return false;
+    if(asked_ && answered_ && available_ && sessionId_.empty())return false;
+    if(deadline_ && now>=deadline_){const bool unanswered=asked_ && sessionId_.empty();asked_=false;fail(unanswered?SessionStatus::NoAnswer:SessionStatus::Timeout);return true;}
+    return false;
 }
 const char* statusName(SessionStatus status) {
     switch(status) {
@@ -143,6 +170,7 @@ const char* statusName(SessionStatus status) {
         case SessionStatus::Refused:return "the computer refused the session";case SessionStatus::Invalid:return "the computer sent an invalid session";
         case SessionStatus::Certificate:return "the desktop certificate does not match the paired session";case SessionStatus::Failed:return "the desktop connection failed";
         case SessionStatus::Timeout:return "the desktop request timed out";case SessionStatus::Stopped:return "session stopped";
+        case SessionStatus::Asking:return "asking the computer what it offers";case SessionStatus::NoAnswer:return "the computer did not answer what it offers";
     }
     return "unknown";
 }

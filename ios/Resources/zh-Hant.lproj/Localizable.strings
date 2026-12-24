@@ -4,7 +4,6 @@
 "computers" = "電腦";
 "finding_computers" = "正在尋找 KDE Connect 電腦…";
 "disconnected" = "已中斷連線";
-"pairing_failed" = "配對失敗。請檢查區域網路權限、電腦和已儲存的配對。";
 "choose_computer" = "請選擇要配對的電腦。";
 "connecting" = "正在連線…";
 "disconnect" = "中斷連線";
@@ -66,12 +65,9 @@
 "stereopose_version" = "不支援的姿態版本";
 "stereopose_denied" = "頭部追蹤權限遭拒";
 "stereopose_timing" = "時間同步無法使用";
-"stereopose_stale" = "頭部朝向已凍結";
-"stereopose_lost" = "頭部追蹤已遺失";
 "stereopose_invalid" = "無效的姿態訊息";
 "stereopose_recenter" = "請面向前方並重新置中";
 "stereopose_disconnected" = "電腦已中斷連線";
-"stereopose_recenter_action" = "點選此處重新置中";
 "stereopose_pc_missing" = "電腦的姿態接收功能無法使用";
 "stereopose_source_game" = "遊戲旋轉向量 · %d Hz";
 "stereopose_source_compass" = "指南針朝向 · %d Hz";

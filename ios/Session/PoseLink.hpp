@@ -16,17 +16,27 @@ public:
     using Listener=std::function<void(pose::State,pose::Reason,std::uint16_t source,std::uint16_t rate)>;
     using Writer=std::function<bool(const std::vector<std::uint8_t>&)>;
     PoseLink(std::shared_ptr<pose::Sensor> sensor,pose::Client::Clock clock,Listener listener);
-    ~PoseLink();
+    virtual ~PoseLink();
     PoseLink(const PoseLink&)=delete;
+    // The on-screen menu takes the computer's menu keys (MENU_KEY, PoseMenuKeys.hpp): set before the channel opens, the
+    // next channel's HELLO offers them and each key goes to KEYS from the worker, under the client's lock.
+    void setMenuKeys(pose::Client::MenuKeys keys);
+    // A recenter chosen and cancelled before it was sent (Client::onRecenterCancelled), told from the worker: set before the
+    // channel opens.
+    void setRecenterCancelled(pose::Client::Cancelled cancelled);
     // FreeRDP's channel thread; CHANNEL names the channel. A second channel while one is live is ignored (the Android
-    // plugin marks it failed): opened returns false, and its data and close change nothing.
-    bool opened(const void* channel,Writer writer);
-    void received(const void* channel,const std::uint8_t* data,std::size_t size);
-    void closed(const void* channel);
-    // The desktop connected or ended. Connected without a channel for 5 s: "PC pose receiver unavailable".
+    // plugin marks it failed): opened returns false, and its data and close change nothing. Virtual only so the rig's
+    // stand-in for the computer's menu-key sender (Tests/MenuKeyStandIn.hpp) can sit between the channel and the client.
+    virtual bool opened(const void* channel,Writer writer);
+    virtual void received(const void* channel,const std::uint8_t* data,std::size_t size);
+    virtual void closed(const void* channel);
+    // The desktop connected or ended. Connected without a channel for 5 s: the phone's own Unavailable, "Head tracking
+    // unavailable" (both phones say the generic sentence; the computer's TrackerUnavailable
+    // keeps "PC pose receiver unavailable").
     void connected(bool value);
     void setResumed(bool resumed);
-    void requestRecenter();
+    // The person chose Recenter: the live channel's client answers; NoChannel when none.
+    pose::RecenterAnswer requestRecenter();
     // The sensor's queue: the newest reading goes to the live channel's client.
     void offer(const pose::Reading& reading);
     // The session ends: the channel's client and the sensor stop, the worker ends.
@@ -40,6 +50,8 @@ private:
     mutable std::mutex mutex_;
     std::mutex writeMutex_;
     Writer writer_;
+    pose::Client::MenuKeys menuKeys_;
+    pose::Client::Cancelled recenterCancelled_;
     std::shared_ptr<pose::Client> client_;
     std::atomic<const void*> channel_{nullptr};
     std::condition_variable wake_;

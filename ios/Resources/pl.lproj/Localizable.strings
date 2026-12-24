@@ -4,7 +4,6 @@
 "computers" = "Komputery";
 "finding_computers" = "Wyszukiwanie komputerów z KDE Connect…";
 "disconnected" = "Rozłączono";
-"pairing_failed" = "Parowanie nie powiodło się. Sprawdź dostęp do sieci lokalnej, komputer i zapisane parowanie.";
 "choose_computer" = "Wybierz komputer do sparowania.";
 "connecting" = "Łączenie…";
 "disconnect" = "Rozłącz";
@@ -66,12 +65,9 @@
 "stereopose_version" = "Nieobsługiwana wersja orientacji";
 "stereopose_denied" = "Brak zgody na śledzenie głowy";
 "stereopose_timing" = "Czas orientacji niedostępny";
-"stereopose_stale" = "Orientacja zamrożona";
-"stereopose_lost" = "Utracono śledzenie głowy";
 "stereopose_invalid" = "Nieprawidłowy komunikat orientacji";
 "stereopose_recenter" = "Spójrz przed siebie i wycentruj";
 "stereopose_disconnected" = "Komputer rozłączony";
-"stereopose_recenter_action" = "Dotknij, aby wycentrować";
 "stereopose_pc_missing" = "Odbiornik orientacji PC niedostępny";
 "stereopose_source_game" = "Wektor obrotu bez kompasu · %d Hz";
 "stereopose_source_compass" = "Kierunek kompasu · %d Hz";

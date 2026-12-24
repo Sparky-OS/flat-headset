@@ -4,7 +4,6 @@
 "computers" = "Ordenadores";
 "finding_computers" = "Buscando ordenadores con KDE Connect…";
 "disconnected" = "Desconectado";
-"pairing_failed" = "Error de vinculación. Compruebe el acceso a la red local, el ordenador y la vinculación guardada.";
 "choose_computer" = "Elija un ordenador para vincular.";
 "connecting" = "Conectando…";
 "disconnect" = "Desconectar";
@@ -66,12 +65,9 @@
 "stereopose_version" = "Versión de orientación no compatible";
 "stereopose_denied" = "Permiso de seguimiento denegado";
 "stereopose_timing" = "Sincronización no disponible";
-"stereopose_stale" = "Orientación congelada";
-"stereopose_lost" = "Seguimiento de la cabeza perdido";
 "stereopose_invalid" = "Mensaje de orientación no válido";
 "stereopose_recenter" = "Mira al frente y vuelve a centrar";
 "stereopose_disconnected" = "PC desconectado";
-"stereopose_recenter_action" = "Toca aquí para volver a centrar";
 "stereopose_pc_missing" = "Receptor de orientación del PC no disponible";
 "stereopose_source_game" = "Rotación sin brújula · %d Hz";
 "stereopose_source_compass" = "Rumbo de la brújula · %d Hz";

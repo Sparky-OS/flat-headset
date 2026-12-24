@@ -6,7 +6,22 @@ h264-picture: the desktop arrived over the graphics pipeline's H.264, both eyes 
 hevc-picture: KRdp streamed HEVC on org.sparky.Headset.Video1 and the receiver decoded it, both eyes the same.
 tracked-pose: iStereoVR. KRdp's panel service took the tracked descriptor, the receiver's pose channel reached KRdp, and
   the StereoDroidVR socket received KRdp's head orientation: at least 20 poses a second over the row's second half,
-  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin.
+  within 0.5 degrees of the head path the motion file was made from, with the receiver's recenter as a new origin (from
+  then on the path turned back by the head's yaw at the recenter, so its first pose looks forward); no
+  text drawn over the picture while tracking was active, and every other state drawn.
+tracked-menu: tracked-pose, and iStereoVR's on-screen menu worked on rig-session's script with a game controller
+  on the phone: three opens, a recenter chosen in it, the brightness 0.5 to 0.8 in tenths, back and closed by holds,
+  closed once by itself; laid out only while open, in both eyes at the same place; the person's own
+  brightness given back when the tracked session ended.
+tracked-message: tracked-menu, with the computer's controller: the same script as MENU_KEY messages through the
+  rig's stand-in for a computer that has the menu keys; the phone offered them, the session chose them, all 22 arrived.
+tracked-volume: tracked-menu's acts by the volume buttons as iOS shows them (VolumeKeys): three opens, the
+  recenter, 0.6/0.7/0.8, back, closed by a hold and by itself (on the brightness page
+  each step is a click, so the held down that goes back takes two clicks, 0.7 and 0.6, and its third step, the hold,
+  puts the screen's 0.8 back); under the open menu, one step below the top that a hold
+  of up is not seen, at the top that up is not seen, one step below again the hold's notice, and none after the second
+  press of down, and none on the brightness page, two steps below the top, where a hold of up does
+  nothing anyway; KRdp as it is, so the menu keys offered and not chosen.
 Every expectation also fails a row whose picture froze or whose session ended while the picture went on: a frame the
 rig picture painted that no taken picture shows within FREEZE_LIMIT seconds (the picture painted on, the phone did not
 follow). A picture that stops painting (a still screen) paints no frame and is not counted.
@@ -63,6 +78,57 @@ hevc_packets = [i for i, line in enumerate(server_lines) if re.search(r'hevc_(?:
 fallback_during_stream = bool(fallbacks) and (not hevc_packets or fallbacks[0] < hevc_packets[-1])
 # With time stamps on KRdp's lines (FH_RIG_TIMESTAMPS=1, the same clock as the receiver's takes) a fallback is during the
 # stream when the receiver took pictures after it; NVENC logs no packet lines, so the session's own end counted before.
+def menu_layout(lines, panel):
+    """Each view the menu showed, laid out as the app lays it out (rig-session writes, per view, the menu's
+    box in each eye and the notice's strip, from inBothEyes and osd::parts, the functions Desktop.mm's FHMenuPair draws
+    with). Closed: nothing laid out. Open: the box inside each eye, the same size and height in both, the right eye's half
+    a panel to the right; the notice's strip exactly when the view has a notice, under the box, inside the eye. A view
+    line with no layout is wrong."""
+    width, height = panel if len(panel) == 2 else (0, 0)
+    rect = r'(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+),(-?[0-9.]+)'
+    pair = re.compile(r' L ' + rect + r' R ' + rect)
+    shown, wrong = 0, []
+    def inside(r, left):
+        x0 = 0 if left else width / 2
+        return r[0] >= x0 - 0.05 and r[1] >= -0.05 and r[0] + r[2] <= x0 + width / 2 + 0.05 and r[1] + r[3] <= height + 0.05 and r[2] > 0 and r[3] > 0
+    def same_place(l, r):
+        return abs(r[0] - l[0] - width / 2) <= 0.15 and all(abs(r[k] - l[k]) <= 0.15 for k in (1, 2, 3))
+    for line in lines:
+        if ' shown ' not in line:
+            continue
+        shown += 1
+        view = line.split(' shown ', 1)[1]
+        if ' at ' not in view:
+            wrong.append('no layout: ' + line)
+            continue
+        described, layout = view.split(' at ', 1)
+        if described.startswith('closed'):
+            if layout.strip() != 'none':
+                wrong.append('laid out while closed: ' + line)
+            continue
+        parts = layout.split(' notice ')
+        box = pair.match(' ' + parts[0].strip())
+        if not box or not width:
+            wrong.append('open with no box: ' + line)
+            continue
+        l, r = [float(v) for v in box.groups()[:4]], [float(v) for v in box.groups()[4:]]
+        if not (inside(l, True) and inside(r, False) and same_place(l, r)):
+            wrong.append('box not in both eyes at the same place: ' + line)
+        has_notice = 'notice: ' in described
+        if has_notice != (len(parts) == 2):
+            wrong.append('notice strip without a notice or a notice without its strip: ' + line)
+            continue
+        if has_notice:
+            strip = pair.match(' ' + parts[1].strip())
+            if not strip:
+                wrong.append('unreadable notice strip: ' + line)
+                continue
+            nl, nr = [float(v) for v in strip.groups()[:4]], [float(v) for v in strip.groups()[4:]]
+            if not (inside(nl, True) and inside(nr, False) and same_place(nl, nr) and nl[1] >= l[1] + l[3] - 0.05):
+                wrong.append('notice strip not under the box in both eyes: ' + line)
+    return {'shown': shown, 'wrong': wrong[:5], 'wrongCount': len(wrong)}
+
+
 def stamp(line):
     m = re.match(r'\[\s*(\d+\.\d+)\]', line)
     return float(m.group(1)) if m else None
@@ -133,7 +199,7 @@ if expect == 'h264-picture':
     passed = enough and not result['liveHevc'] and result['receiverHevcFrames'] == 0
 elif expect == 'hevc-picture':
     passed = enough and result['liveHevc'] and not result['h264Fallback'] and result['receiverHevcFrames'] > 0 and not result['codecFailure']
-elif expect == 'tracked-pose':
+elif expect in ('tracked-pose', 'tracked-menu', 'tracked-message', 'tracked-volume'):
     pose = summary.get('pose') or {}
     result['pose'] = pose
     result['statuses'] = text('pose-statuses.log').splitlines()[-6:]
@@ -143,10 +209,62 @@ elif expect == 'tracked-pose':
     span = (int(poses[-1][2]) - int(poses[0][2])) / 1e9 if len(poses) > 1 else 0.0
     result['poseSpanSeconds'] = round(span, 1)
     result['posesPerSecond'] = round(len(poses) / span, 1) if span else 0
+    # No text over the picture while tracking works, and every other state still said. Each status line is
+    # "T ms STATE/REASON text N source S R Hz drawn yes|no"; a line without "drawn" comes from a receiver that drew the
+    # band in every state, so it counts as drawn.
+    # A 0/10 while tracking works (the answer to each Recenter) is not said either, as on the Android arm.
+    shown_while_active, hidden_otherwise, works = 0, 0, False
+    for line in text('pose-statuses.log').splitlines():
+        fields = line.split()
+        if len(fields) < 3 or '/' not in fields[2]:
+            continue
+        state, reason = fields[2].split('/')
+        drawn = fields[fields.index('drawn') + 1] == 'yes' if 'drawn' in fields else True
+        if (state, reason) == ('1', '0'):
+            works = True
+            shown_while_active += drawn
+        elif works and (state, reason) == ('0', '10'):
+            shown_while_active += drawn
+        else:
+            works = False
+            hidden_otherwise += not drawn
+    result['textWhileTracking'] = shown_while_active
+    result['stateNotSaid'] = hidden_otherwise
     # The tracked mode is the desktop with head tracking: the picture must arrive as in a flat row, and the poses too.
     passed = (enough and summary.get('tracked') is True and pose.get('registered', 0) >= 1 and len(poses) >= 200
-              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
-              and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True)
+              and result['posesPerSecond'] >= 20 and pose.get('maxErrorDegrees', 180) <= 0.5 and pose.get('recenterYawDegrees', 180) <= 0.5 and pose.get('unmatched', 1) == 0
+              and pose.get('maxOrigin', 0) >= 2 and pose.get('selected') is True
+              and result['textWhileTracking'] == 0 and result['stateNotSaid'] == 0)
+    if expect != 'tracked-pose':
+        # IStereoVR's on-screen menu worked on rig-session's fixed script: opened three times, one recenter
+        # chosen in it (and KRdp's new origin above), the brightness from 0.5 up three tenths to 0.8 on its page, back with
+        # a hold of down, closed with a hold of down and once by itself after 5 s, closed at the end.
+        menu = summary.get('menu') or {}
+        result['menu'] = menu
+        result['layout'] = menu_layout(text('menu.log').splitlines(), menu.get('panel') or [0, 0])
+        sets = [round(v, 3) for v in menu.get('brightnessSets', [])]
+        # With the volume buttons the held down on the brightness page clicks twice,
+        # then its third step is the hold, which goes back with the bar as before that touch.
+        expected_sets = [0.6, 0.7, 0.8, 0.7, 0.6, 0.8] if expect == 'tracked-volume' else [0.6, 0.7, 0.8]
+        result['brightnessSetsExpected'] = expected_sets
+        passed = (passed and menu.get('opens') == 3 and menu.get('recenters') == 1 and pose.get('recentered') is True
+                  and sets == expected_sets and abs(menu.get('brightnessEnd', 0) - 0.8) < 1e-9 and menu.get('backs') == 1
+                  and menu.get('closedByHold') == 1 and menu.get('closedByTimeout') == 1 and menu.get('finalPage') == 'closed'
+                  # The screen's 0.5 given back at the session's end.
+                  and abs(menu.get('brightnessGivenBack', -1) - 0.5) < 1e-9
+                  # Every view shown laid out as the app lays it out; nothing laid out while closed.
+                  and result['layout']['shown'] > 0 and result['layout']['wrongCount'] == 0)
+        # Every tracked row offers the menu keys (the app's tracked mode); KRdp as it is never chooses them.
+        offered, chosen = pose.get('menuKeysOffered'), pose.get('menuKeysChosen')
+        if expect == 'tracked-message':
+            passed = (passed and menu.get('way') == 'message' and offered is True and chosen is True and menu.get('keysChosen') is True
+                      and menu.get('keysSent') == 22 and pose.get('menuKeys') == 22)
+        elif expect == 'tracked-volume':
+            passed = (passed and menu.get('way') == 'volume' and offered is True and chosen is False and pose.get('menuKeys') == 0
+                      and menu.get('volumeSteps') == 28 and menu.get('noticesShown') == 3 and menu.get('noticeCleared') is True
+                      and menu.get('noticeNames') == ['a hold of volume up not seen', 'volume up not seen', 'a hold of volume up not seen'])
+        else:
+            passed = passed and menu.get('way', '1') == '1' and chosen is not True
 else:
     raise SystemExit(f'unknown expectation {expect}')
 result['passed'] = passed

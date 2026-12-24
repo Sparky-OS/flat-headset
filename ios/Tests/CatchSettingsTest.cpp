@@ -90,6 +90,10 @@ int main() {
         check(onPlus.fit.pictureWidth==0.952f && onPlus.fit.picturesApart==0.05225f && onPlus.testPicture,"absent members keep the screen's fit");
         const auto changed=parseCatchSettings(R"({"fit":{"picturesApart":0.04}})",plus);
         check(changed.fit.picturesApart==0.04f && changed.fit.pictureHeight==0.952f,"a member of the file replaces that member only");
+        const auto none=settingsAtCatch(false,{},plus);check(none.fit.pictureWidth==0.952f && !none.fromFile && !none.testPicture,"no hidden file: the screen's own fit");
+        check(settingsAtCatch(true,std::string(R"({"testPicture":true})"),plus).testPicture,"   a file: what it says");
+        std::string unread;try{settingsAtCatch(true,{},plus);}catch(const std::invalid_argument& error){unread=error.what();}
+        check(unread=="the file cannot be read","   a file that cannot be read refuses the Catch (got \""+unread+"\")");
     }
     // Refused, each with its reason.
     for(const auto& [text,reason]:std::vector<std::pair<std::string,std::string>>{
