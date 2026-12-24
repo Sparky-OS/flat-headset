@@ -4,7 +4,7 @@ Description: [c23] fix gcc compatibility issues
  while WINPR_ATTR_MALLOC became [[gnu::malloc(...)]], and GCC refuses a
  standard attribute after a GNU one: "winpr/libwinpr/utils.h:33: expected
  identifier or '(' before 'WCHAR'". Upstream's own fix, carried unchanged, so
- the receiver core's host tests build with GCC 16 as with clang (row 1034).
+ the receiver core's host tests build with GCC 16 as with clang.
 Origin: upstream, https://github.com/FreeRDP/FreeRDP/commit/5f89037488aa6288e613564c0f653b6f81008bb2
 Author: Armin Novak
 Applied-Upstream: FreeRDP master (2026-08-31); not in a release up to 3.31.0

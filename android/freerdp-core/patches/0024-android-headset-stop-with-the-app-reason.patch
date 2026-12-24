@@ -6,10 +6,10 @@ Description: send the app's refusal as the headset channel's stop, with its reas
  app's reason, UTF-8, at most 1024 bytes: what was asked and what this phone's
  decoder takes. An older computer, whose offer has no such flag, gets the
  header alone, as it reads it. A malformed message from the computer and the
- computer's own stop of a selected HEVC stream still end the channel as before
- (row 1034, continuation 8).
+ computer's own stop of a selected HEVC stream still end the channel as
+ before.
 Author: Daniel Campos Ramos
-Origin: other, Sparky-OS flat-headset row 1034, on the FreeRDP project's Android client
+Origin: other, Sparky-OS flat-headset, on the FreeRDP project's Android client
 Forwarded: not-needed
 Last-Update: 2026-12-06
 
