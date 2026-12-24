@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: GPL-2.0-only OR GPL-3.0-only OR LicenseRef-KDE-Accepted-GPL -->
-<!-- The hotspot plugin's choices (row 1016): the link the stream takes (Automatic is the default: the network both are
+<!-- The hotspot plugin's choices: the link the stream takes (Automatic is the default: the network both are
      on when the phone's link there is good enough, else the computer's hotspot, the USB cable only when no Wi-Fi both
      can use exists), and on Android 10 only, joining the computer's hotspot at once (no internet on it) instead of the
      suggestion Android joins when it chooses -->
